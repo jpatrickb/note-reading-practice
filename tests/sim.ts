@@ -37,7 +37,7 @@ import { SESSION_LENGTH, type SessionMode, isFinished, nextQuestion, startSessio
 import { HOUR, T0, seededRng } from './helpers';
 
 /** The engines as they were before the fast track, for before/after comparisons. */
-export const STRICT_LETTERS: SessionMode = { engine: createEngine(LETTER_MATH, STRICT_PACING) };
+export const STRICT_LETTERS: SessionMode<string> = { engine: createEngine(LETTER_MATH, STRICT_PACING) };
 export const STRICT_NAME_IT: SessionMode = { engine: createEngine(NAME_IT, STRICT_PACING), diagnose };
 
 /** A simulated kid. */

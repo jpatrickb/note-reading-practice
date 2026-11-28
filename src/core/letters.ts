@@ -6,19 +6,44 @@
 
 import { createEngine } from './engine';
 import { defineItemSet } from './itemset';
-import { LETTERS, type Letter, type Note, diatonic, fromDiatonic, shiftLetter } from './music';
+import {
+  type AnswerName,
+  LETTERS,
+  type Letter,
+  type Note,
+  answerName,
+  diatonic,
+  displayName,
+  fromDiatonic,
+  midi,
+  parseAnswerName,
+  parseNote,
+  shiftLetter,
+  spellings,
+} from './music';
 import type { SessionMode } from './session';
 
 export type IntervalSize = 2 | 3 | 4 | 5 | 6 | 7 | 8;
-export type Rung = 'after' | 'before' | 'skipUp' | 'skipDown' | `up${IntervalSize}` | `down${IntervalSize}`;
+export type Rung = 'after' | 'before' | 'skipUp' | 'skipDown' | `up${IntervalSize}` | `down${IntervalSize}` | 'enh';
 
 export interface LetterItem {
   id: string;
   rung: Rung;
   start: Letter;
-  /** Letters moved, signed: +1 = next letter up, -2 = skip down, +4 = a 5th up. */
+  /** Letters moved, signed: +1 = next letter up, -2 = skip down, +4 = a 5th up. 0 for 'enh'. */
   steps: number;
+  /** 'enh' only: the written spelling is `start` with this accidental (F + sharp = F♯). */
+  acc?: 1 | -1;
 }
+
+/**
+ * The 'enh' rung ("What's another name for C♯?"): the ten black-key spellings, in teaching order: sharps
+ * and flats alternate on different letters, as in Name It, then the same five keys under their other
+ * names. E♯, F♭, B♯, C♭ and double sharps/flats wait for a later rung: they are rare, they name a WHITE
+ * key (so "another name for F" would need a different question), and they would blur the first lesson,
+ * which is that every black key has exactly two names.
+ */
+export const ENHARMONIC_NAMES: readonly AnswerName[] = ['F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab', 'Gb', 'A#', 'Db', 'D#'];
 
 /** The single unlock lane: the whole ladder is one teaching order. */
 export const LETTER_GROUP = 'letters';
@@ -38,7 +63,7 @@ export const LETTER_GROUP = 'letters';
  * CANONICAL_ORDER below.
  */
 const CIRCLE = 'CGDAEBF';
-export const LADDER: { rung: Rung; starts: string }[] = [
+export const LADDER: { rung: Rung; starts: string; names?: readonly AnswerName[] }[] = [
   { rung: 'after', starts: 'CEAGDFB' }, // answers D F B A E G C
   { rung: 'before', starts: 'DGBAEFC' }, // answers C F A G D E B
   { rung: 'skipUp', starts: 'CEGBDFA' }, // answers E G B D F A C
@@ -47,6 +72,9 @@ export const LADDER: { rung: Rung; starts: string }[] = [
     { rung: `up${n}` as Rung, starts: CIRCLE },
     { rung: `down${n}` as Rung, starts: CIRCLE },
   ]),
+  // Last: the whole alphabet and its intervals come first, so a kid reaches it with letters solid, and the
+  // first question explains itself (see letterHint). Appended to CANONICAL_ORDER too.
+  { rung: 'enh', starts: '', names: ENHARMONIC_NAMES },
 ];
 
 /** Signed letters moved for a rung. */
@@ -55,6 +83,7 @@ export function rungSteps(rung: Rung): number {
   if (rung === 'before') return -1;
   if (rung === 'skipUp') return 2;
   if (rung === 'skipDown') return -2;
+  if (rung === 'enh') return 0;
   const size = Number(rung.replace(/\D/g, ''));
   return rung.startsWith('up') ? size - 1 : -(size - 1);
 }
@@ -76,6 +105,7 @@ export function rungTitle(rung: Rung): string {
   if (rung === 'before') return 'Next letter down';
   if (rung === 'skipUp') return 'Skip up';
   if (rung === 'skipDown') return 'Skip down';
+  if (rung === 'enh') return 'Other name';
   return `${ordinal(rungSize(rung)!)} ${rung.startsWith('up') ? 'up' : 'down'}`;
 }
 
@@ -121,31 +151,57 @@ export const CANONICAL_ORDER: readonly string[] = [
   'lm:up7:C', 'lm:up7:G', 'lm:up7:D', 'lm:up7:A', 'lm:up7:E', 'lm:up7:B', 'lm:up7:F',
   // down7
   'lm:down7:C', 'lm:down7:G', 'lm:down7:D', 'lm:down7:A', 'lm:down7:E', 'lm:down7:B', 'lm:down7:F',
+  // enh (#35)
+  'lm:enh:F#', 'lm:enh:Bb', 'lm:enh:C#', 'lm:enh:Eb', 'lm:enh:G#', 'lm:enh:Ab', 'lm:enh:Gb', 'lm:enh:A#', 'lm:enh:Db', 'lm:enh:D#',
 ];
 
 function buildItems(): LetterItem[] {
-  return LADDER.flatMap(({ rung, starts }) =>
-    [...starts].map((s) => ({ id: `lm:${rung}:${s}`, rung, start: s as Letter, steps: rungSteps(rung) })),
+  return LADDER.flatMap(({ rung, starts, names }) =>
+    names
+      ? names.map((n) => {
+          const p = parseAnswerName(n)!;
+          return { id: `lm:${rung}:${n}`, rung, start: p.letter, steps: 0, acc: p.acc as 1 | -1 };
+        })
+      : [...starts].map((s) => ({ id: `lm:${rung}:${s}`, rung, start: s as Letter, steps: rungSteps(rung) })),
   );
 }
 
-export function letterAnswer(item: LetterItem): Letter {
-  return shiftLetter(item.start, item.steps);
+/** The written note (octave 4): C for 'after C', F♯ for an 'enh' item. */
+function startNote(item: LetterItem): Note {
+  return parseNote(`${item.start}${item.acc === 1 ? '#' : item.acc === -1 ? 'b' : ''}4`);
+}
+/** The kid-facing name of the start: `C`, `F♯`. */
+export const startName = (item: LetterItem) => displayName(startNote(item));
+
+/** The other black-key spelling of an 'enh' item's key: F♯ → G♭. */
+function otherSpelling(item: LetterItem): Note {
+  const n = startNote(item);
+  return spellings(midi(n)).find((s) => s.acc && s.letter !== n.letter)!;
 }
 
-export const LETTER_MATH = defineItemSet<LetterItem>({
+/**
+ * The answer, as a bare name: a letter, or for 'enh' the OTHER spelling ('Gb'). Grading is plain equality
+ * (the engine default), so on the pad the original spelling is wrong, same key or not.
+ */
+export function letterAnswer(item: LetterItem): AnswerName {
+  return item.rung === 'enh' ? answerName(otherSpelling(item)) : shiftLetter(item.start, item.steps);
+}
+
+export const LETTER_MATH = defineItemSet<LetterItem, string>({
   id: 'letters',
   groups: { [LETTER_GROUP]: buildItems() },
   order: CANONICAL_ORDER,
   groupOf: () => LETTER_GROUP,
   answerOf: letterAnswer,
+  // Placement uses the plain A–G pad: the enharmonic rung (spelling questions) is reached by the ladder, never placed.
+  placeable: (i) => i.rung !== 'enh',
   // Items of a rung predict each other: ace a few and the rest of the rung opens (see PACING).
   skillOf: (i) => i.rung,
 });
 
 export const LETTER_ITEMS = LETTER_MATH.items;
 export const letterEngine = createEngine(LETTER_MATH);
-export const LETTER_MATH_MODE: SessionMode = { engine: letterEngine };
+export const LETTER_MATH_MODE: SessionMode<string> = { engine: letterEngine };
 
 export const isLetterItemId = (id: string) => id.startsWith('lm:');
 export const letterItem = (id: string) => LETTER_MATH.get(id);
@@ -153,9 +209,10 @@ export const letterItem = (id: string) => LETTER_MATH.get(id);
 // ───────────────────────── wording ─────────────────────────
 
 /** The question, split so the start letter can be shown big: `${lead} ${letter}${tail}`. */
-export function prompt(item: LetterItem): { lead: string; letter: Letter; tail: string } {
+export function prompt(item: LetterItem): { lead: string; letter: string; tail: string } {
   const size = rungSize(item.rung);
-  const letter = item.start;
+  const letter: string = startName(item);
+  if (item.rung === 'enh') return { lead: "What's another name for", letter, tail: '?' };
   if (item.rung === 'after') return { lead: 'What comes after', letter, tail: '?' };
   if (item.rung === 'before') return { lead: 'What comes before', letter, tail: '?' };
   if (item.rung === 'skipUp') return { lead: 'Skip up from', letter, tail: '. Where do you land?' };
@@ -167,6 +224,7 @@ export function prompt(item: LetterItem): { lead: string; letter: Letter; tail: 
 export function letterLabel(id: string): string {
   const item = letterItem(id);
   const size = rungSize(item.rung);
+  if (item.rung === 'enh') return `another name for ${startName(item)}`;
   if (item.rung === 'after') return `after ${item.start}`;
   if (item.rung === 'before') return `before ${item.start}`;
   if (item.rung === 'skipUp') return `skip up from ${item.start}`;
@@ -177,6 +235,7 @@ export function letterLabel(id: string): string {
 /** The answer as a sentence: "After G comes A." */
 export function answerSentence(item: LetterItem): string {
   const ans = letterAnswer(item);
+  if (item.rung === 'enh') return `${startName(item)} and ${shown(ans)} are two names for the same key.`;
   if (item.rung === 'after') return `After ${item.start} comes ${ans}.`;
   if (item.rung === 'before') return `Before ${item.start} comes ${ans}.`;
   if (item.rung === 'skipUp' || item.rung === 'skipDown') {
@@ -186,8 +245,16 @@ export function answerSentence(item: LetterItem): string {
   return `${phrase[0]!.toUpperCase()}${phrase.slice(1)} ${upDown(item)} from ${item.start} is ${ans}.`;
 }
 
+/** `D♭` for 'Db', `G` for 'G'. */
+export function shown(name: string): string {
+  const p = parseAnswerName(name);
+  return p ? displayName(parseNote(`${p.letter}${p.acc === 1 ? '#' : p.acc === -1 ? 'b' : ''}4`)) : name;
+}
+
 export interface WalkStep {
   letter: Letter;
+  /** What to show instead of the bare letter (the spelled name, F♯). */
+  label?: string;
   /** Count label for numbered intervals (the start letter is 1). */
   n?: number;
   /** A letter jumped over by a skip. */
@@ -211,7 +278,30 @@ function wraps(walk: Letter[], up: boolean): boolean {
   return walk.some((l, i) => i > 0 && (up ? walk[i - 1] === 'G' && l === 'A' : walk[i - 1] === 'A' && l === 'G'));
 }
 
+/** Gentle words when an 'enh' answer is just the name the question gave; empty otherwise. */
+export function sameNameFeedback(item: LetterItem, answer: string | null): string {
+  return item.rung === 'enh' && answer !== null && shown(answer) === startName(item)
+    ? `${shown(answer)} is the name I gave you! This one wants the OTHER name for the same key.`
+    : '';
+}
+
+function enharmonicHint(item: LetterItem): LetterHint {
+  const n = startNote(item);
+  const o = otherSpelling(item);
+  const side = (x: Note) => `the key just ${(x.acc ?? 0) > 0 ? 'above' : 'below'} ${x.letter}`;
+  return {
+    walk: [
+      { letter: n.letter, label: displayName(n) },
+      { letter: o.letter, label: displayName(o) },
+    ],
+    lines: [
+      `Every black key has two names. ${displayName(n)} is ${side(n)}. ${displayName(o)} is ${side(o)}. It is the same key!`,
+    ],
+  };
+}
+
 export function letterHint(item: LetterItem): LetterHint {
+  if (item.rung === 'enh') return enharmonicHint(item);
   const up = item.steps > 0;
   const letters = walkLetters(item.start, item.steps);
   const ans = letterAnswer(item);
@@ -258,6 +348,7 @@ export function letterHint(item: LetterItem): LetterHint {
 
 /** Notes to play after answering: the start note, then the answer note (natural notes near middle C). */
 export function letterNotes(item: LetterItem): [Note, Note] {
+  if (item.rung === 'enh') return [startNote(item), otherSpelling(item)];
   const start: Note = { letter: item.start, octave: 4 };
   return [start, fromDiatonic(diatonic(start) + item.steps)];
 }
@@ -265,5 +356,8 @@ export function letterNotes(item: LetterItem): [Note, Note] {
 /** Rungs in ladder order, each with its items by start letter A–G (for the mastery map). */
 export function rungRows(): { rung: Rung; items: LetterItem[] }[] {
   const az = [...LETTERS.slice(5), ...LETTERS.slice(0, 5)]; // A B C D E F G
-  return LADDER.map(({ rung }) => ({ rung, items: az.map((l) => letterItem(`lm:${rung}:${l}`)) }));
+  return LADDER.map(({ rung, names }) => ({
+    rung,
+    items: names ? names.map((n) => letterItem(`lm:${rung}:${n}`)) : az.map((l) => letterItem(`lm:${rung}:${l}`)),
+  }));
 }
