@@ -27,4 +27,5 @@
    the white ones, never color alone). A gradient, because the black key's background is clipped to its visible part. */
 .find-all .piano__key--black.is-zone:not([data-mark]) {
   background-image: linear-gradient(to top, color-mix(in srgb, var(--meter) 55%, var(--key-white)) 0 8px, transparent 8px);
+  background-origin: content-box;
 }

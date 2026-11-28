@@ -43,16 +43,23 @@ export const CANONICAL_ORDER: readonly string[] = [
   'catch:bass:E2', 'catch:bass:D4', 'catch:bass:E4', 'catch:bass:C2',
   'catch:bass:D2',
   // sharps and flats (#36), appended so every earlier index stays put
-  'catch:treble:F#4', 'catch:treble:Bb4', 'catch:treble:C#5', 'catch:treble:Eb5', 'catch:treble:G#4', 'catch:treble:Ab5',
-  'catch:bass:F#3', 'catch:bass:Bb2', 'catch:bass:C#3', 'catch:bass:Eb3', 'catch:bass:G#2', 'catch:bass:Ab3',
+  'catch:treble:F#4', 'catch:treble:Bb4', 'catch:treble:C#5', 'catch:treble:Eb5',
+  'catch:bass:F#3', 'catch:bass:Bb2', 'catch:bass:C#3', 'catch:bass:Eb3',
 ];
+
+/**
+ * How many of Name It's sharps and flats Note Catcher teaches per clef: the first four (F♯ B♭ C♯ E♭, two sharps and
+ * two flats). Why not all six: the progress code has a size budget (2,000 characters), each item costs about 11,
+ * and four per clef already put a sharp and a flat on both sides of the keyboard's black-key groups.
+ */
+const CATCH_ACCIDENTALS = 4;
 
 /** Middle C: the anchor the keyboard always marks, so it is never asked (the marked key would be a free answer). */
 export const MIDDLE_C = 'C4';
 const isMiddleC = (n: string) => n === MIDDLE_C;
 
 const build = (clef: Clef): CatchItem[] =>
-  [...TEACHING_ORDER[clef].filter((n) => !isMiddleC(n)), ...ACCIDENTAL_ORDER[clef]].map((n) => ({ id: `catch:${clef}:${n}`, clef, note: parseNote(n) }));
+  [...TEACHING_ORDER[clef].filter((n) => !isMiddleC(n)), ...ACCIDENTAL_ORDER[clef].slice(0, CATCH_ACCIDENTALS)].map((n) => ({ id: `catch:${clef}:${n}`, clef, note: parseNote(n) }));
 
 /** The C4 items, retired: they keep their canonical index (saved codes still decode) but are never asked. */
 const retiredC4: CatchItem[] = (['treble', 'bass'] as Clef[]).map((clef) => ({ id: `catch:${clef}:${MIDDLE_C}`, clef, note: parseNote(MIDDLE_C) }));
@@ -66,7 +73,7 @@ export const NOTE_CATCHER = defineItemSet<CatchItem, string>({
   // The exact key: 'G4', 'Bb4'. Octave matters. The keyboard names a black key by its sharp ('A#4'), so a
   // black answer is right when it is the same KEY (pitch), whichever way the staff spells it.
   answerOf: (i) => noteId(i.note),
-  isCorrect: (i, answer) => midi(parseNote(answer)) === midi(i.note),
+  isCorrect: (i, answer) => /^[A-G](##|#|bb|b)?\d$/.test(answer) && midi(parseNote(answer)) === midi(i.note),
   // Sharps and flats open only when every natural of the clef is silver (owner decision on #10).
   canUnlock: (i, state) => !i.note.acc || naturalsSolid(state, i.clef),
   // Placement tests the naturals only: a kid is never placed onto black keys.

@@ -36,7 +36,8 @@ import './findAll.css';
 
 interface FindInput extends AnswerInput<string> {
   /** Build the piano for this question. */
-  show(itemId: string, live: boolean): void;
+  /** Black keys are answers where `live`; their hit areas are 44px wide only where `big` (a sharp or flat question; see Note Catcher). */
+  show(itemId: string, live: boolean, big: boolean): void;
   /** After a miss or "?": scroll to each target in step with the low-to-high playback, so every one is seen as it sounds. */
   tour(): void;
 }
@@ -113,7 +114,7 @@ function findInput(synth: Synth, onAnswer: (answer: string | null) => void, coun
       // Each scroll starts a moment before its note sounds (play() in findAllPlay uses the same timing).
       targets.forEach((t, i) => timers.push(window.setTimeout(() => piano?.reveal([midi(parseNote(t))], true), Math.max(0, (TOUR_START + i * TOUR_GAP) * 1000 - 120))));
     },
-    show(id, isLive) {
+    show(id, isLive, big) {
       live = isLive;
       piano?.dispose();
       timers.forEach((t) => window.clearTimeout(t));
@@ -125,7 +126,7 @@ function findInput(synth: Synth, onAnswer: (answer: string | null) => void, coun
       found.clear();
       wrong = null;
       keys = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high);
-      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: live, onPress: (_m, key) => press(key) });
+      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: big, onPress: (_m, key) => press(key) });
       clear(slot);
       slot.append(piano.el);
       piano.reveal([midi(parseNote(MIDDLE_C))], false);
@@ -195,7 +196,7 @@ export function findAllPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
         count,
         ...(item.span === 'near' ? [h('span', { class: 'find-zone-note' }, 'Look in the tinted keys.')] : []),
       );
-      input?.show(id, blackKeysLive(item, host.state));
+      input?.show(id, blackKeysLive(item, host.state), !!item.acc);
     },
     // Nothing sounds when the question appears (a sound would give a key away by ear). Each key sounds
     // as it is tapped; at the end all the keys play low to high, so the answer is heard together.

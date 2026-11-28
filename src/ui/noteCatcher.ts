@@ -51,8 +51,13 @@ export function catcherCounts(state: StudentState): { gold: number; silver: numb
 }
 
 interface CatcherInput extends AnswerInput<string> {
-  /** Build the piano for this question; black keys are answers only where `live`. */
-  show(live: boolean): void;
+  /**
+   * Build the piano for this question. Black keys are answers only where `live`; their hit areas are widened to
+   * 44px only where `big` (a sharp or flat is the answer). Why not on a white-key question: a widened black key
+   * covers the upper part of the white keys beside it, and a kid aiming at the right white key must not be
+   * marked wrong for it. There a black key keeps its ordinary piano shape.
+   */
+  show(live: boolean, big: boolean): void;
   /** The key pressed for the current question (null: none, or "?"). */
   given(): string | null;
 }
@@ -99,12 +104,12 @@ function catcherInput(synth: Synth, onAnswer: (answer: string | null) => void, t
      * Rebuild the piano for the question. It is always the same one keyboard, whatever the clef, and
      * always starts centered on middle C, so where it is scrolled says nothing about the answer.
      */
-    show(isLive) {
+    show(isLive, big) {
       live = isLive;
       piano?.dispose();
       keys = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high);
       // Middle C is marked all the time (C4 is never asked, so the mark is no clue); no other key shows anything.
-      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: live, onPress: (_m, id) => answer(id) });
+      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: big, onPress: (_m, id) => answer(id) });
       clear(slot);
       slot.append(piano.el);
       piano.reveal([midi(parseNote(MIDDLE_C))], false);
@@ -169,7 +174,7 @@ export function noteCatcherPlay(host: PlayHost<string>, synth: Synth): PlayShell
     },
     renderPrompt: (id) => {
       draw(id);
-      input?.show(blackKeysLive(catchItem(id), host.state));
+      input?.show(blackKeysLive(catchItem(id), host.state), !!catchItem(id).note.acc);
     },
     reveal: (id, outcome) => draw(id, { label: displayName(catchItem(id).note), state: outcome === 'correct' ? 'correct' : outcome === 'wrong' ? 'wrong' : 'reveal' }),
     // Nothing sounds when the question appears (the sound would give the key away by ear). The
