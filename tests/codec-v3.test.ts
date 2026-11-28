@@ -190,8 +190,7 @@ describe('progress code v3', () => {
    * must give the fixture's state for every item it knew, and a fresh, locked, unseen record for each
    * item added since. `withNewItems` adds those fresh records to the frozen expectation.
    */
-  const withNewItems = (s: StudentState): StudentState => {
-    const fresh = newStudent();
+  const withNewItems = (s: StudentState, fresh: StudentState = newStudent()): StudentState => {
     const items = { ...s.items };
     for (const id of Object.keys(fresh.items)) if (!(id in items)) items[id] = fresh.items[id]!;
     return { ...s, items };
@@ -202,7 +201,7 @@ describe('progress code v3', () => {
       it(`${key}: ${g.about}`, () => {
         const back = decodeProfile(g.code, g.decodeAt);
         expect(back.name).toEqual(withNewItems(g.expected.name));
-        expect(back.letters).toEqual(g.expected.letters);
+        expect(back.letters).toEqual(g.expected.letters && withNewItems(g.expected.letters, letterEngine.newStudent()));
         expect(decodeProgress(g.code, g.decodeAt)).toEqual(withNewItems(g.expected.name));
       });
     }
@@ -210,7 +209,7 @@ describe('progress code v3', () => {
     it('re-saving a golden code in v3 keeps the engine behaving the same', { timeout: 30_000 }, () => {
       for (const [key, g] of Object.entries(GOLDEN_CODES)) {
         const now = g.decodeAt;
-        const expected = { name: withNewItems(g.expected.name), letters: g.expected.letters };
+        const expected = { name: withNewItems(g.expected.name), letters: g.expected.letters && withNewItems(g.expected.letters, letterEngine.newStudent()) };
         const v3 = decodeProfile(encodeProfile(expected, now), now);
         for (const mode of CORE_MODES.filter((m) => m.id in expected)) {
           const a = expected[mode.id as 'name' | 'letters'];
