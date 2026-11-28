@@ -40,6 +40,8 @@ export interface PlayMode<A extends string = string> {
   play?(itemId: string, when: 'ask' | 'answer'): void;
   /** The explanation after a wrong or "?" answer. The shell adds the "Got it →" button to it. */
   feedback(f: { itemId: string; outcome: 'wrong' | 'idk'; answer: A | null; target: string; isNew: boolean }): HTMLElement;
+  /** How the right answer is written on screen (the trophy's flying key): default as it is, Name It shows F♯ for F#. */
+  answerLabel?(answer: string): string;
   /** Show the answer letter next to the check after a correct answer. */
   praiseTarget?: boolean;
   /** Auto-advance delay after a correct answer, in ms. Silver/gold always take 1600. */
@@ -181,7 +183,7 @@ export class PlayShell<A extends string = string> {
     this.mode.play?.(itemId, 'answer');
     this.host.announce(res.events);
     const medal: Medal = res.events.some((e) => e.kind === 'gold') ? 'gold' : res.events.some((e) => e.kind === 'silver') ? 'silver' : null;
-    this.chrome.react(res.outcome, session.results.length, targetBtn, wrongBtn, medal, target);
+    this.chrome.react(res.outcome, session.results.length, targetBtn, wrongBtn, medal, this.mode.answerLabel?.(target) ?? target);
 
     if (res.outcome === 'correct') {
       this.chrome.feedback.append(praise(medal, this.mode.praiseTarget ? target : ''));
