@@ -7,14 +7,15 @@ import { describe, expect, it } from 'vitest';
 import { decodeProfile, encodeProfile } from '../src/core/codec';
 import { createEngine, recall } from '../src/core/engine';
 import { defineItemSet } from '../src/core/itemset';
-import { NAME_IT, TEACHING_ORDER } from '../src/core/items';
+import { ACCIDENTAL_ORDER, NAME_IT, TEACHING_ORDER } from '../src/core/items';
 import { LETTER_MATH } from '../src/core/letters';
 import { PLACE_IT } from '../src/core/placeIt';
+import { KEY_TO_STAFF } from '../src/core/keyToStaff';
 import type { CoreMode } from '../src/core/modes';
 import { WORD_SET } from '../src/core/wordDecoder';
 import { T0 } from './helpers';
 
-/** Name It: index 0..33 (the original 26, then the #24 ledger notes). */
+/** Name It: index 0..45 (the original 26, the #24 ledger notes, then the #34 sharps and flats). */
 const NAME_IT_GOLDEN = [
   'name:treble:G4', 'name:treble:C4', 'name:treble:A4', 'name:treble:F4',
   'name:treble:E4', 'name:treble:B4', 'name:treble:D4', 'name:treble:C5',
@@ -26,6 +27,9 @@ const NAME_IT_GOLDEN = [
   // appended by #24 (two ledger lines)
   'name:treble:B5', 'name:treble:C6', 'name:treble:B3', 'name:treble:A3',
   'name:bass:D4', 'name:bass:E4', 'name:bass:D2', 'name:bass:C2',
+  // appended by #34 (sharps and flats)
+  'name:treble:F#4', 'name:treble:Bb4', 'name:treble:C#5', 'name:treble:Eb5', 'name:treble:G#4', 'name:treble:Ab5',
+  'name:bass:F#3', 'name:bass:Bb2', 'name:bass:C#3', 'name:bass:Eb3', 'name:bass:G#2', 'name:bass:Ab3',
 ];
 
 /** Letter Math: index 0..125 (18 rungs of 7). */
@@ -74,7 +78,21 @@ const PLACE_IT_GOLDEN = [
   'place:bass:A2', 'place:bass:C4', 'place:bass:B3', 'place:bass:F2',
 ];
 
+/** Key to Staff: index 0..23 (same 12 notes per clef as Place It; append new ones at the end). */
+const KEY_TO_STAFF_GOLDEN = [
+  'k2s:treble:G4', 'k2s:treble:C4', 'k2s:treble:A4', 'k2s:treble:F4',
+  'k2s:treble:E4', 'k2s:treble:B4', 'k2s:treble:D4', 'k2s:treble:C5',
+  'k2s:treble:D5', 'k2s:treble:E5', 'k2s:treble:F5', 'k2s:treble:G5',
+  'k2s:bass:F3', 'k2s:bass:G3', 'k2s:bass:E3', 'k2s:bass:A3',
+  'k2s:bass:D3', 'k2s:bass:C3', 'k2s:bass:B2', 'k2s:bass:G2',
+  'k2s:bass:A2', 'k2s:bass:C4', 'k2s:bass:B3', 'k2s:bass:F2',
+];
+
 describe('canonical item order is pinned', () => {
+  it('Key to Staff: every item keeps its index', () => {
+    expect(KEY_TO_STAFF.items.map((i) => i.id)).toEqual(KEY_TO_STAFF_GOLDEN);
+  });
+
   it('Place It: every item keeps its index', () => {
     expect(PLACE_IT.items.map((i) => i.id)).toEqual(PLACE_IT_GOLDEN);
   });
@@ -98,7 +116,7 @@ describe('canonical item order is pinned', () => {
 
   it('the canonical order is independent of the teaching order', () => {
     // Teaching order is per lane and editable; the canonical list is its own thing.
-    expect(NAME_IT.groups.treble!.map((i) => i.id.split(':')[2])).toEqual(TEACHING_ORDER.treble);
+    expect(NAME_IT.groups.treble!.map((i) => i.id.split(':')[2])).toEqual([...TEACHING_ORDER.treble, ...ACCIDENTAL_ORDER.treble]);
     expect(NAME_IT.items.slice(0, 13).map((i) => i.id)).toEqual(NAME_IT.groups.treble!.slice(0, 13).map((i) => i.id));
   });
 });
