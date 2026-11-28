@@ -1,7 +1,7 @@
 import { Synth } from '../audio/synth';
 import { type DecodedCode, type Profile, ProgressCodeError, decodeProfileSections, encodeProfile, mergeImport } from '../core/codec';
 import { type MasteryEvent, WEEKLY_GOAL, daysThisWeek, isDusty, level, recall, stripStyle } from '../core/engine';
-import { codeFromHash, codeFromPasted, progressQr } from '../core/progress-qr';
+import { codeFromHash, codeFromPasted, scannableQr } from '../core/progress-qr';
 import type { Clef } from '../core/music';
 import { type PlacementRun, MAX_ANSWERS, applyPlacement, startPlacement } from '../core/placement';
 import { placementLane } from '../core/placementFlow';
@@ -470,9 +470,17 @@ export class App {
 
   private renderSave(): HTMLElement {
     const code = encodeProfile(this.profile, this.now());
-    const qr = progressQr(`${location.origin}${location.pathname}`, code);
-    const qrHost = h('div', { class: 'qr', 'aria-label': 'QR code with your progress' });
-    qrHost.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    // `nrp:debug:qrBudget` (a character count) lets tests exercise the too-big case without a giant profile.
+    const debugBudget = Number(localStorage.getItem('nrp:debug:qrBudget'));
+    const qr = scannableQr(`${location.origin}${location.pathname}`, code, debugBudget > 0 ? debugBudget : undefined);
+    const qrHost = qr
+      ? h('div', { class: 'qr', 'aria-label': 'QR code with your progress' })
+      : h(
+          'p',
+          { class: 'qr-fallback', 'data-testid': 'qr-fallback' },
+          'Wow, you have lots of progress! It is too big for a picture code, so copy the code below instead.',
+        );
+    if (qr) qrHost.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
 
     const msg = h('p', { class: 'msg', 'aria-live': 'polite' });
     const input = h('textarea', { class: 'code-input', rows: 3, placeholder: 'Paste a progress code here', 'aria-label': 'Progress code to load' }) as HTMLTextAreaElement;
@@ -486,7 +494,7 @@ export class App {
         'section',
         { class: 'card' },
         h('h2', {}, 'Move your progress to another device'),
-        h('p', { class: 'muted' }, 'Your progress is saved on this device. To continue on another one, scan this code with its camera, or copy the code below.'),
+        h('p', { class: 'muted' }, 'Your progress is saved on this device. To continue on another one, scan the picture code with its camera, or copy the code below.'),
         qrHost,
         h('textarea', { class: 'code-output', readonly: true, rows: 3, 'aria-label': 'Your progress code', 'data-testid': 'progress-code', value: code }),
         h(

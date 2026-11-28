@@ -651,6 +651,15 @@ h3 {
   width: 100%;
   height: auto;
 }
+.qr-fallback {
+  margin: 8px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+}
 .code-output,
 .code-input {
   width: 100%;
