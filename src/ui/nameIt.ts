@@ -38,6 +38,10 @@ export function nameItPlay(host: PlayHost<string>, synth: Synth): PlayShell<stri
         accidentals: () => ITEMS.some((i) => isAccidental(i) && host.session.groups.includes(i.clef) && host.state.items[i.id]?.unlocked),
       }),
     newBadge: '✨ New note! Know it? If not, tap ?',
+    answerLabel: (answer) => {
+      const p = parseAnswerName(answer);
+      return p ? displayName({ ...p, octave: 4 }) : answer;
+    },
     correctMs: 700,
     mastered: (state) => {
       const c = masteryCounts(state);

@@ -298,6 +298,9 @@ function meetsSilver(it: ItemState, state: StudentState, pacing: Pacing, run: nu
   );
 }
 
+/** An answer without its input-style prefix ('pad:Db' -> 'Db'); anything else is returned as it is. */
+export const stripStyle = (answer: string): string => answer.replace(/^(?:pad|keys):/, '');
+
 export function level(it: ItemState): Level {
   if (!it.unlocked) return 'locked';
   return it.best === 2 ? 'gold' : it.best === 1 ? 'silver' : 'learning';
@@ -350,9 +353,12 @@ function applyAnswer(
     it.m = clamp(logit(p) - k * p, -6, 6);
     it.s = Math.max(2, it.s * (outcome === 'wrong' ? 0.6 : 0.8));
     if (outcome === 'wrong' && answer) {
-      const key = `${itemId}>${answer}`;
+      // Records keep the answer itself ('A', not 'pad:A' or 'keys:A'): the input style is not part of the
+      // mistake, and it keeps keys and saves consistent with those from before the accidental inputs.
+      const said = stripStyle(answer);
+      const key = `${itemId}>${said}`;
       state.confusions[key] = (state.confusions[key] ?? 0) + 1;
-      state.recentErrors.push({ itemId, answer, at: now });
+      state.recentErrors.push({ itemId, answer: said, at: now });
       if (state.recentErrors.length > PARAMS.maxErrors) state.recentErrors.shift();
     }
   }

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { gradeToken } from '../src/core/accidentals';
 import { decodeProfile, encodeProfile } from '../src/core/codec';
 import { diagnose, LESSONS } from '../src/core/diagnose';
-import { type StudentState, nameEngine, recall } from '../src/core/engine';
+import { type StudentState, nameEngine, recall, stripStyle } from '../src/core/engine';
 import { hintFor } from '../src/core/hints';
 import { ACCIDENTAL_ORDER, ITEMS, ITEMS_BY_CLEF, TEACHING_ORDER, inputStyleOf, itemById, naturalsSolid } from '../src/core/items';
 import { canPlace, startPlacement } from '../src/core/placement';
@@ -276,5 +276,30 @@ describe('progress codes', () => {
     const back = decodeProfile(code, T0);
     expect(back.name!.items['name:treble:F#4']).toMatchObject({ unlocked: true, n: 5, c: 5 });
     expect(back.name!.items['name:bass:Ab3']!.unlocked).toBe(true);
+  });
+});
+
+describe('mixed answer formats in confusions and recent errors', () => {
+  it('store the answer without its input style, so keys match old saves', () => {
+    const s = nameEngine.newStudent();
+    nameEngine.recordAnswer(s, 'name:treble:G4', 'wrong', 'pad:A', 1500, T0);
+    nameEngine.recordAnswer(s, 'name:treble:F#4', 'wrong', 'keys:G', 1500, T0 + 1);
+    nameEngine.recordAnswer(s, 'name:treble:C4', 'wrong', 'B', 1500, T0 + 2); // an old-style bare letter
+    expect(Object.keys(s.confusions).sort()).toEqual(['name:treble:C4>B', 'name:treble:F#4>G', 'name:treble:G4>A']);
+    expect(s.recentErrors.map((e) => e.answer)).toEqual(['A', 'G', 'B']);
+    expect(stripStyle('pad:Db')).toBe('Db');
+    expect(stripStyle('word:ACE')).toBe('word:ACE');
+  });
+
+  it('diagnose still works from tokens recorded through the engine, and from old letters', () => {
+    const s = nameEngine.newStudent();
+    nameEngine.recordAnswer(s, 'name:treble:F#4', 'wrong', 'pad:F', 1500, T0);
+    nameEngine.recordAnswer(s, 'name:treble:Bb4', 'wrong', 'keys:B', 1500, T0 + 1);
+    nameEngine.recordAnswer(s, 'name:treble:C#5', 'wrong', 'C', 1500, T0 + 2);
+    expect(diagnose(s, T0 + 3)).toBe('ignoresAccidental');
+    const clef = nameEngine.newStudent();
+    for (const [id, a] of [['name:bass:F3', 'pad:E'], ['name:bass:G3', 'keys:F'], ['name:bass:E3', 'D']] as const) nameEngine.recordAnswer(clef, id, 'wrong', a, 1500, T0);
+    // bass notes read as treble would be answered two letters off: a neighbour-or-swap diagnosis must not crash on tokens
+    expect(() => diagnose(clef, T0 + 5)).not.toThrow();
   });
 });
