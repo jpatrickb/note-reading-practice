@@ -41,17 +41,9 @@ export function letterInput(onAnswer: (answer: string | null) => void, target: (
     target: (id) => target(id) as AnswerName,
     onAnswer: (t) => onAnswer(bare(t)),
   });
-  const mods = pad.el.querySelector<HTMLElement>('.apad__mods')!;
-  mods.remove();
   return {
     ...pad,
-    ask(id) {
-      const on = letterItem(id).rung === 'enh';
-      pad.setAccidentals(on);
-      // Off means off the page, not just hidden: a hidden ♯ must not be the first pad key anything finds.
-      if (on) pad.el.prepend(mods);
-      else mods.remove();
-    },
+    ask: (id) => pad.setAccidentals(letterItem(id).rung === 'enh'), // off = absent from the page, not hidden
     markWrong: (id, answer) => pad.markWrong(id, `pad:${answer}` as AccidentalAnswer),
     fromKey(e) {
       const r = pad.fromKey(e);
