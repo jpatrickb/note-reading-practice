@@ -11,7 +11,9 @@
     "test:cov": "vitest run --coverage",
     "test:e2e": "playwright test",
     "check": "tsc --noEmit && eslint .",
-    "tunnel": "cloudflared tunnel --url http://localhost:5173"
+    "tunnel": "cloudflared tunnel --url http://localhost:5173",
+    "api:migrate": "wrangler d1 migrations apply DB --local --config wrangler.dev.toml",
+    "api:dev": "npm run build && npm run api:migrate && wrangler pages dev dist --d1 DB=00000000-0000-0000-0000-000000000000 --port 8788"
   },
   "dependencies": {
     "qrcode-generator": "^2.0.4"

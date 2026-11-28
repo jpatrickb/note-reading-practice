@@ -146,6 +146,20 @@ npm run tunnel       # HTTPS tunnel for testing on a real iPad (needs cloudflare
 npx vite --port 4196 # then open /dev/answer-input.html: harness for the accidental answer inputs (options in its header)
 ```
 
+### Sync API (Pages Functions + D1)
+
+The optional sync API lives in `functions/api/**` (handlers and SQL in `functions/_lib/`), its tables in
+`migrations/`, and its wire format in `src/core/syncProtocol.ts`. It never touches Cloudflare locally:
+
+```bash
+npm run api:migrate  # create the local D1 tables (.wrangler/, git-ignored) from migrations/
+npm run api:dev      # build, migrate, serve the app and /api/* on http://localhost:8788
+npm test             # tests/sync-api.test.ts runs the handlers on in-memory SQLite and on a real local D1
+```
+
+A new migration is a new numbered file in `migrations/` (never edit an applied one). The sync code is a
+bearer secret: never log it, never put it in an error body, never store it unhashed.
+
 ## Local testing is light; CI is heavy
 
 Locally, run the unit tests (`npm test`) plus only the e2e specs related to your change, on
