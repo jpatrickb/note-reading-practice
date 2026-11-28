@@ -8,7 +8,8 @@ Terraform for hosting on Cloudflare (free tier). One root module, applied once p
 | production | `main` | `notepractice` | https://notepractice.jpatrickbeal.com | `production.tfstate` |
 
 Each environment has: a Pages project (direct upload; GitHub Actions deploys with wrangler), its custom
-domain, and a proxied CNAME in the `jpatrickbeal.com` zone. State is stored in the R2 bucket
+domain, a proxied CNAME in the `jpatrickbeal.com` zone, and its own D1 database for the sync API (see
+[D1 database](#d1-database-sync-storage)). State is stored in the R2 bucket
 `notepractice-tfstate` through Terraform's S3 backend, with native lock files.
 
 CI applies this automatically (`.github/workflows/deploy.yml`). You shouldn't need to run it by hand.
@@ -38,6 +39,7 @@ My Profile → **API Tokens** → **Create Token** → **Custom token**:
 | Type | Permission | Access |
 |---|---|---|
 | Account | Cloudflare Pages | Edit |
+| Account | D1 | Edit |
 | Zone | DNS | Edit |
 | Zone | Zone | Read |
 
@@ -59,6 +61,70 @@ gh variable set CLOUDFLARE_ACCOUNT_ID --body "<account id>"   # dashboard → an
 
 The account ID is a *variable*, not a secret: Cloudflare doesn't treat it as sensitive, and it's
 needed to build the R2 endpoint URL.
+
+## D1 database (sync storage)
+
+| Environment | D1 database | Pages binding |
+|---|---|---|
+| staging | `notepractice-staging-sync` | `DB` |
+| production | `notepractice-sync` | `DB` |
+
+Each environment's Terraform state creates its own database and binds it to its own Pages project as `DB`
+(`env.DB` in `functions/api/**`, for both the production and preview deployment configs). Staging and
+production share nothing: different databases, different state files, different bindings. The database has
+`prevent_destroy`, because recreating it would delete every synced record. It holds only anonymous progress
+codes, versions and timestamps (design §6).
+
+Terraform outputs `d1_database_name`, `d1_database_id` and `d1_binding`; the deploy workflow uses them below.
+The binding name lives in one place (`local.d1_binding` in `main.tf`).
+
+### Migrations
+
+SQL files in `migrations/` (`NNNN_description.sql`, e.g. `0001_sync.sql`) are applied by
+`.github/workflows/deploy.yml`, after Terraform and before the new code is deployed:
+develop → the staging database, main → the production database. The step generates a throwaway
+`wrangler.d1.json` (ignored by version control, and not discovered by `wrangler pages deploy`) from the
+Terraform outputs and runs
+
+```bash
+npx wrangler d1 migrations apply DB --remote --config wrangler.d1.json
+```
+
+- **Idempotent.** Wrangler records applied files in the `d1_migrations` table and applies only new ones, in
+  name order. A re-run or a re-deploy of the same commit applies nothing.
+- **Forward-only.** Never edit, rename or delete an applied migration; fix mistakes with a new, higher-numbered
+  file. CI enforces this (`D1 migrations are append-only` in `ci.yml`) and the `NNNN_name.sql` naming.
+- **Expand, then contract.** Migrations run *before* the new Functions go live, so a migration has to keep the
+  previous deploy's code working (add columns and tables first, remove old ones in a later release).
+- **Staging first.** develop deploys before main, so every migration has already run against staging before it
+  runs in production. Try a risky one on staging first.
+- **Skipped when there is no `migrations/` directory.** PRs never apply anything: CI only runs
+  `fmt`/`validate`/`plan` for Terraform and the append-only check.
+
+To run one by hand (rarely needed): with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set, generate the
+same `wrangler.d1.json` from `terraform output` and run the command above.
+
+### Retention
+
+Records untouched for **400 days** are deleted (decision #11). `.github/workflows/retention.yml` runs
+`infra/retention.sql` daily against both databases (and on demand via *Run workflow*). It only logs a count,
+never rows: a sync code is the only credential to a record.
+
+Why a scheduled GitHub Actions workflow rather than the alternatives:
+
+- **Cron Trigger Worker.** Needs a separate Worker deployed and bound to the same D1, and a `Workers Scripts:
+  Edit` token scope we don't otherwise need. More infrastructure for a one-line DELETE.
+- **Cleanup on write inside the Function.** Needs no scope, but only runs when somebody saves progress, and it
+  adds work (and a failure path) to a kid's save request. A quiet period would leave expired data sitting there
+  even though retention is a privacy promise.
+- **GitHub Actions cron (chosen).** Reuses the token we already have (D1 → Edit), keeps the policy in a
+  reviewed SQL file, runs independently of traffic, and costs nothing on this public repo. The trade-offs:
+  scheduled workflows only run from the default branch (`main`), and GitHub pauses them after 60 days without
+  repository activity (re-enable under the Actions tab; deploys count as activity, so this should not happen
+  while the app is maintained).
+
+`infra/retention.sql` compares `updated_at`, which the Function sets on every `PUT`. Reads don't extend
+retention. It accepts epoch seconds or milliseconds.
 
 ## Running locally (optional)
 
