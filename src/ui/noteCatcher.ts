@@ -6,15 +6,17 @@ import type { Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
 import { hintFor } from '../core/hints';
 import { coreMode } from '../core/modes';
-import { type Clef, frequency, midi, noteId, parseNote } from '../core/music';
+import { type Clef, displayName, frequency, midi, noteId, parseNote, spokenName } from '../core/music';
 import {
   BLACK_KEY_TIP,
   CATCHER_RANGE,
   MIDDLE_C,
   NOTE_CATCHER,
   NOTE_CATCHER_MODE,
+  blackKeysLive,
   catchItem,
   missText,
+  sameKeyNote,
   whereIs,
 } from '../core/noteCatcher';
 import { renderStaff } from '../render/staff';
@@ -49,8 +51,8 @@ export function catcherCounts(state: StudentState): { gold: number; silver: numb
 }
 
 interface CatcherInput extends AnswerInput<string> {
-  /** Build the piano for this question. */
-  show(): void;
+  /** Build the piano for this question; black keys are answers only where `live`. */
+  show(live: boolean): void;
   /** The key pressed for the current question (null: none, or "?"). */
   given(): string | null;
 }
@@ -60,6 +62,7 @@ function catcherInput(synth: Synth, onAnswer: (answer: string | null) => void, t
   let keys: PianoKey[] = [];
   let given: string | null = null;
   let open = true;
+  let live = false;
   const slot = h('div', { class: 'catcher-input__piano' });
   const idk = h('button', { class: 'pad__key pad__idk catcher__idk', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => answer(null) }, '?');
   const tip = h('p', { class: 'catcher__tip', role: 'status', 'data-testid': 'catcher-tip' });
@@ -76,8 +79,8 @@ function catcherInput(synth: Synth, onAnswer: (answer: string | null) => void, t
 
   function answer(a: string | null) {
     if (!open) return;
-    // A black key is never an answer here: say so, with no score, and let the kid tap again.
-    if (a !== null && parseNote(a).acc) {
+    // Before the kid has reached sharps and flats a black key is no answer: say so, with no score, and let them tap again.
+    if (a !== null && parseNote(a).acc && !live) {
       tip.textContent = BLACK_KEY_TIP;
       synth.note(frequency(parseNote(a)));
       return;
@@ -96,11 +99,12 @@ function catcherInput(synth: Synth, onAnswer: (answer: string | null) => void, t
      * Rebuild the piano for the question. It is always the same one keyboard, whatever the clef, and
      * always starts centered on middle C, so where it is scrolled says nothing about the answer.
      */
-    show() {
+    show(isLive) {
+      live = isLive;
       piano?.dispose();
       keys = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high);
       // Middle C is marked all the time (C4 is never asked, so the mark is no clue); no other key shows anything.
-      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, onPress: (_m, id) => answer(id) });
+      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: live, onPress: (_m, id) => answer(id) });
       clear(slot);
       slot.append(piano.el);
       piano.reveal([midi(parseNote(MIDDLE_C))], false);
@@ -122,14 +126,16 @@ function catcherInput(synth: Synth, onAnswer: (answer: string | null) => void, t
     markRight(itemId) {
       const target = targetOf(itemId);
       // Right: a check. Otherwise the right key is shown as the target, next to the wrong one.
-      piano?.mark(midi(parseNote(target)), given === target ? 'right' : 'target');
+      // The key a kid taps is named by its sharp ('A#4' for B♭4), so "right" is the same KEY, not the same spelling.
+      const rightKey = given !== null && midi(parseNote(given)) === midi(parseNote(target));
+      piano?.mark(midi(parseNote(target)), rightKey ? 'right' : 'target');
       // After a miss or "?", bring the right key (and the tapped one, if any) into view together.
-      if (given !== target) piano?.reveal([midi(parseNote(target)), ...(given ? [midi(parseNote(given))] : [])], true);
-      return piano?.el.querySelector<HTMLElement>(`[data-note="${target}"]`) ?? null;
+      if (!rightKey) piano?.reveal([midi(parseNote(target)), ...(given ? [midi(parseNote(given))] : [])], true);
+      return piano?.el.querySelector<HTMLElement>(`[data-midi="${midi(parseNote(target))}"]`) ?? null;
     },
     markWrong(_itemId, ans) {
       piano?.mark(midi(parseNote(ans)), 'wrong');
-      return piano?.el.querySelector<HTMLElement>(`[data-note="${ans}"]`) ?? null;
+      return piano?.el.querySelector<HTMLElement>(`[data-midi="${midi(parseNote(ans))}"]`) ?? null;
     },
     fromKey(e) {
       // Letters can't pick an octave, so the keys themselves are focusable (arrows, Enter/Space).
@@ -163,30 +169,32 @@ export function noteCatcherPlay(host: PlayHost<string>, synth: Synth): PlayShell
     },
     renderPrompt: (id) => {
       draw(id);
-      input?.show();
+      input?.show(blackKeysLive(catchItem(id), host.state));
     },
-    reveal: (id, outcome) => draw(id, { label: catchItem(id).note.letter, state: outcome === 'correct' ? 'correct' : outcome === 'wrong' ? 'wrong' : 'reveal' }),
+    reveal: (id, outcome) => draw(id, { label: displayName(catchItem(id).note), state: outcome === 'correct' ? 'correct' : outcome === 'wrong' ? 'wrong' : 'reveal' }),
     // Nothing sounds when the question appears (the sound would give the key away by ear). The
     // pressed key sounds when pressed; after a miss or "?" the right key sounds too.
     play: (id, when) => {
       if (when !== 'answer') return;
       const target = noteId(catchItem(id).note);
       const given = input?.given() ?? null;
-      if (given !== target) synth.note(frequency(parseNote(target)), given === null ? 0 : 0.45, 1.2);
+      if (given === null || midi(parseNote(given)) !== midi(parseNote(target))) synth.note(frequency(parseNote(target)), given === null ? 0 : 0.45, 1.2);
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = catchItem(itemId);
       const hint = hintFor(item.note, item.clef);
-      const letter = item.note.letter;
+      const name = displayName(item.note);
+      const same = sameKeyNote(item.note);
       const fresh = isNew ? "Here's a new one! " : '';
       const lead =
         outcome === 'wrong'
           ? `${fresh}${missText(item, answer!)}`
-          : `${fresh}This note is ${letter}. ${isNew ? '' : 'Thanks for being honest! '}This ${letter} is ${whereIs(item.note)}.`;
+          : `${fresh}This note is ${name}. ${isNew ? '' : 'Thanks for being honest! '}This ${name} is ${whereIs(item.note)}.${same ? ` ${same}` : ''}`;
       return h(
         'div',
         { class: `hint hint--${outcome}` },
         h('p', { class: 'hint__lead' }, lead),
+        hint.accidental && h('p', {}, hint.accidental),
         h('p', {}, hint.position),
         hint.mnemonic && h('p', {}, '🧠 ', hint.mnemonic),
         h('p', {}, '🧭 ', hint.landmark),
@@ -214,8 +222,8 @@ export function renderCatcherMap(state: StudentState, now: number, opts: { lanes
             const it = state.items[item.id]!;
             const lvl = level(it);
             const dusty = isDusty(it, now);
-            const name = noteId(item.note);
-            const text = lvl === 'locked' ? 'Coming soon' : `${name} key: ${lvl}${dusty ? ' (needs a polish)' : ''}`;
+            const name = `${displayName(item.note)}${item.note.octave}`;
+            const text = lvl === 'locked' ? 'Coming soon' : `${spokenName(item.note)} ${item.note.octave} key: ${lvl}${dusty ? ' (needs a polish)' : ''}`;
             return h(
               'span',
               {
@@ -257,6 +265,6 @@ export const noteCatcherMode = defineMode<string>({
   renderMap: renderCatcherMap,
   itemLabel: (id) => {
     const item = catchItem(id);
-    return `${noteId(item.note)} key (${item.clef} clef)`;
+    return `${displayName(item.note)}${item.note.octave} key (${item.clef} clef)`;
   },
 });
