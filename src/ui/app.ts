@@ -1,6 +1,6 @@
 import { Synth } from '../audio/synth';
 import { type DecodedCode, type Profile, ProgressCodeError, decodeProfileSections, encodeProfile, mergeImport } from '../core/codec';
-import { type MasteryEvent, WEEKLY_GOAL, daysThisWeek, isDusty, level, recall } from '../core/engine';
+import { type MasteryEvent, WEEKLY_GOAL, daysThisWeek, isDusty, level, recall, stripStyle } from '../core/engine';
 import { codeFromHash, codeFromPasted, progressQr } from '../core/progress-qr';
 import type { Clef } from '../core/music';
 import { type PlacementRun, MAX_ANSWERS, applyPlacement, startPlacement } from '../core/placement';
@@ -633,7 +633,7 @@ export class App {
       .slice(0, 12)
       .map(([m, k, v]) => {
         const [id, ans] = k.split('>');
-        return `${m.itemLabel(id!)} → answered ${ans} ×${v}`;
+        return `${m.itemLabel(id!)} → answered ${stripStyle(ans ?? '')} ×${v}`;
       });
     const shift = (days: number) => () => {
       localStorage.setItem(OFFSET_KEY, String((offsetDays + days) * 86_400_000));
