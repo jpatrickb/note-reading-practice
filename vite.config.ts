@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { themeBootScript } from './src/ui/themeBootScript.ts';
 import { buildServiceWorker, precacheList } from './src/pwa/precache.ts';
 
 /** All files under `dir`, as paths relative to it. */
@@ -36,9 +37,17 @@ function serviceWorker(): Plugin {
   };
 }
 
+/** Replaces <!--theme-boot--> in index.html with the inline theme script (see themeBootScript.ts). */
+function themeBoot(): Plugin {
+  return {
+    name: 'nrp-theme-boot',
+    transformIndexHtml: (html) => html.replace('<!--theme-boot-->', `<script>${themeBootScript()}</script>`),
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [serviceWorker()],
+  plugins: [themeBoot(), serviceWorker()],
   server: { allowedHosts: ['.trycloudflare.com'] },
   test: {
     include: ['tests/**/*.test.ts'],

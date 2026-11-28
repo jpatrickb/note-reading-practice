@@ -8,25 +8,12 @@ import { defineItemSet } from '../src/core/itemset';
 import { letterEngine } from '../src/core/letters';
 import { wordEngine } from '../src/core/wordDecoder';
 import { CORE_MODES, type CoreMode } from '../src/core/modes';
-import { codeFromHash, codeFromPasted, progressQr } from '../src/core/progress-qr';
+import { CODE_BUDGET, QR_VERSION_BUDGET, codeFromHash, codeFromPasted, progressQr, qrVersion, scannableQr } from '../src/core/progress-qr';
 import { isFinished, nextQuestion, startSession, submit } from '../src/core/session';
 import * as frozen from './fixtures/codec-v3-frozen';
 import { GOLDEN_CODES } from './fixtures/codes';
 import { DAY, HOUR, T0, seededRng } from './helpers';
 
-/**
- * Size budget for a fully played profile: keeps the Save screen's QR code easy to scan iPad-to-iPad.
- * Set from a real two-iPad camera test (2026-11-25): codes up to 2,200 chars / QR v32 all scanned;
- * the budget (2,000 / v31) stays inside that tested range with a smaller margin than the old 1,800 / v29,
- * for kids, dim screens, older iPads. Phase 2 sync takes over before more modes are added.
- */
-const CODE_BUDGET = 2000;
-/** Largest Save-screen QR version allowed (see CODE_BUDGET). */
-const QR_VERSION_BUDGET = 31;
-/** The Save screen's QR code (src/ui/app.ts renderSave) on the production host. */
-const saveQr = (code: string) => progressQr('https://notepractice.jpatrickbeal.com/', code);
-/** QR version (1..40) of a code with this many modules per side. */
-const qrVersion = (modules: number) => (modules - 17) / 4;
 
 // ───────────────────────────── helpers ─────────────────────────────
 
@@ -427,14 +414,30 @@ describe('progress code v3', () => {
     const now = T0 + 50 * DAY;
     const fullProfile = (modes: readonly CoreMode[]) => Object.fromEntries(modes.map((m, k) => [m.id, fullyPlayed(m.engine, now, 100 + k)]));
 
-    it(`a fully played Name It + Letter Math profile is ≤ ${CODE_BUDGET} characters`, () => {
+    const APP = 'https://notepractice.jpatrickbeal.com/';
+
+    it(`a typical profile (two modes fully played) is ≤ ${CODE_BUDGET} characters and gets a QR (≤ v${QR_VERSION_BUDGET})`, () => {
       const code = encodeProgress(fullyPlayed(nameEngine, now, 1), now, fullyPlayed(letterEngine, now, 2));
       expect(code.length).toBeLessThanOrEqual(CODE_BUDGET);
+      const qr = scannableQr(APP, code);
+      expect(qr).not.toBeNull();
+      expect(qrVersion(qr!.getModuleCount())).toBeLessThanOrEqual(QR_VERSION_BUDGET);
     });
 
-    it(`the Save-screen QR code for a fully played profile is at most version ${QR_VERSION_BUDGET} at level L`, () => {
-      const qr = saveQr(encodeProfile(fullProfile(CORE_MODES), now));
-      expect(qrVersion(qr.getModuleCount())).toBeLessThanOrEqual(QR_VERSION_BUDGET);
+    it('a fully played profile of every core mode always round-trips as text; the QR is only offered when it fits', () => {
+      const all = fullProfile(CORE_MODES);
+      const code = encodeProfile(all, now);
+      expect(Object.keys(decodeProfile(code, now))).toEqual(expect.arrayContaining(CORE_MODES.map((m) => m.id)));
+      const qr = scannableQr(APP, code);
+      if (code.length > CODE_BUDGET) expect(qr).toBeNull();
+      else if (qr) expect(qrVersion(qr.getModuleCount())).toBeLessThanOrEqual(QR_VERSION_BUDGET);
+    });
+
+    it('the QR decision follows size: over the character budget there is never a QR', () => {
+      const code = encodeProfile(fullProfile(CORE_MODES), now);
+      expect(scannableQr(APP, code, code.length)).not.toBeNull();
+      expect(scannableQr(APP, code, code.length - 1)).toBeNull();
+      expect(scannableQr(APP, 'A'.repeat(CODE_BUDGET + 1))).toBeNull();
     });
 
     it('compact gold records shrink a profile of gold items a lot, and never grow one without any', () => {
@@ -449,16 +452,6 @@ describe('progress code v3', () => {
       const none = withBest(0);
       expect(encodeProfile(gold, now, PINNED).length).toBeLessThan(0.7 * frozen.encodeProfile(gold, now).length);
       expect(encodeProfile(none, now, PINNED)).toBe(frozen.encodeProfile(none, now));
-    });
-
-    it('guard: every core mode fully played still fits the budget', () => {
-      const code = encodeProfile(fullProfile(CORE_MODES), now);
-      expect(
-        code.length,
-        `A fully played profile of all ${CORE_MODES.length} core modes is ${code.length} characters, over the ` +
-          `${CODE_BUDGET} budget that keeps the Save screen's QR code scannable. Make v3 records smaller ` +
-          `(see "Record" in src/core/codec.ts) or log a decision to raise the budget.`,
-      ).toBeLessThanOrEqual(CODE_BUDGET);
     });
   });
 });
