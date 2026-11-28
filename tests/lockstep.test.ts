@@ -25,9 +25,31 @@ interface Setup {
   withDiagnose: boolean;
 }
 
+/**
+ * Name It as it was when this proof was written: naturals and ledger notes only. The sharps and flats (#34)
+ * deliberately change the learner model (they are held until the naturals are silver), which the frozen
+ * pre-#18 engine cannot know; they are covered by tests/name-it-accidentals.test.ts.
+ */
+const NAME_IT_NATURALS = {
+  ...NAME_IT,
+  items: NAME_IT.items.filter((i) => !i.note.acc),
+  groups: Object.fromEntries(Object.entries(NAME_IT.groups).map(([g, items]) => [g, items.filter((i) => !i.note.acc)])),
+} as ItemSet;
+
+describe('Name It as the naturals-only set: the answer is still the plain letter', () => {
+  it('every item answers with its letter, and a bare letter is graded right', () => {
+    expect(NAME_IT_NATURALS.items.length).toBeGreaterThan(30);
+    for (const i of NAME_IT_NATURALS.items as unknown as { id: string; note: { letter: string } }[]) {
+      const item = NAME_IT.get(i.id);
+      expect(NAME_IT.answerOf(item), i.id).toBe(item.note.letter);
+      expect(NAME_IT.isCorrect!(item, item.note.letter), i.id).toBe(true);
+    }
+  });
+});
+
 const SETUPS: Setup[] = [
-  { name: 'Name It (both clefs)', set: NAME_IT as ItemSet, groups: ['treble', 'bass'], withDiagnose: true },
-  { name: 'Name It (bass)', set: NAME_IT as ItemSet, groups: ['bass'], withDiagnose: true },
+  { name: 'Name It (both clefs)', set: NAME_IT_NATURALS, groups: ['treble', 'bass'], withDiagnose: true },
+  { name: 'Name It (bass)', set: NAME_IT_NATURALS, groups: ['bass'], withDiagnose: true },
   { name: 'Letter Math', set: LETTER_MATH as ItemSet, groups: [LETTER_GROUP], withDiagnose: false },
 ];
 
