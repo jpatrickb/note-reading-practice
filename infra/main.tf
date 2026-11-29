@@ -131,14 +131,14 @@ resource "cloudflare_ruleset" "api_rate_limit" {
   phase       = "http_ratelimit"
 
   rules = [{
-    description = "Limit /api/* to 60 requests per 10 s per IP"
+    description = "Limit /api/* to 20 requests per 10 s per IP"
     action      = "block"
     expression  = "starts_with(http.request.uri.path, \"/api/\") and http.host in {\"${var.app_name}.${var.zone_name}\" \"${var.app_name}-staging.${var.zone_name}\"}"
     enabled     = true
     ratelimit = {
       characteristics     = ["cf.colo.id", "ip.src"]
       period              = 10
-      requests_per_period = 60
+      requests_per_period = 20
       mitigation_timeout  = 10
     }
   }]

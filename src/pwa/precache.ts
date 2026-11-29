@@ -1,7 +1,7 @@
 // Build-time helpers for the service worker (used by the plugin in vite.config.ts). Pure, so tested.
 
 /** Files in dist/ that must never be precached: host config, the worker itself, source maps. */
-const SKIP = [/^_headers$/, /^_redirects$/, /^sw\.js$/, /\.map$/, /(^|\/)\./];
+const SKIP = [/^_headers$/, /^_redirects$/, /^_routes\.json$/, /^sw\.js$/, /\.map$/, /(^|\/)\./];
 
 /**
  * dist-relative paths (forward slashes) → the sorted list of URLs to precache, relative to the scope.

@@ -25,7 +25,7 @@ variable "app_name" {
 }
 
 variable "enable_api_waf" {
-  description = "Manage the /api/* rate-limit ruleset (production state only). Needs the API token's Zone > Transform/Rate limiting ruleset permission; see README."
+  description = "Manage the /api/* rate-limit ruleset (production state only). Needs the API token's Zone > Zone WAF > Edit permission; see README."
   type        = bool
   default     = false
 }
