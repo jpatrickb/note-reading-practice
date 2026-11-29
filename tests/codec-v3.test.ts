@@ -182,6 +182,7 @@ describe('progress code v3', () => {
       ['k2s', 6],
       ['words', 7],
       ['steps', 8],
+      ['echo', 10],
       ['keysig', 11],
     ]);
     expect(new Set(CORE_MODES.map((m) => m.tag)).size).toBe(CORE_MODES.length);
