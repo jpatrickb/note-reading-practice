@@ -15,6 +15,7 @@ import { PARAMS, recall } from '../src/core/engine';
 import { CORE_MODES } from '../src/core/modes';
 import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
+import { SNOWMAN_MODE, buildAnswerSpace, spellAnswerSpace } from '../src/core/snowman';
 import { WORD_MODE, setNameItSource } from '../src/core/wordDecoder';
 import { WORD_LISTS } from '../src/core/words';
 import { MOVES, MOVE_MODE } from './fixtures/moves';
@@ -33,6 +34,11 @@ interface Case {
    * a 3-answer mode earned 1 silver in 2 of 5 runs. (Nothing ever unlocks or reaches gold.)
    */
   luckySilver: number;
+  /**
+   * Distinct answers the mode's ITEMS have, when far fewer than `space` (a snowman's answer is one of 7 pairs
+   * though a kid can enter 49): by chance a repeat then comes up 1 time in this many. Default: `space.length`.
+   */
+  itemAnswers?: number;
 }
 
 /**
@@ -73,6 +79,12 @@ const CASES: Case[] = [
   // must also find every key (see tests/find-all.test.ts for the random-tapper odds).
   { name: 'Find All (stage 1, two octaves)', mode: FIND_ALL_MODE, groups: ['near'], space: LETTERS, luckySilver: 0 },
   { name: 'Find All (both stages)', mode: FIND_ALL_MODE, groups: ['near', 'keys'], space: LETTERS, luckySilver: 0 },
+  // Snowman Chords: the answer is the two letters above the given root. Spelling is any two letters (49);
+  // building is any two of the staff's 11 positions (letters, plus the "right letters, not stacked" form).
+  { name: 'Snowman Chords (spell)', mode: SNOWMAN_MODE, groups: ['spell'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7 },
+  { name: 'Snowman Chords (build, treble)', mode: SNOWMAN_MODE, groups: ['treble'], space: buildAnswerSpace('treble'), luckySilver: 0, itemAnswers: 7 },
+  { name: 'Snowman Chords (build, bass)', mode: SNOWMAN_MODE, groups: ['bass'], space: buildAnswerSpace('bass'), luckySilver: 0, itemAnswers: 7 },
+  { name: 'Snowman Chords (all lanes)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'bass'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7 },
   { name: 'a mode with three answers', mode: MOVE_MODE, groups: ['a', 'b'], space: MOVES, luckySilver: 1 },
 ];
 const SEEDS = [1, 2, 3, 4, 5];
@@ -100,7 +112,7 @@ describe('every shipped mode is under the guardrails', () => {
   });
 });
 
-describe.each(CASES)('guardrails: $name', ({ mode, groups, space, luckySilver }) => {
+describe.each(CASES)('guardrails: $name', ({ mode, groups, space, luckySilver, itemAnswers }) => {
   const run = (policy: Policy<string>, sessions: number, seed: number) =>
     simulate({ mode, groups, policy, sessions, seed });
 
@@ -176,7 +188,7 @@ describe.each(CASES)('guardrails: $name', ({ mode, groups, space, luckySilver })
       const answers = r.picks.map((id) => mode.engine.answerOf(id));
       const repeats = answers.filter((a, i) => i > 0 && a === answers[i - 1]).length;
       // By chance alone a repeat would come up 1 time in `space.length`.
-      expect(repeats / answers.length, `seed ${seed}`).toBeLessThan(0.6 / space.length);
+      expect(repeats / answers.length, `seed ${seed}`).toBeLessThan(0.6 / (itemAnswers ?? space.length));
     }
   });
 
