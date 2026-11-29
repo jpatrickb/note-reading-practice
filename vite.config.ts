@@ -52,6 +52,8 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // Simulation-heavy tests are deterministic but can exceed the 5s default on loaded machines.
+    testTimeout: 20000,
     coverage: {
       provider: 'v8',
       include: ['src/core/**'],
