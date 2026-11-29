@@ -507,6 +507,19 @@ describe.each([
       expect(await missCount()).toBe(1); // just the create
     });
 
+    it('refunds into the same hour it reserved from, even when the request straddles the hour', async () => {
+      await create(A);
+      await testDb.db.prepare('DELETE FROM rate_limit').run();
+      const base = (Math.floor(T0 / 3_600_000) + 1) * 3_600_000 - 1000; // one second before the hour turns
+      let calls = 0;
+      const straddling: Deps = { now: () => (calls++ === 0 ? base : base + 2000), random: () => 0.99 };
+      expect((await getRecord(ctx('/api/sync', { code: A }), straddling)).status).toBe(200);
+      expect(calls).toBeGreaterThan(1); // the clock really did move on during the request
+      const rows = (await testDb.db.prepare("SELECT key, count FROM rate_limit WHERE key LIKE 'miss:%'").all<{ key: string; count: number }>()).results;
+      expect(rows.every((r) => r.count === 0)).toBe(true); // nothing is left counted for a hit
+      expect(rows).toHaveLength(1); // and it was all done in the hour it started
+    });
+
     it('counts every create attempt as a miss', async () => {
       await seed('miss', 'ip', LIMITS.miss.max - 1);
       expect((await create(A)).status).toBe(201); // the 200th miss
@@ -615,6 +628,21 @@ describe.each([
         expect(await counters()).toBe(before);
         expect((await put('word-word-word-00', { progress: P2, baseVersion: 1 })).status).toBe(409); // updates are not creates
         expect((await create(A, P1, { ip: '203.0.113.50' })).status).toBe(201);
+      });
+
+      it('costs no write to refuse a create when the overall limit (or the client limit) is already full', async () => {
+        const writes = (sql: string[]) => sql.filter((q) => /^\s*(INSERT|UPDATE|DELETE)/i.test(q));
+        for (const full of ['createAll', 'create'] as const) {
+          await testDb.reset();
+          await seed(full, full === 'create' ? 'ip' : 'all', LIMITS[full].max);
+          const before = await counters();
+          const spy = spyOn(testDb.db);
+          const res = await put(A, { progress: P1, baseVersion: 0 }, {}, { DB: spy.db, SYNC_PEPPER: PEPPER });
+          expect(res.status, full).toBe(429);
+          expect(res.headers.get('Retry-After')).not.toBeNull();
+          expect(writes(spy.sql), full).toEqual([]);
+          expect(await counters(), full).toBe(before);
+        }
       });
 
       it(`allows ${LIMITS.createAll.max} new codes an hour in total, from any clients`, async () => {

@@ -167,9 +167,16 @@ export async function settleLookups(db: D1Like, env: Env, now: number, who: Clie
 export async function reserveCreate(db: D1Like, env: Env, now: number, who: Client): Promise<number | null> {
   const state = await missState(db, env, now, who);
   if (state.used.own + 1 > state.own || (who.wide !== null && state.used.wide + 1 > state.wide)) return state.resetIn;
+  // Read the create counters too, so a refusal (the common case once createAll is full) writes nothing.
+  const mine = await keyOf(env, 'create', who.client, now);
+  const all = await keyOf(env, 'createAll', 'all', now);
+  const { results } = await db.prepare('SELECT key, count FROM rate_limit WHERE key IN (?, ?)').bind(mine.key, all.key).all<{ key: string; count: number }>();
+  const count = (key: string) => results.find((r) => r.key === key)?.count ?? 0;
+  if (count(mine.key) + 1 > LIMITS.create.max) return secondsUntil(mine.resetsAt, now);
+  if (count(all.key) + 1 > LIMITS.createAll.max) return secondsUntil(all.resetsAt, now);
   const claims: Claim[] = [
-    { bucket: 'create', subject: who.client, n: 1, limit: LIMITS.create.max },
     { bucket: 'createAll', subject: 'all', n: 1, limit: LIMITS.createAll.max },
+    { bucket: 'create', subject: who.client, n: 1, limit: LIMITS.create.max },
     { bucket: 'miss', subject: who.client, n: 1, limit: state.own },
   ];
   if (who.wide !== null) claims.push({ bucket: 'miss48', subject: who.wide, n: 1, limit: state.wide });

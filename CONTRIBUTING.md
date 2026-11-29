@@ -162,7 +162,8 @@ bearer secret: it travels in the `X-Sync-Code` header (never a URL), is never lo
 body, and never stored unhashed. The API answers 503 until the `SYNC_PEPPER` secret (32+ characters) is set; set
 `SYNC_HOST` to the custom domain in production so `*.pages.dev` is refused. Teacher-page clients
 (#42/#43): a batch of up to 60 codes is fine normally, but after a 429 (the guess counters are in "tight" mode)
-request at most `TIGHT_BATCH_CODES` (10) at a time and honor `Retry-After`.
+request at most `TIGHT_BATCH_CODES` (10) at a time and honor `Retry-After`; if a chunk still gets 429, shrink
+the next one to 10 minus the misses (stale codes) already seen this hour.
 
 ## Local testing is light; CI is heavy
 

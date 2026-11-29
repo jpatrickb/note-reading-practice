@@ -39,6 +39,9 @@ export const MAX_BATCH_CODES = 60;
  * global guess counter trips, the budget drops to 10 outstanding lookups for the rest of the hour,
  * and a larger batch gets 429 with a Retry-After. A teacher page (#42/#43) must then page through
  * its students in chunks of at most this many codes, and not retry the big batch until Retry-After.
+ * Misses already charged this hour also count against those 10 (a hit is given back, a miss is not),
+ * so when a chunk gets 429 the page should shrink the next chunk to 10 minus the misses it has had
+ * (stale codes in the list), and wait for Retry-After once that reaches 0.
  */
 export const TIGHT_BATCH_CODES = 10;
 

@@ -85,10 +85,11 @@ interface Looked {
  * for everything, and nothing is written.
  */
 async function withLookups(db: D1Like, env: Env, deps: Deps, who: Client, n: number, lookup: () => Promise<Looked>): Promise<Response> {
-  const { wait } = await reserveLookups(db, env, deps.now(), who, n);
+  const now = deps.now(); // read once: a request that straddles the hour must refund into the counter it took from
+  const { wait } = await reserveLookups(db, env, now, who, n);
   if (wait !== null) return limited(wait);
   const { response, misses } = await lookup();
-  await settleLookups(db, env, deps.now(), who, n, misses);
+  await settleLookups(db, env, now, who, n, misses);
   return response;
 }
 
@@ -167,10 +168,11 @@ export async function putRecord(ctx: Ctx, deps: Deps): Promise<Response> {
  * must never hand a stranger the record (GET it, with the code, instead).
  */
 async function createRecord(db: D1Like, env: Env, deps: Deps, who: Client, hash: string, progress: string): Promise<Response> {
-  const wait = await reserveCreate(db, env, deps.now(), who);
+  const now = deps.now(); // read once, as in withLookups
+  const wait = await reserveCreate(db, env, now, who);
   if (wait !== null) return limited(wait);
   const made = await store.create(db, hash, progress, deps.now(), 1 + Math.floor(deps.random() * 2 ** 30));
-  await settleLookups(db, env, deps.now(), who, 1, 1);
+  await settleLookups(db, env, now, who, 1, 1);
   if (made) return json(made satisfies PutResponse, 201);
   const current = await store.find(db, hash, deps.now());
   // A retried create whose first attempt landed (the response was lost) is already done.
