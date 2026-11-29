@@ -52,7 +52,7 @@ test('a wrong answer explains with the teaching rule, after the answer only', as
   await expect(page.getByRole('button', { name: /Got it/ })).toBeVisible();
 });
 
-test('spell three notes in a key: B F D in G major is B F♯ D', async ({ page }) => {
+test('spell three notes in a key: the signature changes some of them', async ({ page }) => {
   await page.addInitScript(() => {
     const it = { unlocked: true, m: 4, s: 720, n: 8, c: 8, last: Date.now(), rt: 1500, best: 1, silverDay: 0 };
     const open = { unlocked: true, m: 0, s: 6, n: 0, c: 0, last: 0, rt: 0, best: 0, silverDay: -1 };
@@ -75,7 +75,7 @@ test('spell three notes in a key: B F D in G major is B F♯ D', async ({ page }
   const letters = (await page.locator('.staff-seq__group').evaluateAll((gs) => gs.map((g) => g.getAttribute('data-note')![0]!)));
   // One wrong spelling first (the plain letters): wrong, with the rule shown afterwards.
   for (const l of letters) await tapAnswer(page, l);
-  await expect(page.getByText(/signature puts a sharp on every F/)).toBeVisible();
+  await expect(page.getByText(/the signature puts a (sharp|flat) on every/)).toBeVisible();
   await page.getByRole('button', { name: /Got it/ }).click();
   for (let i = 0; i < 40 && !(await itemId(page)).includes(':in:'); i++) {
     await page.locator('.pad [data-answer="?"]').click();

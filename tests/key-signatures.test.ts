@@ -228,10 +228,10 @@ describe('feedback', () => {
 
   it('C major: no sharps or flats', () => expect(keySigHint(item('ks:bass:C')).lines.join(' ')).toContain('C major'));
 
-  it('an inKey hint lists the changed letters and walks through each note', () => {
+  it('an inKey hint lists the changed letters', () => {
     const f = keySigHint(item('ks:treble:in:G')).lines.join(' ');
     expect(f).toContain('Every F is sharp');
-    expect(f).toContain('B stays B, F becomes F♯, D stays D');
+    expect(f).toContain('G major has 1 sharp: F♯');
   });
 
   it('answering with the other spelling of the same key says so kindly; other mistakes get no special text', () => {

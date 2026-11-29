@@ -319,16 +319,11 @@ export function keySigHint(item: KeySigItem): KeyHint {
   const altered = alteredLetters(count);
   const names = altered.map((l) => `${l}${count > 0 ? '♯' : '♭'}`);
   if (item.rung === 'inKey') {
-    const walk = item.notes!.map((n) => {
-      const out = noteAnswer(item, n);
-      return accidentalFor(count, n.letter) === 0 ? `${n.letter} stays ${n.letter}` : `${n.letter} becomes ${shown(out)}`;
-    });
     return {
       lines: [
         count === 0
           ? 'C major has no sharps or flats, so every note keeps its plain name.'
           : `${key} has ${sharpsOrFlats(count)}: ${names.join(' ')}. Every ${altered.join(', ')} is ${count > 0 ? 'sharp' : 'flat'}, in every octave.`,
-        `Your notes: ${walk.join(', ')}.`,
       ],
     };
   }
