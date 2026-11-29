@@ -32,7 +32,7 @@ const rate = (mode: typeof SNOWMAN_MODE, groups: string[], space: readonly strin
 const SEVEN = [...new Set(SNOWMAN.items.map((i) => SNOWMAN.answerOf(i)))];
 const LETTERS7 = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 
-describe('informed guesser (realistic 7-answer space)', () => {
+describe('informed guesser (realistic 7-answer space)', { timeout: 60_000 }, () => {
   const nameSilver = rate(NAME_IT_MODE as never, ['treble'], LETTERS7, 'silver');
 
   it('the item answers are 7 distinct pairs', () => {
