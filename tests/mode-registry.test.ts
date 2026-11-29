@@ -73,6 +73,7 @@ describe('the core mode registry', () => {
       ['k2s', 6],
       ['words', 7],
       ['steps', 8],
+      ['melody', 12],
     ]);
   });
 
@@ -88,7 +89,7 @@ describe('profile storage', () => {
     const profile = loadProfile(store, [...CORE_MODES, MOVES_CORE]);
     for (const m of [...CORE_MODES, MOVES_CORE]) play(m, profile[m.id]!, T0, 20);
     saveProfile(store, profile, [...CORE_MODES, MOVES_CORE]);
-    expect([...store.data.keys()].sort()).toEqual(['nrp:v1:state', 'nrp:v1:state:catch', 'nrp:v1:state:find', 'nrp:v1:state:k2s', 'nrp:v1:state:letters', 'nrp:v1:state:moves', 'nrp:v1:state:place', 'nrp:v1:state:steps', 'nrp:v1:state:words']);
+    expect([...store.data.keys()].sort()).toEqual(['nrp:v1:state', 'nrp:v1:state:catch', 'nrp:v1:state:find', 'nrp:v1:state:k2s', 'nrp:v1:state:letters', 'nrp:v1:state:melody', 'nrp:v1:state:moves', 'nrp:v1:state:place', 'nrp:v1:state:steps', 'nrp:v1:state:words']);
 
     const back = loadProfile(store, [...CORE_MODES, MOVES_CORE]);
     for (const m of [...CORE_MODES, MOVES_CORE]) expect(back[m.id], m.id).toEqual(profile[m.id]);
@@ -131,6 +132,7 @@ describe('profile storage', () => {
     now = play(coreMode('k2s'), profile.k2s!, now, 30);
     now = play(coreMode('words'), profile.words!, now, 30);
     now = play(coreMode('steps'), profile.steps!, now, 30);
+    now = play(coreMode('melody'), profile.melody!, now, 30);
     const code = encodeProfile(profile, now);
 
     const restored = decodeProfile(code, now);
@@ -281,7 +283,7 @@ describe('the UI mode registry', () => {
   };
 
   it('registers every mode, each backed by a core mode', () => {
-    expect(MODES.map((m) => m.id)).toEqual(['name', 'letters', 'place', 'catch', 'find', 'k2s', 'words', 'steps']);
+    expect(MODES.map((m) => m.id)).toEqual(['name', 'letters', 'place', 'catch', 'find', 'k2s', 'words', 'steps', 'melody']);
     for (const m of MODES) {
       expect(m.core, m.id).toBe(coreMode(m.id));
       expect(m.session.engine, m.id).toBe(m.core.engine);
@@ -299,8 +301,8 @@ describe('the UI mode registry', () => {
     expect(m.blurb.split(/\s+/).length, `"${m.blurb}" is more than 8 words`).toBeLessThanOrEqual(8);
     expect(MODE_GROUPS.map((g) => g.id)).toContain(m.group);
     const state = m.core.engine.newStudent();
-    // Open from the start, except a mode that builds on another (Word Decoder needs Name It notes).
-    expect(m.availability(profile())).toEqual(m.id === 'words' ? { ok: false, reason: 'Learn a few more notes in Name It first!' } : { ok: true });
+    // Open from the start, except a mode that builds on another (Word Decoder and Melody Boss need Name It notes).
+    expect(m.availability(profile())).toEqual(m.id === 'words' ? { ok: false, reason: 'Learn a few more notes in Name It first!' } : m.id === 'melody' ? { ok: false, reason: 'Learn 5 more notes in Name It to play tunes!' } : { ok: true });
     expect(m.counts(state)).toEqual({ gold: 0, silver: 0 });
     for (const item of m.core.engine.set.items.slice(0, 40)) expect(m.itemLabel(item.id).length, item.id).toBeGreaterThan(0);
     expect(m.groups(['treble'], silverProfile()).length).toBeGreaterThan(0);
@@ -343,8 +345,8 @@ describe('the UI mode registry', () => {
   });
 
   it('the test-only locked mode exists only behind debug, and is locked with a reason', () => {
-    expect(registeredModes().map((m) => m.id)).toEqual(['name', 'letters', 'place', 'catch', 'find', 'k2s', 'words', 'steps']);
-    expect(registeredModes(true).map((m) => m.id)).toEqual(['name', 'letters', 'place', 'catch', 'find', 'k2s', 'words', 'steps', 'demo-locked']);
+    expect(registeredModes().map((m) => m.id)).toEqual(['name', 'letters', 'place', 'catch', 'find', 'k2s', 'words', 'steps', 'melody']);
+    expect(registeredModes(true).map((m) => m.id)).toEqual(['name', 'letters', 'place', 'catch', 'find', 'k2s', 'words', 'steps', 'melody', 'demo-locked']);
     expect(lockedDemoMode.availability(profile())).toEqual({ ok: false, reason: 'Learn 7 notes in Name It first!' });
     expect(() => lockedDemoMode.createPlay({} as never, {} as never)).toThrow();
     // Its model is not a registered one: nothing about it is saved or put in a code.
@@ -405,7 +407,7 @@ describe('the home mode chooser', () => {
 
   it('shows a card per mode, grouped under headings in the fixed order, hiding empty groups', () => {
     render(MODES, 'name');
-    expect([...document.querySelectorAll('.mode-group__title')].map((e) => e.textContent)).toEqual(['Read notes', 'Find keys', 'Alphabet & theory']);
+    expect([...document.querySelectorAll('.mode-group__title')].map((e) => e.textContent)).toEqual(['Read notes', 'Find keys', 'Alphabet & theory', 'Play music']);
     expect(card('name').textContent).toContain('Name It');
     expect(card('name').textContent).toContain('Read the note, tap its name');
     expect(card('letters').textContent).toContain('Next letter, skips and intervals');
@@ -426,7 +428,7 @@ describe('the home mode chooser', () => {
   });
 
   it('is one radio group with a single tab stop, and arrow keys move through the open cards', () => {
-    const { el, onSelect } = render([...MODES.filter((m) => m.id !== 'catch' && m.id !== 'find' && m.id !== 'k2s' && m.id !== 'words' && m.id !== 'steps'), sample('lock', 'music', true)], 'name');
+    const { el, onSelect } = render([...MODES.filter((m) => m.id !== 'catch' && m.id !== 'find' && m.id !== 'k2s' && m.id !== 'words' && m.id !== 'steps' && m.id !== 'melody'), sample('lock', 'music', true)], 'name');
     expect(el.getAttribute('role')).toBe('radiogroup');
     expect(el.getAttribute('aria-label')).toBe('Game');
     expect(document.querySelectorAll('.mode-card[role="radio"]')).toHaveLength(4);

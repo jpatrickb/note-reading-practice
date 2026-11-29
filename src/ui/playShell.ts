@@ -187,7 +187,7 @@ export class PlayShell<A extends string = string> {
 
     if (res.outcome === 'correct') {
       this.chrome.feedback.append(praise(medal, this.mode.praiseTarget ? target : ''));
-      this.timer = window.setTimeout(() => this.advance(), medal ? MEDAL_MS : this.mode.correctMs);
+      this.timer = window.setTimeout(() => this.advance(), medal ? Math.max(MEDAL_MS, this.mode.correctMs) : this.mode.correctMs);
       return;
     }
 
