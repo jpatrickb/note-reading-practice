@@ -174,7 +174,7 @@ export function noteCatcherPlay(host: PlayHost<string>, synth: Synth): PlayShell
     },
     renderPrompt: (id) => {
       draw(id);
-      input?.show(blackKeysLive(catchItem(id), host.state), !!catchItem(id).note.acc);
+      input?.show(blackKeysLive(catchItem(id)), !!catchItem(id).note.acc);
     },
     reveal: (id, outcome) => draw(id, { label: displayName(catchItem(id).note), state: outcome === 'correct' ? 'correct' : outcome === 'wrong' ? 'wrong' : 'reveal' }),
     // Nothing sounds when the question appears (the sound would give the key away by ear). The

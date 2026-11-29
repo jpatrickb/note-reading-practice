@@ -8,7 +8,7 @@
 // Sharps and flats (#36): "Find all the F♯s!" asks for every black key of that pitch. They are appended after the
 // naturals and open only when the lane's seven letters are all silver (owner decision on #10); a far-stage one also
 // waits for the same sharp or flat to be silver in the near stage. A black key is a real answer only where the kid
-// has reached them (blackKeysLive); before that it is a tip, as it always was.
+// asked for them (blackKeysLive); on a letter question a black tap is a tip, as it always was.
 
 import { type StudentState, createEngine, level } from './engine';
 import { defineItemSet } from './itemset';
@@ -123,11 +123,11 @@ function accidentalsOpen(state: StudentState, item: FindItem): boolean {
 const lane = (item: FindItem): readonly FindItem[] => FIND_ALL.groups[item.span === 'near' ? NEAR_LANE : FAR_LANE]!;
 
 /**
- * Is a black key a real answer for this question? Yes for a sharp or flat question, and for a letter question
- * once the kid has reached accidentals in its lane (the seven letters silver). Why: until then black keys are
- * a tip; after, tapping one for "all the Gs" is a real confusion and, if it never counted, a free probe.
+ * Is a black key a real answer for this question? Only for a sharp or flat question. On a letter question a black
+ * tap is a no-score tip: the plain letter says the keys are white, so it tells nothing, and black keys sit over the
+ * tops of the white keys, so a slip is likely (and a miss here would end the question).
  */
-export const blackKeysLive = (item: FindItem, state: StudentState): boolean => !!item.acc || lane(item).every((i) => i.acc || silver(state, i.id));
+export const blackKeysLive = (item: FindItem): boolean => !!item.acc;
 
 /**
  * Which lanes a session practices: the gentle two-octave stage until every one of its letters is silver

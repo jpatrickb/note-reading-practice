@@ -5,8 +5,8 @@
 // answer, with its own kind explanation.
 //
 // Sharps and flats (#36) are appended after every natural, alternating like Name It's. The keyboard has no
-// spelling (A♯ and B♭ are ONE key), so a black key is graded by pitch. A black key is a real answer once the kid
-// has reached accidentals in that clef (see blackKeysLive); before that it is just a tip, never a miss.
+// spelling (A♯ and B♭ are ONE key), so a black key is graded by pitch. A black key is a real answer only on a sharp
+// or flat question (see blackKeysLive); on a natural question it is a tip, never a miss.
 
 import { createEngine } from './engine';
 import { ACCIDENTAL_ORDER, TEACHING_ORDER } from './items';
@@ -89,14 +89,12 @@ export function naturalsSolid(state: StudentState, clef: Clef): boolean {
 }
 
 /**
- * Is a black key a real answer for this question? Yes for a sharp or flat question, and for a natural one
- * once the kid has reached accidentals in the clef (every natural silver). Why: until then black keys are
- * new to the game and a tap is a curiosity, so it only gets a tip; after, a black key for a white-key
- * question is a real confusion (the kid knows black keys are in play), and if it never counted it would be a
- * free "not this one" probe. Reads the learner's state; no globals.
+ * Is a black key a real answer for this question? Only for a sharp or flat question. On a natural question a
+ * black tap is always a no-score tip: the plain staff note already says the answer is a white key, so the tap
+ * carries no information, and black keys sit over the tops of the white keys, so a slip is likely.
  */
-export function blackKeysLive(item: CatchItem, state: StudentState): boolean {
-  return !!item.note.acc || naturalsSolid(state, item.clef);
+export function blackKeysLive(item: CatchItem): boolean {
+  return !!item.note.acc;
 }
 
 export const catcherEngine = createEngine(NOTE_CATCHER);
@@ -184,11 +182,12 @@ export function missText(item: CatchItem, answer: string): string {
 export function diagnoseCatcher(state: StudentState, now: number): string | null {
   const errors = state.recentErrors.slice(-WINDOW).filter((e) => e.itemId.startsWith('catch:'));
   const octaveMisses = errors.filter((e) => classifyMiss(catchItem(e.itemId), e.answer).kind === 'octave');
-  if (octaveMisses.length < 3) return diagnoseAccidental(state, now);
-  const seen = state.lessonsSeen.octave ?? 0;
-  if (now - seen < COOLDOWN_MS) return null;
-  state.lessonsSeen.octave = now;
-  return 'octave';
+  // Each lesson has its own cooldown: one on cooldown never hides the other that is due.
+  if (octaveMisses.length >= 3 && now - (state.lessonsSeen.octave ?? 0) >= COOLDOWN_MS) {
+    state.lessonsSeen.octave = now;
+    return 'octave';
+  }
+  return diagnoseAccidental(state, now);
 }
 
 /** The sharp or flat ignored (the white key of its letter), at least 3 of the last 8 errors: look left of the note. */
@@ -223,7 +222,7 @@ export const CATCHER_LESSONS = {
 export const NOTE_CATCHER_MODE: SessionMode<string> = { engine: catcherEngine, diagnose: diagnoseCatcher, lessons: CATCHER_LESSONS };
 
 /**
- * Shown (not scored) when a black key is tapped before the kid has reached sharps and flats in this clef: this
- * note is a white key, so just try again. Once black keys are live (blackKeysLive) a black tap is a real answer.
+ * Shown (not scored) when a black key is tapped on a natural question: this
+ * note is a white key, so just try again. A black tap is a real answer only on a sharp or flat question (blackKeysLive).
  */
 export const BLACK_KEY_TIP = "That's a black key. This note is a white key. Try again!";

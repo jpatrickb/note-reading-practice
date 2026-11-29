@@ -112,13 +112,10 @@ describe('Note Catcher: sharps and flats after the naturals', () => {
 });
 
 describe('Note Catcher: when a black key is a real answer', () => {
-  it('always for a sharp or flat question; for a natural one only once the clef reaches accidentals', () => {
-    const fresh = catcherEngine.newStudent();
-    expect(catchLive(catchItem('catch:treble:G4'), fresh)).toBe(false);
-    expect(catchLive(catchItem('catch:treble:Bb4'), fresh)).toBe(true);
-    silverAll(fresh, naturalIds('treble'));
-    expect(catchLive(catchItem('catch:treble:G4'), fresh)).toBe(true);
-    expect(catchLive(catchItem('catch:bass:F3'), fresh)).toBe(false); // the other clef has not got there
+  it('only on a sharp or flat question, whatever the learner has reached', () => {
+    expect(catchLive(catchItem('catch:treble:G4'))).toBe(false);
+    expect(catchLive(catchItem('catch:bass:F3'))).toBe(false);
+    expect(catchLive(catchItem('catch:treble:Bb4'))).toBe(true);
   });
 });
 
@@ -151,6 +148,16 @@ describe('Note Catcher: why a key was wrong, kindly', () => {
     expect(sameKeyNote(parseNote('G4'))).toBeNull();
     // Even a wrong black key points out that the staff's spelling names the key the kid should find.
     expect(missText(bb4, 'G#4')).toContain('B♭ and A♯ are the same key');
+  });
+
+  it('each lesson has its own cooldown: an octave lesson on cooldown does not hide a due accidental lesson', () => {
+    const state = catcherEngine.newStudent();
+    for (let i = 0; i < 3; i++) state.recentErrors.push({ itemId: 'catch:treble:G4', answer: 'G5', at: T0 });
+    for (let i = 0; i < 3; i++) state.recentErrors.push({ itemId: 'catch:treble:F#4', answer: 'F4', at: T0 });
+    state.lessonsSeen.octave = T0; // just shown
+    expect(diagnoseCatcher(state, T0 + 60_000)).toBe('accidental');
+    expect(diagnoseCatcher(state, T0 + 120_000)).toBeNull(); // both cooling down
+    expect(diagnoseCatcher(state, T0 + 31 * 60_000)).toBe('octave'); // octave is due again first
   });
 
   it('a kid who keeps ignoring the sign gets one kind lesson, then a cooldown', () => {
@@ -221,13 +228,11 @@ describe('Find All: sharps and flats', () => {
     expect(findGroups(state)).toEqual(['near', 'keys']);
   });
 
-  it('a black key is a real answer only for sharp/flat questions and once the stage reaches them', () => {
-    const state = findEngine.newStudent();
-    expect(findLive(findItem('find:2oct:G'), state)).toBe(false);
-    expect(findLive(findItem('find:2oct:F#'), state)).toBe(true);
-    silverAll(state, FIND_ALL.groups.near!.slice(0, 7).map((i) => i.id));
-    expect(findLive(findItem('find:2oct:G'), state)).toBe(true);
-    expect(findLive(findItem('find:G'), state)).toBe(false); // the whole-keyboard stage has not got there
+  it('a black key is a real answer only for sharp/flat questions', () => {
+    expect(findLive(findItem('find:2oct:G'))).toBe(false);
+    expect(findLive(findItem('find:G'))).toBe(false);
+    expect(findLive(findItem('find:2oct:F#'))).toBe(true);
+    expect(findLive(findItem('find:Bb'))).toBe(true);
   });
 
   it('words and hints: prompt with the symbol, the other name of the same keys, a black-key landmark', () => {
@@ -283,16 +288,18 @@ describe('the Note Catcher screen with black keys', () => {
     expect(s.session.results).toHaveLength(0);
   });
 
-  it('after it, a black key for a white-key question is a real wrong answer, kindly explained, with big hit areas', async () => {
+  it('even once the clef has reached accidentals, a black key on a white-key question is a tip, never a miss, however often it is tapped', async () => {
     const s = catcher('catch:treble:G4', true);
     await tick();
-    // A real answer, but its hit area stays piano-shaped: a wide one would steal taps meant for the white keys.
-    expect(document.querySelector('.piano--big-black')).toBeNull();
-    press('F#4');
-    expect(s.session.results[0]!.outcome).toBe('wrong');
-    expect(keyEl('F#4').dataset.mark).toBe('wrong');
-    expect(keyEl('G4').dataset.mark).toBe('target');
-    expect(lead()).toContain("That's a black key. This note is a white key: G.");
+    expect(document.querySelector('.piano--big-black')).toBeNull(); // a wide black key would steal taps meant for white keys
+    for (let i = 0; i < 4; i++) {
+      press('F#4');
+      expect(tip()).toBe(BLACK_KEY_TIP);
+    }
+    expect(s.session.results).toHaveLength(0);
+    expect(keyEl('F#4').dataset.mark).toBeUndefined();
+    press('G4');
+    expect(s.session.results[0]!.outcome).toBe('correct');
   });
 
   it('a flat question is answered with the sharp-spelled key: A#4 is B♭4, and the staff names it B♭ afterwards', async () => {
@@ -397,19 +404,20 @@ describe('the Find All screen with black keys', () => {
     expect(s.session.results[0]!.outcome).toBe('correct');
   });
 
-  it('a white-key question: black keys are a tip until the stage reaches accidentals, a real wrong answer after', async () => {
-    const before = finder('find:2oct:G');
-    await tick();
-    expect(document.querySelector('.piano--big-black')).toBeNull();
-    press('F#3');
-    expect(tip()).toBe(BLACK_TIP);
-    expect(before.session.results).toHaveLength(0);
-    document.body.innerHTML = '';
-    const after = finder('find:2oct:G', ['near']);
-    await tick();
-    expect(document.querySelector('.piano--big-black')).toBeNull();
-    press('F#3');
-    expect(after.session.results[0]!.outcome).toBe('wrong');
-    expect(lead()).toContain('That key is F♯ (also called G♭). We were finding Gs.');
+  it('a letter question: a black key is always a tip, never a miss that ends it, even once the stage has reached accidentals', async () => {
+    for (const lanes of [[], ['near']] as const) {
+      document.body.innerHTML = '';
+      const s = finder('find:2oct:G', lanes);
+      await tick();
+      expect(document.querySelector('.piano--big-black')).toBeNull();
+      press('F#3');
+      expect(tip()).toBe(BLACK_TIP);
+      expect(s.session.results).toHaveLength(0);
+      expect(document.querySelector('.piano [data-mark]')).toBeNull();
+      expect(document.querySelectorAll('.piano__key--black.is-zone')).toHaveLength(0);
+      press('G3');
+      press('G4');
+      expect(s.session.results[0]!.outcome).toBe('correct');
+    }
   });
 });

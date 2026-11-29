@@ -196,7 +196,7 @@ export function findAllPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
         count,
         ...(item.span === 'near' ? [h('span', { class: 'find-zone-note' }, 'Look in the tinted keys.')] : []),
       );
-      input?.show(id, blackKeysLive(item, host.state), !!item.acc);
+      input?.show(id, blackKeysLive(item), !!item.acc);
     },
     // Nothing sounds when the question appears (a sound would give a key away by ear). Each key sounds
     // as it is tapped; at the end all the keys play low to high, so the answer is heard together.
