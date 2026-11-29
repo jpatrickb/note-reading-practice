@@ -3,12 +3,13 @@
 //
 // WHAT AN ENGINE ITEM IS: one phrase (clef + notes). The kid's ANSWER is the whole phrase: the keys they
 // played, in order, as note ids joined by spaces ('E4 F4 G4'). The shared engine grades the whole answer, so:
-//  - there is NO partial credit. A phrase is `correct` only if every note was right on the first try with no
-//    "?" (`submission`); any wrong key makes the whole phrase wrong; any "?" (and no miss) makes it "idk".
-//    The per-note record (`misses`) is for hints only; it never earns anything.
+//  - there is NO partial credit beyond one slip: a phrase is `correct` only if no "?" was used and at most
+//    `allowedMisses(n)` = floor(n / 6) notes were wrong on the first try (0 for 3-5 notes, 1 for 6-8; see
+//    `submission`); more wrong keys make the whole phrase wrong; a "?" (and no excess miss) makes it "idk".
+//    The per-note record (`misses`) also feeds hints (a missed note shows the right one).
 //  - a guess is hopeless: a masher, or a guesser who knows which phrases are open, gets the one right answer
-//    string out of the open phrases at best (`INFORMED_SPACE`); a guesser tapping keys needs every note
-//    right (about 1 in 15 per note). Guardrail tests pin both.
+//    string out of the open phrases at best (`informedSpace`); a guesser tapping keys needs every note
+//    (bar one slip) right, about 1 in 15 per note. Guardrail tests pin both.
 //  - rewards come only from the shared engine (silver, gold, unlocks); replaying a mastered phrase earns nothing (D12).
 //
 // AVAILABILITY (the gating hook): a phrase opens only when every pitch in it is a SILVER Name It note in its
@@ -49,24 +50,30 @@ export const INITIAL_OPEN = 5;
  */
 export const CANONICAL_ORDER: readonly string[] = [
   // treble
-  'melody:treble:E4-F4-G4', 'melody:treble:G4-F4-E4', 'melody:treble:C4-E4-G4', 'melody:treble:G4-E4-C4',
-  'melody:treble:E4-F4-G4-A4', 'melody:treble:A4-G4-F4-E4', 'melody:treble:F4-G4-A4-G4', 'melody:treble:G4-A4-G4-F4-E4-E4',
-  'melody:treble:C4-E4-G4-E4-C4', 'melody:treble:E4-G4-A4-G4-E4-C4', 'melody:treble:G4-A4-B4', 'melody:treble:B4-A4-G4',
-  'melody:treble:E4-F4-G4-A4-B4', 'melody:treble:B4-A4-G4-F4-E4', 'melody:treble:C4-D4-E4', 'melody:treble:E4-D4-C4',
-  'melody:treble:C4-D4-E4-F4-G4-F4-E4-D4', 'melody:treble:G4-F4-E4-D4-C4', 'melody:treble:G4-A4-B4-C5-C5',
-  'melody:treble:C5-B4-A4-G4-F4-E4-D4-C4', 'melody:treble:C4-E4-G4-C5', 'melody:treble:C5-G4-E4-C4',
-  'melody:treble:C5-D5-C5-B4-A4-G4', 'melody:treble:D5-C5-B4-A4-G4', 'melody:treble:E5-D5-C5-B4-C5',
-  'melody:treble:G4-C5-E5', 'melody:treble:C5-D5-E5-F5-E5-D5-C5', 'melody:treble:E5-F5-G5',
-  'melody:treble:G5-F5-E5-D5-C5', 'melody:treble:C5-E5-G5-E5-G5-C5', 'melody:treble:F5-G5-A5',
-  'melody:treble:A5-G5-F5-E5-D5-C5',
+  'melody:treble:E4-F4-G4-A4', 'melody:treble:E4-G4-E4-C4', 'melody:treble:E4-F4-E4-C4',
+  'melody:treble:E4-A4-G4-F4', 'melody:treble:E4-G4-F4-E4', 'melody:treble:F4-G4-A4-G4',
+  'melody:treble:E4-F4-G4', 'melody:treble:G4-F4-E4', 'melody:treble:C4-E4-G4',
+  'melody:treble:G4-E4-C4', 'melody:treble:C4-E4-G4-E4-C4', 'melody:treble:A4-G4-F4-E4',
+  'melody:treble:G4-A4-G4-F4-E4-E4', 'melody:treble:E4-G4-A4-G4-E4-C4', 'melody:treble:G4-A4-B4',
+  'melody:treble:B4-A4-G4', 'melody:treble:E4-F4-G4-A4-B4', 'melody:treble:B4-A4-G4-F4-E4',
+  'melody:treble:C4-D4-E4', 'melody:treble:E4-D4-C4', 'melody:treble:G4-F4-E4-D4-C4',
+  'melody:treble:C4-D4-E4-F4-G4-F4-E4-D4', 'melody:treble:G4-A4-B4-C5-C5', 'melody:treble:C4-E4-G4-C5',
+  'melody:treble:C5-G4-E4-C4', 'melody:treble:C5-B4-A4-G4-F4-E4-D4-C4', 'melody:treble:D5-C5-B4-A4-G4',
+  'melody:treble:C5-D5-C5-B4-A4-G4', 'melody:treble:G4-C5-E5', 'melody:treble:E5-D5-C5-B4-C5',
+  'melody:treble:C5-D5-E5-F5-E5-D5-C5', 'melody:treble:E5-F5-G5', 'melody:treble:C5-E5-G5-E5-G5-C5',
+  'melody:treble:G5-F5-E5-D5-C5', 'melody:treble:F5-G5-A5', 'melody:treble:A5-G5-F5-E5-D5-C5',
   // bass
-  'melody:bass:D3-E3-F3', 'melody:bass:F3-E3-D3', 'melody:bass:D3-F3-A3', 'melody:bass:A3-F3-D3',
-  'melody:bass:E3-F3-G3-A3', 'melody:bass:A3-G3-F3-E3', 'melody:bass:F3-G3-A3-G3', 'melody:bass:D3-E3-F3-G3-A3-G3',
-  'melody:bass:D3-E3-F3-E3-D3', 'melody:bass:G3-F3-E3-D3-E3-D3', 'melody:bass:C3-D3-E3', 'melody:bass:E3-D3-C3',
-  'melody:bass:C3-D3-E3-F3-G3', 'melody:bass:G3-F3-E3-D3-C3', 'melody:bass:C3-E3-G3', 'melody:bass:G3-E3-C3',
-  'melody:bass:B2-C3-D3', 'melody:bass:D3-C3-B2', 'melody:bass:B2-C3-D3-E3-F3-E3-D3-C3', 'melody:bass:D3-B2-G2',
-  'melody:bass:G2-A2-B2-C3-D3', 'melody:bass:D3-C3-B2-A2-G2', 'melody:bass:E3-G3-C4', 'melody:bass:G3-A3-C4',
-  'melody:bass:C4-A3-G3-E3-C3', 'melody:bass:C3-E3-G3-C4', 'melody:bass:C4-G3-E3-C3',
+  'melody:bass:D3-E3-F3-G3', 'melody:bass:D3-F3-D3-A3', 'melody:bass:D3-E3-D3-A3',
+  'melody:bass:D3-A3-G3-F3', 'melody:bass:D3-G3-F3-E3', 'melody:bass:F3-G3-A3-G3',
+  'melody:bass:E3-F3-G3-A3', 'melody:bass:A3-G3-F3-E3', 'melody:bass:D3-E3-F3',
+  'melody:bass:F3-E3-D3', 'melody:bass:D3-E3-F3-E3-D3', 'melody:bass:D3-F3-A3',
+  'melody:bass:A3-F3-D3', 'melody:bass:G3-F3-E3-D3-E3-D3', 'melody:bass:D3-E3-F3-G3-A3-G3',
+  'melody:bass:C3-D3-E3', 'melody:bass:E3-D3-C3', 'melody:bass:C3-E3-G3',
+  'melody:bass:G3-E3-C3', 'melody:bass:C3-D3-E3-F3-G3', 'melody:bass:G3-F3-E3-D3-C3',
+  'melody:bass:B2-C3-D3', 'melody:bass:D3-C3-B2', 'melody:bass:B2-C3-D3-E3-F3-E3-D3-C3',
+  'melody:bass:D3-B2-G2', 'melody:bass:G2-A2-B2-C3-D3', 'melody:bass:D3-C3-B2-A2-G2',
+  'melody:bass:G3-A3-C4', 'melody:bass:E3-G3-C4', 'melody:bass:C3-E3-G3-C4',
+  'melody:bass:C4-G3-E3-C3', 'melody:bass:C4-A3-G3-E3-C3',
 ];
 
 const items = (clef: Clef): MelodyItem[] => PHRASES[clef].map((phrase) => ({ id: phrase.id, clef, phrase, pitches: pitchesOf(phrase) }));
@@ -150,18 +157,31 @@ export const informedSpace = (clef: Clef): string[] => MELODY_SET.groups[clef]!.
 export type NoteResult = { mark: 'right' } | { mark: 'wrong'; key: string } | { mark: 'idk' };
 
 /**
- * What the play screen submits for a finished phrase (the engine does the grading): the phrase's answer if
- * every note was right first try; null ("I don't know") if there was a "?" and no wrong key; otherwise the
- * keys as played, which can never equal the answer. A wrong key outweighs a "?" (a miss is a miss).
- * No partial credit: nothing here depends on how many notes were right.
+ * How many notes of a phrase may be missed (first try, each wrong key) and still count as right: one slip is
+ * allowed from 6 notes up (`floor(n / 6)`: 0 for 3-5 notes, 1 for 6-8). Why: an honest reader who slips on 3%
+ * of notes would get an 8-note phrase fully right only 78% of the time, below silver's bar, and the ladder
+ * would stall. Never applies to a "?", which is "I don't know", not a slip.
+ */
+export const allowedMisses = (noteCount: number) => Math.floor(noteCount / 6);
+
+/**
+ * What the play screen submits for a finished phrase (the engine does the grading):
+ *  - the phrase's answer if no "?" was used and the wrong keys number at most `allowedMisses` (a slip still
+ *    shows the right note in feedback; the reward stays earned: the phrase was read right);
+ *  - otherwise, if any wrong key is over the allowance: the keys as played, which never equal the answer
+ *    (a miss outweighs a "?");
+ *  - otherwise null ("I don't know") when a "?" was used.
+ * The reward is still earned, not given: a guesser cannot get a phrase right (see the guardrail tests).
  */
 export function submission(item: MelodyItem, results: readonly NoteResult[]): string | null {
   if (results.length !== item.pitches.length) throw new Error(`Expected ${item.pitches.length} note results, got ${results.length}`);
-  if (results.some((r) => r.mark === 'wrong')) {
+  const wrongs = results.filter((r) => r.mark === 'wrong').length;
+  if (wrongs > allowedMisses(item.pitches.length)) {
     const played = results.map((r, i) => (r.mark === 'wrong' ? r.key : item.pitches[i]!));
     if (played.every((k, i) => k === item.pitches[i])) throw new Error('A wrong note must differ from the right one');
     return answerString(played);
   }
+  for (const [i, r] of results.entries()) if (r.mark === 'wrong' && r.key === item.pitches[i]) throw new Error('A wrong note must differ from the right one');
   return results.some((r) => r.mark === 'idk') ? null : answerString(item.pitches);
 }
 

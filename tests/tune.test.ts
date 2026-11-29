@@ -87,8 +87,8 @@ describe('validateTune', () => {
   });
 
   it('checks durations and bars: no note across a bar line, the tune ends on one', () => {
-    expect(validateTune({ ...base, notes: [{ pitch: 'E4', beats: 0.25 }, { pitch: 'G4', beats: 3.75 }] })[0]).toMatch(/0.25 beats/);
-    expect(validateTune({ ...base, notes: [{ pitch: 'E4', beats: 3 }, { pitch: 'G4', beats: 2 }, { pitch: 'A4', beats: 3 }] })).toContain('note 2 crosses a bar line');
+    expect(validateTune({ ...base, notes: [{ pitch: 'E4', beats: 0.3 }, { pitch: 'G4', beats: 3.7 }] })[0]).toMatch(/0.3 beats/);
+    expect(validateTune({ ...base, notes: [{ pitch: 'E4', beats: 3 }, { pitch: 'G4', beats: 2 }, { pitch: 'A4', beats: 3 }] })).toContain('note 2 crosses a bar line (tie two notes instead)');
     expect(validateTune({ ...base, notes: [{ pitch: 'E4', beats: 3 }] })).toContain('the tune must end at the end of a bar');
   });
 
@@ -97,7 +97,7 @@ describe('validateTune', () => {
     expect(validateTune({ ...base, chords })).toEqual([]);
     expect(validateTune({ ...base, chords: [{ ...chords[0]!, beats: 3 }] })).toContain('chords must cover exactly the length of the melody');
     expect(validateTune({ ...base, chords: [{ ...chords[0]!, root: 'H' }] })[0]).toMatch(/not a root/);
-    expect(validateTune({ ...base, credit: { source: 'x', license: 'copyright' as never } })).toContain('unknown license');
+    expect(validateTune({ ...base, credit: { source: 'x', license: 'copyright' as never } })).toContain('credit needs a source and a license of original or public-domain');
   });
 });
 

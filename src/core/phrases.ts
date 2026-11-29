@@ -4,7 +4,7 @@
 // its clef, so a kid can only be asked to play notes they have met (gating lives in melodyBoss.ts). A phrase
 // carries simple I-IV-V accompaniment chords (autoChords) for the "hear it come alive" reward.
 //
-// Teaching order: lexicographic on (the latest-taught Name It note the phrase needs, distinct notes, biggest
+// Teaching order: the 5 starters first (see below), then lexicographic on (the latest-taught Name It note the phrase needs, distinct notes, biggest
 // leap in staff steps, length). So phrases open as the notes they need do, and within a stage the easiest
 // (fewest notes, steps before skips) come first. Authors list rows in any order; the library sorts them
 // (stable, so ties keep the author's order). Editing this order is free; the CANONICAL order (progress
@@ -28,10 +28,17 @@ export const phraseId = (clef: Clef, pitches: readonly string[]) => `melody:${cl
 const ORIGINAL = { source: 'original', license: 'original' } as const;
 
 /** Rows: the melody in the tune text form, without the header. */
+/**
+ * The STARTERS: the 5 phrases open from the start in each clef. They all begin on the same note and have the
+ * same length (and use only the first five Name It notes), so neither the first note nor the length gives the
+ * answer away: the kid has to read the rest. They come first, in this order, ahead of the graded rest.
+ */
+const TREBLE_STARTERS: readonly string[] = ['E4q F4q G4q A4q', 'E4q G4q E4q C4q', 'E4q F4q E4q C4q', 'E4q A4q G4q F4q', 'E4q G4q F4q E4q'];
+const BASS_STARTERS: readonly string[] = ['D3q E3q F3q G3q', 'D3q F3q D3q A3q', 'D3q E3q D3q A3q', 'D3q A3q G3q F3q', 'D3q G3q F3q E3q'];
+
 const TREBLE_ROWS: readonly string[] = [
   'E4q F4q G4h',
   'G4q F4q E4h',
-  'E4q F4q G4q A4q',
   'A4q G4q F4q E4q',
   'F4q G4q A4q G4q',
   'G4q A4q G4q F4q | E4h E4h',
@@ -117,20 +124,23 @@ export function compareDifficulty(a: Pick<Tune, 'clef' | 'notes'>, b: Pick<Tune,
   return 0;
 }
 
-function build(clef: Clef, rows: readonly string[]): Phrase[] {
-  const phrases = rows.map((row) => {
+function build(clef: Clef, starters: readonly string[], rows: readonly string[]): Phrase[] {
+  const make = (row: string) => {
     const bare = parseTune('tmp', `${clef} 4/4 80 ${row}`);
     const id = phraseId(clef, pitchesOf(bare));
     const tune = parseTune(id, `${clef} 4/4 80 ${row}`, { credit: ORIGINAL });
     return { ...tune, clef, chords: autoChords(tune), credit: ORIGINAL } as Phrase;
-  });
-  return phrases.sort(compareDifficulty);
+  };
+  return [...starters.map(make), ...rows.map(make).sort(compareDifficulty)];
 }
+
+/** How many phrases open each lane (the starters). */
+export const STARTER_COUNT = 5;
 
 /** The library per clef, in teaching order (easiest first). */
 export const PHRASES: Readonly<Record<Clef, readonly Phrase[]>> = {
-  treble: build('treble', TREBLE_ROWS),
-  bass: build('bass', BASS_ROWS),
+  treble: build('treble', TREBLE_STARTERS, TREBLE_ROWS),
+  bass: build('bass', BASS_STARTERS, BASS_ROWS),
 };
 
 export const ALL_PHRASES: readonly Phrase[] = [...PHRASES.treble, ...PHRASES.bass];

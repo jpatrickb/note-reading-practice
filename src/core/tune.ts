@@ -5,19 +5,31 @@
 // Text form (what authors write and what `formatTune` prints):
 //
 //   treble 4/4 80 E4q F4q G4h | G4q F4q E4h
+//   treble 4/4 96 key=G pickup=1 D4q | G4q. A4e B4q G4q | B4h~ B4q Rq
 //   bass 3/4 90 pickup=1 D3q | E3h. | F3h.
 //
-//   header:   <clef> <n>/<d> <bpm> [pickup=<beats>]
-//   notes:    <pitch><duration>, pitch = A-G + optional # or b + octave (or R for a rest)
-//   duration: e = half a beat, q = 1, q. = 1.5, h = 2, h. = 3, w = 4 (beats of a quarter note)
-//   '|' bar lines are optional, but when written they must fall exactly where the meter puts them.
+//   header:   <clef> <n>/<d> <bpm> [key=<K>] [pickup=<beats>]
+//   notes:    <pitch><duration>[~], pitch = A-G + optional # or b + octave (or R for a rest)
+//   duration: s = 16th (1/4 beat), e = 8th (1/2), e. = dotted 8th (3/4), q = 1, q. = 1.5, h = 2, h. = 3, w = 4
+//             (beats count quarter notes, whatever the meter's bottom number)
+//   '~'       ties the note to the NEXT one (same pitch; may cross a bar line). It plays as one long note.
+//   '|'       bar lines are optional, but when written they must fall exactly where the meter puts them.
 //
-// Chords (optional) are { root, quality, beats } spans that together cover the whole tune; `autoChords`
-// makes a simple I-IV-V accompaniment in C major. `tuneEvents` turns a tune into `NoteEvent`s for
-// `Synth.playSequence` (src/audio/sequence.ts) and says which event each tune note became (for `onNote`).
+// KEY SIGNATURE (optional `key`, major keys C G D A E F Bb Eb Ab Db): pitches are always ABSOLUTE spellings
+// (an F# in G major is written 'F#4'), so the key never changes what a pitch means. It is checked against the
+// spelling: black keys in a sharp key must be sharps, in a flat key flats. The renderer decides what to engrave.
+//
+// Chords (optional) are { root, quality: maj|min|dim|dom7, beats } spans that together cover the whole tune;
+// `autoChords` makes a simple I-IV-V accompaniment in the tune's key. `tuneEvents` turns a tune into
+// `NoteEvent`s for `Synth.playSequence` (src/audio/sequence.ts) and says which event each tune note became.
+//
+// NEVER THROWS: `validateTune` and `tuneEvents` return problems for any malformed shape (saved or imported
+// data). Only `parseTune` / `formatTune` / `assertTune` throw a TuneError, by design.
+//
+// TODO (not yet needed): triplets; per-note ornaments; lyrics (no lyrics in v1, see issue #12).
 
 import { type NoteEvent, MAX_BPM, MIN_BPM } from '../audio/sequence';
-import { type Clef, type Note, RANGES, diatonic, midi, parseAnswerName, parseNote } from './music';
+import { type Clef, type Note, RANGES, diatonic, midi, parseNote } from './music';
 
 export const REST = 'R';
 
@@ -26,9 +38,11 @@ export interface TuneNote {
   pitch: string;
   /** Length in beats (a quarter note = 1). */
   beats: number;
+  /** Tied to the next note (which must have the same pitch); plays as one note. May cross a bar line. */
+  tie?: boolean;
 }
 
-export type ChordQuality = 'maj' | 'min';
+export type ChordQuality = 'maj' | 'min' | 'dim' | 'dom7';
 
 export interface TuneChord {
   /** Octave-less spelled root: 'C', 'F', 'Bb'. */
@@ -51,6 +65,8 @@ export interface Tune {
   bpm: number;
   /** Time signature [beats per bar, note value]: [4, 4], [3, 4], [6, 8]. */
   meter: readonly [number, number];
+  /** Major key signature, if any (see KEYS). Absent = C major. */
+  key?: string;
   /** Beats in a short first bar (an upbeat), if any. */
   pickup?: number;
   notes: readonly TuneNote[];
@@ -59,8 +75,30 @@ export interface Tune {
 }
 
 /** Note lengths the format allows (beats), with their text symbols. */
-export const DURATION_SYMBOLS: Readonly<Record<string, number>> = { e: 0.5, q: 1, 'q.': 1.5, h: 2, 'h.': 3, w: 4 };
+export const DURATION_SYMBOLS: Readonly<Record<string, number>> = { s: 0.25, e: 0.5, 'e.': 0.75, q: 1, 'q.': 1.5, h: 2, 'h.': 3, w: 4 };
 const SYMBOL_OF = new Map(Object.entries(DURATION_SYMBOLS).map(([s, b]) => [b, s]));
+
+/** Major keys: the tonic, whether it is spelled with sharps or flats, and its I, IV and V roots. */
+export const KEYS: Readonly<Record<string, { sharps: boolean; flats: boolean; chords: readonly [string, string, string] }>> = {
+  C: { sharps: true, flats: true, chords: ['C', 'F', 'G'] },
+  G: { sharps: true, flats: false, chords: ['G', 'C', 'D'] },
+  D: { sharps: true, flats: false, chords: ['D', 'G', 'A'] },
+  A: { sharps: true, flats: false, chords: ['A', 'D', 'E'] },
+  E: { sharps: true, flats: false, chords: ['E', 'A', 'B'] },
+  F: { sharps: false, flats: true, chords: ['F', 'Bb', 'C'] },
+  Bb: { sharps: false, flats: true, chords: ['Bb', 'Eb', 'F'] },
+  Eb: { sharps: false, flats: true, chords: ['Eb', 'Ab', 'Bb'] },
+  Ab: { sharps: false, flats: true, chords: ['Ab', 'Db', 'Eb'] },
+  Db: { sharps: false, flats: true, chords: ['Db', 'Gb', 'Ab'] },
+};
+
+/** Semitones above the root for each chord quality. */
+const CHORD_INTERVALS: Readonly<Record<ChordQuality, readonly number[]>> = {
+  maj: [0, 4, 7],
+  min: [0, 3, 7],
+  dim: [0, 3, 6],
+  dom7: [0, 4, 7, 10],
+};
 
 export const barBeats = (meter: readonly [number, number]) => (meter[0] * 4) / meter[1];
 export const tuneBeats = (t: Pick<Tune, 'notes'>) => t.notes.reduce((a, n) => a + n.beats, 0);
@@ -83,8 +121,9 @@ export function noteStarts(t: Pick<Tune, 'notes'>): number[] {
 /** Spellings no kid should meet: E#, B#, Fb, Cb (real, but they only confuse) and double accidentals. */
 const AWKWARD = new Set(['E#', 'B#', 'Fb', 'Cb']);
 
-/** Why a pitch is not allowed in this clef, or null if it is. */
-export function pitchProblem(pitch: string, clef: Clef): string | null {
+/** Why a pitch is not allowed in this clef (and key), or null if it is. Never throws. */
+export function pitchProblem(pitch: unknown, clef: Clef, key?: string): string | null {
+  if (typeof pitch !== 'string') return 'a pitch must be text like "E4"';
   let note: Note;
   try {
     note = parseNote(pitch);
@@ -94,40 +133,74 @@ export function pitchProblem(pitch: string, clef: Clef): string | null {
   const acc = note.acc ?? 0;
   if (acc === 2 || acc === -2) return `"${pitch}": double sharps and flats are not used`;
   if (AWKWARD.has(`${note.letter}${acc === 1 ? '#' : acc === -1 ? 'b' : ''}`)) return `"${pitch}" is an awkward spelling; write it as its natural neighbour`;
-  const { low, high } = RANGES[clef];
-  if (diatonic(note) < diatonic(low) || diatonic(note) > diatonic(high)) return `"${pitch}" is outside the ${clef} range`;
+  const k = key === undefined ? undefined : KEYS[key];
+  if (k && acc === 1 && !k.sharps) return `"${pitch}": in ${key} major black keys are written as flats`;
+  if (k && acc === -1 && !k.flats) return `"${pitch}": in ${key} major black keys are written as sharps`;
+  const range = RANGES[clef];
+  if (!range) return `unknown clef "${String(clef)}"`;
+  if (diatonic(note) < diatonic(range.low) || diatonic(note) > diatonic(range.high)) return `"${pitch}" is outside the ${clef} range`;
   return null;
 }
 
-/** Everything wrong with a tune (empty = valid). Never throws. */
-export function validateTune(t: Tune): string[] {
-  const out: string[] = [];
-  if (!t.id) out.push('missing id');
-  if (t.clef !== 'treble' && t.clef !== 'bass') out.push(`unknown clef "${String(t.clef)}"`);
-  if (!Number.isFinite(t.bpm) || t.bpm < MIN_BPM || t.bpm > MAX_BPM) out.push(`bpm must be ${MIN_BPM}-${MAX_BPM}`);
-  const [n, d] = t.meter;
-  if (!Number.isInteger(n) || n < 1 || n > 12 || ![2, 4, 8].includes(d)) return [...out, 'meter must be n/2, n/4 or n/8 with n from 1 to 12'];
-  const bar = barBeats(t.meter);
-  if (t.notes.length === 0) return [...out, 'a tune needs at least one note'];
-  if (t.pickup !== undefined && !(t.pickup > 0 && t.pickup < bar)) out.push('pickup must be shorter than a bar');
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
-  for (const [i, note] of t.notes.entries()) {
-    if (!SYMBOL_OF.has(note.beats)) out.push(`note ${i + 1}: ${note.beats} beats is not a length the format uses`);
-    if (note.pitch !== REST) {
-      const p = pitchProblem(note.pitch, t.clef);
+/** Everything wrong with a tune (empty = valid). NEVER throws, whatever shape it is given. */
+export function validateTune(tune: Tune): string[] {
+  const out: string[] = [];
+  if (!isObj(tune)) return ['a tune must be an object'];
+  const t = tune as unknown as Record<string, unknown>;
+  if (typeof t.id !== 'string' || !t.id) out.push('missing id');
+  if (t.clef !== 'treble' && t.clef !== 'bass') out.push(`unknown clef "${String(t.clef)}"`);
+  if (!isNum(t.bpm) || t.bpm < MIN_BPM || t.bpm > MAX_BPM) out.push(`bpm must be ${MIN_BPM}-${MAX_BPM}`);
+  if (t.key !== undefined && !(typeof t.key === 'string' && Object.hasOwn(KEYS, t.key))) out.push(`key must be one of ${Object.keys(KEYS).join(' ')}`);
+  const meter = t.meter;
+  if (!Array.isArray(meter) || meter.length !== 2 || !Number.isInteger(meter[0]) || !Number.isInteger(meter[1]) || meter[0] < 1 || meter[0] > 12 || ![2, 4, 8].includes(meter[1])) {
+    return [...out, 'meter must be n/2, n/4 or n/8 with n from 1 to 12'];
+  }
+  const m = meter as [number, number];
+  const bar = barBeats(m);
+  if (!Array.isArray(t.notes) || t.notes.length === 0) return [...out, 'a tune needs at least one note'];
+  const notes = t.notes as unknown[];
+  if (t.pickup !== undefined && !(isNum(t.pickup) && t.pickup > 0 && t.pickup < bar)) out.push('pickup must be shorter than a bar');
+
+  const clef = t.clef as Clef;
+  const key = typeof t.key === 'string' ? t.key : undefined;
+  let shapeOk = true;
+  for (const [i, raw] of notes.entries()) {
+    if (!isObj(raw) || typeof raw.pitch !== 'string' || !isNum(raw.beats)) {
+      out.push(`note ${i + 1}: must be { pitch, beats }`);
+      shapeOk = false;
+      continue;
+    }
+    if (!SYMBOL_OF.has(raw.beats)) out.push(`note ${i + 1}: ${raw.beats} beats is not a length the format uses`);
+    if (raw.pitch !== REST) {
+      const p = pitchProblem(raw.pitch, clef, key);
       if (p) out.push(`note ${i + 1}: ${p}`);
     }
+    if (raw.tie !== undefined && typeof raw.tie !== 'boolean') out.push(`note ${i + 1}: tie must be true or false`);
   }
-  if (t.notes.every(isRest)) out.push('a tune needs at least one pitched note');
+  if (!shapeOk) return out;
+  const ns = notes as TuneNote[];
+  if (ns.every(isRest)) out.push('a tune needs at least one pitched note');
 
-  // Bars: no note may cross a bar line, and the tune ends on one (a pickup tune may end a pickup short).
+  // Ties join the same pitch to the next note.
+  for (const [i, n] of ns.entries()) {
+    if (!n.tie) continue;
+    if (isRest(n)) out.push(`note ${i + 1}: a rest cannot be tied`);
+    else if (i + 1 >= ns.length) out.push(`note ${i + 1}: tied to nothing`);
+    else if (ns[i + 1]!.pitch !== n.pitch) out.push(`note ${i + 1}: a tie joins the same pitch (${n.pitch} to ${ns[i + 1]!.pitch})`);
+  }
+
+  // Bars: no note may cross a bar line (use a tie), and the tune ends on one (a pickup tune may end a pickup short).
+  const pickup = isNum(t.pickup) ? t.pickup : undefined;
   let at = 0;
-  let barEnd = t.pickup ?? bar;
+  let barEnd = pickup ?? bar;
   let crossed = false;
-  for (const [i, note] of t.notes.entries()) {
+  for (const [i, note] of ns.entries()) {
     at += note.beats;
     if (at > barEnd + 1e-9) {
-      out.push(`note ${i + 1} crosses a bar line`);
+      out.push(`note ${i + 1} crosses a bar line (tie two notes instead)`);
       crossed = true;
       break;
     }
@@ -135,21 +208,30 @@ export function validateTune(t: Tune): string[] {
   }
   if (!crossed) {
     const lastBar = barEnd - bar; // where the last completed bar ended
-    const shortFinal = t.pickup !== undefined && Math.abs(at - (lastBar + (bar - t.pickup))) < 1e-9 && at > lastBar;
+    const shortFinal = pickup !== undefined && Math.abs(at - (lastBar + (bar - pickup))) < 1e-9 && at > lastBar;
     if (Math.abs(at - lastBar) > 1e-9 && !shortFinal) out.push('the tune must end at the end of a bar');
   }
 
-  if (t.chords) {
-    let sum = 0;
-    for (const [i, c] of t.chords.entries()) {
-      if (!/^[A-G](#|b)?$/.test(c.root)) out.push(`chord ${i + 1}: "${c.root}" is not a root`);
-      if (c.quality !== 'maj' && c.quality !== 'min') out.push(`chord ${i + 1}: unknown quality`);
-      if (!(c.beats > 0)) out.push(`chord ${i + 1}: beats must be positive`);
-      sum += c.beats;
+  if (t.chords !== undefined) {
+    if (!Array.isArray(t.chords)) out.push('chords must be a list');
+    else {
+      let sum = 0;
+      for (const [i, c] of (t.chords as unknown[]).entries()) {
+        if (!isObj(c)) {
+          out.push(`chord ${i + 1}: must be { root, quality, beats }`);
+          continue;
+        }
+        if (typeof c.root !== 'string' || !/^[A-G](#|b)?$/.test(c.root)) out.push(`chord ${i + 1}: "${String(c.root)}" is not a root`);
+        if (typeof c.quality !== 'string' || !Object.hasOwn(CHORD_INTERVALS, c.quality)) out.push(`chord ${i + 1}: quality must be maj, min, dim or dom7`);
+        if (!isNum(c.beats) || !(c.beats > 0)) out.push(`chord ${i + 1}: beats must be positive`);
+        else sum += c.beats;
+      }
+      if (Math.abs(sum - tuneBeats({ notes: ns })) > 1e-9) out.push('chords must cover exactly the length of the melody');
     }
-    if (Math.abs(sum - tuneBeats(t)) > 1e-9) out.push('chords must cover exactly the length of the melody');
   }
-  if (t.credit && !['original', 'public-domain'].includes(t.credit.license)) out.push('unknown license');
+  if (t.credit !== undefined && !(isObj(t.credit) && typeof t.credit.source === 'string' && ['original', 'public-domain'].includes(String(t.credit.license)))) {
+    out.push('credit needs a source and a license of original or public-domain');
+  }
   return out;
 }
 
@@ -158,7 +240,7 @@ export class TuneError extends Error {}
 /** Throws a TuneError listing the problems, or returns the tune. */
 export function assertTune(t: Tune): Tune {
   const problems = validateTune(t);
-  if (problems.length) throw new TuneError(`Tune ${t.id || '(no id)'}: ${problems.join('; ')}`);
+  if (problems.length) throw new TuneError(`Tune ${(isObj(t) && typeof t.id === 'string' && t.id) || '(no id)'}: ${problems.join('; ')}`);
   return t;
 }
 
@@ -174,11 +256,14 @@ export function parseTune(id: string, text: string, extra: Partial<Pick<Tune, 't
   }
   const meter: [number, number] = [Number(m[1]), Number(m[2])];
   let i = 3;
+  let key: string | undefined;
   let pickup: number | undefined;
-  const pm = /^pickup=(\d+(?:\.\d+)?)$/.exec(tokens[i] ?? '');
-  if (pm) {
-    pickup = Number(pm[1]);
-    i++;
+  for (; i < tokens.length; i++) {
+    const km = /^key=(\w+)$/.exec(tokens[i]!);
+    const pm = /^pickup=(\d+(?:\.\d+)?)$/.exec(tokens[i]!);
+    if (km) key = km[1];
+    else if (pm) pickup = Number(pm[1]);
+    else break;
   }
   const notes: TuneNote[] = [];
   const barsAt: number[] = []; // number of notes before each written bar line
@@ -188,11 +273,11 @@ export function parseTune(id: string, text: string, extra: Partial<Pick<Tune, 't
       barsAt.push(notes.length);
       continue;
     }
-    const nm = /^(R|[A-G](?:#|b)?-?\d)(e|q\.?|h\.?|w)$/.exec(tok);
-    if (!nm) throw new TuneError(`Tune ${id}: cannot read "${tok}" (expected e.g. E4q, F#4h., Re)`);
-    notes.push({ pitch: nm[1]!, beats: DURATION_SYMBOLS[nm[2]!]! });
+    const nm = /^(R|[A-G](?:#|b)?-?\d)(s|e\.?|q\.?|h\.?|w)(~?)$/.exec(tok);
+    if (!nm) throw new TuneError(`Tune ${id}: cannot read "${tok}" (expected e.g. E4q, F#4h., D4e.~, Rs)`);
+    notes.push({ pitch: nm[1]!, beats: DURATION_SYMBOLS[nm[2]!]!, ...(nm[3] ? { tie: true } : {}) });
   }
-  const tune: Tune = { id, clef, bpm: Number(bpmText), meter, ...(pickup !== undefined ? { pickup } : {}), notes, ...extra };
+  const tune: Tune = { id, clef, bpm: Number(bpmText), meter, ...(key !== undefined ? { key } : {}), ...(pickup !== undefined ? { pickup } : {}), notes, ...extra };
   assertTune(tune);
   // Written bar lines must be exactly where the meter puts them.
   const starts = noteStarts(tune);
@@ -210,12 +295,12 @@ export function parseTune(id: string, text: string, extra: Partial<Pick<Tune, 't
 export function formatTune(t: Tune): string {
   assertTune(t);
   const bar = barBeats(t.meter);
-  const head = [t.clef, `${t.meter[0]}/${t.meter[1]}`, String(t.bpm), ...(t.pickup !== undefined ? [`pickup=${t.pickup}`] : [])];
+  const head = [t.clef, `${t.meter[0]}/${t.meter[1]}`, String(t.bpm), ...(t.key !== undefined ? [`key=${t.key}`] : []), ...(t.pickup !== undefined ? [`pickup=${t.pickup}`] : [])];
   const body: string[] = [];
   let at = 0;
   let barEnd = t.pickup ?? bar;
   for (const n of t.notes) {
-    body.push(`${n.pitch}${SYMBOL_OF.get(n.beats)}`);
+    body.push(`${n.pitch}${SYMBOL_OF.get(n.beats)}${n.tie ? '~' : ''}`);
     at += n.beats;
     if (Math.abs(at - barEnd) < 1e-9) {
       barEnd += bar;
@@ -228,17 +313,20 @@ export function formatTune(t: Tune): string {
 
 // ───────────────────────────── accompaniment ─────────────────────────────
 
-const TRIADS: readonly { root: string; pcs: readonly number[] }[] = [
-  { root: 'C', pcs: [0, 4, 7] }, // I
-  { root: 'F', pcs: [5, 9, 0] }, // IV
-  { root: 'G', pcs: [7, 11, 2] }, // V
-];
+const rootPc = (root: string) => {
+  const n = parseNote(`${root}4`);
+  return ((midi(n) % 12) + 12) % 12;
+};
 
 /**
- * A simple I-IV-V accompaniment in C major, one chord per bar: the triad that fits the most melody
- * (weighted by beats; ties prefer I, then V, then IV). The first and last bar are always I.
+ * A simple I-IV-V accompaniment in the tune's key (C major if none), one chord per bar: the major triad that
+ * fits the most melody (weighted by beats; ties prefer I, then V, then IV). The first and last bar are always I.
+ * A malformed tune gets no chords.
  */
 export function autoChords(t: Tune): TuneChord[] {
+  if (validateTune(t).length) return [];
+  const [one, four, five] = KEYS[t.key ?? 'C']!.chords;
+  const triads = [one, four, five].map((root) => ({ root, pcs: CHORD_INTERVALS.maj.map((i) => (rootPc(root) + i) % 12) }));
   const bar = barBeats(t.meter);
   const total = tuneBeats(t);
   const bounds: number[] = [0];
@@ -249,52 +337,67 @@ export function autoChords(t: Tune): TuneChord[] {
   for (let b = 0; b + 1 < bounds.length; b++) {
     const from = bounds[b]!;
     const to = bounds[b + 1]!;
-    const fit = TRIADS.map(() => 0);
+    const fit = triads.map(() => 0);
     t.notes.forEach((n, i) => {
       if (isRest(n)) return;
       const overlap = Math.min(to, starts[i]! + n.beats) - Math.max(from, starts[i]!);
       if (overlap <= 0) return;
       const pc = ((midi(parseNote(n.pitch)) % 12) + 12) % 12;
-      TRIADS.forEach((tr, k) => {
+      triads.forEach((tr, k) => {
         if (tr.pcs.includes(pc)) fit[k]! += overlap;
       });
     });
     let best = 0;
     for (const k of [2, 1]) if (fit[k]! > fit[best]! + 1e-9) best = k;
     if (b === 0 || b === bounds.length - 2) best = 0;
-    out.push({ root: TRIADS[best]!.root, quality: 'maj', beats: to - from });
+    out.push({ root: triads[best]!.root, quality: 'maj', beats: to - from });
   }
   return out;
 }
 
-/** MIDI numbers of a chord's triad, voiced below the melody's usual range for the clef. */
+/** MIDI numbers of a chord, voiced below the melody's usual range for the clef (root octave 3 treble, 2 bass). */
 export function chordMidis(c: TuneChord, clef: Clef): number[] {
-  const p = parseAnswerName(c.root)!;
-  const rootMidi = midi({ letter: p.letter, octave: clef === 'treble' ? 3 : 2, acc: p.acc });
-  return [0, c.quality === 'maj' ? 4 : 3, 7].map((i) => rootMidi + i);
+  const root = parseNote(`${c.root}${clef === 'treble' ? 3 : 2}`);
+  const base = midi(root);
+  return CHORD_INTERVALS[c.quality].map((i) => base + i);
 }
 
 export interface TuneEvents {
   events: NoteEvent[];
-  /** For each tune note, its index in `events` (the `i` that `onNote` reports), or -1 for a rest. */
+  /**
+   * For each tune note, its index in `events` (the `i` that `onNote` reports), or -1 for a rest. A note tied
+   * to the one before it shares that note's event (it is not played again).
+   */
   noteIndex: number[];
+  /** Why no events were made (the tune's validation problems); empty when fine. */
+  errors: string[];
 }
 
 /**
  * Events for `Synth.playSequence`: the melody first (so melody events keep the tune's order), then the
- * accompaniment (chord triads plus a bass root) when asked and the tune has chords.
+ * accompaniment (chord notes plus a bass root) when asked and the tune has chords. A tied chain is ONE long
+ * event. A malformed tune gives `errors` and no events (never throws).
  */
 export function tuneEvents(t: Tune, opts: { accompaniment?: boolean } = {}): TuneEvents {
+  const errors = validateTune(t);
+  if (errors.length) return { events: [], noteIndex: [], errors };
   const events: NoteEvent[] = [];
   const noteIndex: number[] = [];
   const starts = noteStarts(t);
+  let tiedInto = -1; // event index of a chain that the previous note tied into
   t.notes.forEach((n, i) => {
     if (isRest(n)) {
       noteIndex.push(-1);
       return;
     }
-    noteIndex.push(events.length);
-    events.push({ midi: midi(parseNote(n.pitch)), beat: starts[i]!, beats: n.beats, voice: 'melody', vel: 0.9 });
+    if (tiedInto >= 0) {
+      events[tiedInto]!.beats += n.beats;
+      noteIndex.push(tiedInto);
+    } else {
+      noteIndex.push(events.length);
+      events.push({ midi: midi(parseNote(n.pitch)), beat: starts[i]!, beats: n.beats, voice: 'melody', vel: 0.9 });
+    }
+    tiedInto = n.tie ? noteIndex[i]! : -1;
   });
   if (opts.accompaniment && t.chords) {
     let at = 0;
@@ -305,5 +408,5 @@ export function tuneEvents(t: Tune, opts: { accompaniment?: boolean } = {}): Tun
       at += c.beats;
     }
   }
-  return { events, noteIndex };
+  return { events, noteIndex, errors: [] };
 }
