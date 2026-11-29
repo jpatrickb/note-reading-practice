@@ -269,7 +269,8 @@ export function simulate<A extends string = Letter>(opts: SimOptions<A>): SimRes
     sessions.push(stats);
     now += (opts.sessionGapHours ?? 24) * HOUR;
   }
-  const open = engine.set.items.filter((i) => state.items[i.id]!.unlocked);
+  // Only the lanes this kid practiced: a lane the session never offered (e.g. major/minor, still gated) has items open in a fresh state that were never asked.
+  const open = lane.filter((i) => state.items[i.id]!.unlocked);
   const sum = (kind: 'silver' | 'gold' | 'unlocked') => sessions.reduce((a, s) => a + s[kind], 0);
   return {
     sessions,

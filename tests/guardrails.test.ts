@@ -16,7 +16,7 @@ import { PARAMS, recall, type StudentState } from '../src/core/engine';
 import { CORE_MODES } from '../src/core/modes';
 import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
-import { SNOWMAN_MODE, buildAnswerSpace, spellAnswerSpace } from '../src/core/snowman';
+import { SNOWMAN_MODE, buildAnswerSpace, qualityAnswerSpace, spellAnswerSpace } from '../src/core/snowman';
 import { WORD_MODE, setNameItSource } from '../src/core/wordDecoder';
 import { WORD_LISTS } from '../src/core/words';
 import { STEP_ANSWERS, STEP_SKIP_MODE } from '../src/core/stepSkip';
@@ -122,6 +122,12 @@ const CASES: Case[] = [
   { name: 'Snowman Chords (spell + treble)', mode: SNOWMAN_MODE, groups: ['spell', 'treble'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7, recallFloor: 0.69, informedToo: true, informedCeiling: 0.06 },
   { name: 'Snowman Chords (spell + bass)', mode: SNOWMAN_MODE, groups: ['spell', 'bass'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7, recallFloor: 0.69, informedToo: true, informedCeiling: 0.06 },
   { name: 'Snowman Chords (all lanes)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'bass'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7, recallFloor: 0.69 },
+  // Major and minor (#46). Quality: the two notes above a given root with sharps and flats (441 pairs, 14 item answers).
+  // Hear: four chords marked major/minor (16 strings, 14 item answers). Both open after the natural spelling lane is silver,
+  // so the realistic sessions are the clef combinations below with the two lanes added (the lanes alone, with the gate open,
+  // and the context-aware guessers are in tests/snowman-quality.test.ts).
+  { name: 'Snowman Chords (spell + treble + quality + hear)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'quality', 'hear'], space: qualityAnswerSpace(), luckySilver: 0, itemAnswers: 14, recallFloor: 0.69, informedToo: true },
+  { name: 'Snowman Chords (spell + bass + quality + hear)', mode: SNOWMAN_MODE, groups: ['spell', 'bass', 'quality', 'hear'], space: qualityAnswerSpace(), luckySilver: 0, itemAnswers: 14, recallFloor: 0.69, informedToo: true },
   // Interval numbers 2nd-8th: seven answers, all on screen from the first question (D63, #44). A 3-answer
   // step/skip/leap pad was the easy-to-game design this replaces.
   { name: 'Step or Skip', mode: STEP_SKIP_MODE, groups: ['treble', 'bass'], space: STEP_ANSWERS, luckySilver: 0 },

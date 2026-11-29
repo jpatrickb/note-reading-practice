@@ -9,26 +9,74 @@
 // The root is given in every question, so the kid's real answer is those two letters. Build answers
 // are derived from the positions the kid placed; the right letters in the wrong octave (not stacked
 // on the next lines or spaces) grade wrong through a trailing "~".
+//
+// MAJOR AND MINOR (#46), two lanes appended after the natural ones (append-only, same tag 9):
+//   `quality` ("Make D major"): the kid spells the two notes above the given root on the letter pad with
+//     the sharp/flat modifiers. Answer key: the two names low to high, exact spelling (#10), e.g. D major
+//     -> "F#A", C minor -> "EbG". The same key under another spelling ("GbA") is wrong, with a gentle note.
+//   `hear` ("Which of these chords are major?"): four chords play, each from a NAMED root (relative pitch,
+//     D3: the root is given, never asked); the kid marks each major or minor. Answer key: the pattern,
+//     e.g. "MmmM". An item is a PATTERN; the roots are drawn fresh every question, so the answer cannot be
+//     memorised from the roots, and a bare two-answer choice is a four-chord pattern (14 patterns, D63).
+//   Both lanes open only after the seven natural spelling snowmen are silver (`canUnlock`, `snowGroups`).
 
-import { createEngine } from './engine';
+import { type StudentState, createEngine } from './engine';
 import { defineItemSet } from './itemset';
-import { type Clef, LETTERS, type Letter, type Note, noteAtPosition, shiftLetter, staffPosition } from './music';
+import { type Clef, LETTERS, type Letter, type Note, midi, noteAtPosition, parseNote, shiftLetter, staffPosition } from './music';
 import type { SessionMode } from './session';
 
-export type SnowLane = 'spell' | Clef;
+export type SnowLane = 'spell' | Clef | 'quality' | 'hear';
+export type Quality = 'major' | 'minor';
 
 export interface SnowItem {
   id: string;
   lane: SnowLane;
+  /** The given root. Unused in the hear lane (its roots are drawn per question): 'C' there. */
   root: Letter;
+  /** quality lane: what to spell. */
+  quality?: Quality;
+  /** hear lane: the chord qualities in order, 'M' major / 'm' minor ("MmmM"): also the answer. */
+  pattern?: string;
 }
 
 /** Teaching order: the major-sounding triads first (C, G, F), then A, D, E, B. First three answers differ. */
 export const TEACHING: readonly Letter[] = ['C', 'G', 'F', 'A', 'D', 'E', 'B'];
-export const LANES: readonly SnowLane[] = ['spell', 'treble', 'bass'];
+export const LANES: readonly SnowLane[] = ['spell', 'treble', 'bass', 'quality', 'hear'];
+/** The lanes of a session's usual choice, and the two that open later (#46). */
+export const QUALITY_LANES: readonly SnowLane[] = ['quality', 'hear'];
 
-/** APPEND-ONLY canonical order (progress codes). */
-export const CANONICAL_ORDER: readonly string[] = LANES.flatMap((lane) => TEACHING.map((l) => `snow:${lane}:${l}`));
+/**
+ * Quality lane teaching order: major then minor of each root, C G D F A E B. The first five have five different
+ * answers (EG, EbG, BD, BbD, F#A) and a mix of natural and accidental spellings, so "it always has a sharp or flat"
+ * is no shortcut (C major and G major need none).
+ */
+export const QUALITY_ORDER: readonly { root: Letter; quality: Quality }[] = (['C', 'G', 'D', 'F', 'A', 'E', 'B'] as const).flatMap((root) =>
+  (['major', 'minor'] as const).map((quality) => ({ root, quality })),
+);
+
+/** Hear patterns: every major/minor sequence of four chords except all-major and all-minor (14). */
+export const HEAR_LENGTH = 4;
+/** Every string a kid can enter on the hear input (16, including the two no item has). */
+export const HEAR_ANSWERS: readonly string[] = Array.from({ length: 1 << HEAR_LENGTH }, (_, n) =>
+  Array.from({ length: HEAR_LENGTH }, (_, b) => ((n >> (HEAR_LENGTH - 1 - b)) & 1 ? 'M' : 'm')).join(''),
+);
+const majors = (p: string) => [...p].filter((c) => c === 'M').length;
+/** Two majors and two minors first (six), then three-and-one and one-and-three alternating, so what is open stays balanced. */
+export const HEAR_PATTERNS: readonly string[] = (() => {
+  const balanced = ['MmMm', 'mMmM', 'MMmm', 'mmMM', 'MmmM', 'mMMm'];
+  const threeMajor = HEAR_ANSWERS.filter((p) => majors(p) === 3);
+  const oneMajor = HEAR_ANSWERS.filter((p) => majors(p) === 1);
+  return [...balanced, ...threeMajor.flatMap((p, i) => [p, oneMajor[i]!])];
+})();
+/** The roots a hear chord may be built on (all natural: relative pitch is about the interval, never the root). */
+export const HEAR_ROOTS: readonly Letter[] = ['C', 'D', 'E', 'F', 'G', 'A'];
+
+/** APPEND-ONLY canonical order (progress codes): the natural lanes, then quality (#46), then hear (#46). */
+export const CANONICAL_ORDER: readonly string[] = [
+  ...(['spell', 'treble', 'bass'] as const).flatMap((lane) => TEACHING.map((l) => `snow:${lane}:${l}`)),
+  ...QUALITY_ORDER.map((q) => `snow:quality:${q.root}:${q.quality}`),
+  ...HEAR_PATTERNS.map((p) => `snow:hear:${p}`),
+];
 
 /** The third and fifth above a root: skip a letter twice. */
 export function upperLetters(root: Letter): string {
@@ -36,24 +84,94 @@ export function upperLetters(root: Letter): string {
 }
 export const triad = (root: Letter): string => root + upperLetters(root);
 
+// ───────────────────────── major and minor ─────────────────────────
+
+const NATURAL_SEMITONES: Record<Letter, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+export const THIRD_SEMITONES: Record<Quality, number> = { major: 4, minor: 3 };
+
+/** The note `letterSteps` letters above `root`, `semitones` above it: the exact spelling ("F#", "Bb", "E"). */
+export function spellAbove(root: Letter, letterSteps: number, semitones: number): string {
+  const letter = shiftLetter(root, letterSteps);
+  const natural = (NATURAL_SEMITONES[letter] - NATURAL_SEMITONES[root] + 12) % 12;
+  const acc = semitones - natural;
+  if (acc < -1 || acc > 1) throw new Error(`${root} + ${semitones} needs a double accidental`);
+  return letter + (acc === 1 ? '#' : acc === -1 ? 'b' : '');
+}
+
+/** The two notes above a root, low to high, exactly spelled: D major -> ['F#', 'A'], C minor -> ['Eb', 'G']. */
+export const upperNames = (root: Letter, quality: Quality): [string, string] => [spellAbove(root, 2, THIRD_SEMITONES[quality]), spellAbove(root, 4, 7)];
+
+/** The quality lane's answer key: the two names run together ("F#A", "EbG"). */
+export const qualityAnswer = (root: Letter, quality: Quality): string => upperNames(root, quality).join('');
+
+/** Split an answer key back into its two names (null when it is not two names). */
+export function splitNames(answer: string): [string, string] | null {
+  const m = /^([A-G][#b]?)([A-G][#b]?)$/.exec(answer);
+  return m ? [m[1]!, m[2]!] : null;
+}
+
+/** A name ("F#", "Bb") shown with real symbols: F♯, B♭. */
+export const prettyName = (name: string): string => name.replace('#', '♯').replace(/(?<=[A-G])b/, '♭');
+
+/** One note above a root, in the root's octave or the next (the letter wraps past B). */
+const above = (root: Letter, name: string, octave: number): Note => parseNote(`${name}${octave + (LETTERS.indexOf(name[0] as Letter) < LETTERS.indexOf(root) ? 1 : 0)}`);
+
+/** The chord as notes, root first: C minor -> C4 E♭4 G4. */
+export function chordNotes(root: Letter, quality: Quality, octave = 4): Note[] {
+  return [{ letter: root, octave }, ...upperNames(root, quality).map((n) => above(root, n, octave))];
+}
+export const chordMidis = (root: Letter, quality: Quality, octave = 4): number[] => chordNotes(root, quality, octave).map(midi);
+
+/** What a kid's entered answer ("F#A") sounds like above the root; null if it is not two names. */
+export function answerMidis(root: Letter, answer: string, octave = 4): number[] | null {
+  const names = splitNames(answer);
+  return names ? [midi({ letter: root, octave }), ...names.map((n) => midi(above(root, n, octave)))] : null;
+}
+
+/** Four distinct roots for one hear question (fresh every time, so the roots never give the answer away). */
+export function hearRoots(rng: () => number = Math.random): Letter[] {
+  const pool = [...HEAR_ROOTS];
+  const out: Letter[] = [];
+  while (out.length < HEAR_LENGTH) out.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]!);
+  return out;
+}
+
+/** The chord qualities a hear answer spells ("MmmM" -> major, minor, minor, major). */
+export const patternQualities = (pattern: string): Quality[] => [...pattern].map((c) => (c === 'M' ? 'major' : 'minor'));
+
 export const SNOWMAN = defineItemSet<SnowItem, string>({
   id: 'snow',
-  groups: Object.fromEntries(LANES.map((lane) => [lane, TEACHING.map((root) => ({ id: `snow:${lane}:${root}`, lane, root }))])),
+  groups: {
+    ...Object.fromEntries((['spell', 'treble', 'bass'] as const).map((lane) => [lane, TEACHING.map((root) => ({ id: `snow:${lane}:${root}`, lane, root }))])),
+    quality: QUALITY_ORDER.map((q) => ({ id: `snow:quality:${q.root}:${q.quality}`, lane: 'quality' as const, root: q.root, quality: q.quality })),
+    hear: HEAR_PATTERNS.map((pattern) => ({ id: `snow:hear:${pattern}`, lane: 'hear' as const, root: 'C' as const, pattern })),
+  },
   order: CANONICAL_ORDER,
   groupOf: (i) => i.lane,
   // Five distinct opening snowmen per lane: an informed guesser is right 1 time in 5 (4 failed the shared informed-guesser bar; see recallFloor in tests/guardrails.test.ts).
   initialUnlock: 5,
-  answerOf: (i) => upperLetters(i.root),
+  answerOf: (i) => (i.pattern ? i.pattern : i.quality ? qualityAnswer(i.root, i.quality) : upperLetters(i.root)),
+  canUnlock: (i, state) => !QUALITY_LANES.includes(i.lane) || spellingSolid(state),
+  // Placement tests the natural lanes only: nobody is placed past major and minor.
+  placeable: (i) => !QUALITY_LANES.includes(i.lane),
   pacing: { firstTryRun: 1 },
 });
+
+/** The quality lanes open once all seven natural spelling snowmen are silver (the spelling skill they build on). */
+export function spellingSolid(state: StudentState): boolean {
+  return SNOWMAN.groups.spell!.every((i) => (state.items[i.id]?.best ?? 0) >= 1);
+}
 
 export const snowEngine = createEngine(SNOWMAN);
 export const SNOWMAN_MODE: SessionMode<string> = { engine: snowEngine };
 export const snowItem = (id: string): SnowItem => SNOWMAN.get(id);
 
-/** Lanes a session practices: spelling always, plus the chosen clefs' staves. */
-export function snowGroups(clefs: readonly Clef[]): string[] {
-  return ['spell', ...clefs];
+/**
+ * Lanes a session practices: spelling always, plus the chosen clefs' staves, plus major and minor (spell it, hear it)
+ * once the seven natural spelling snowmen are silver. Without the learner's state (a lane list for a map), no extras.
+ */
+export function snowGroups(clefs: readonly Clef[], state?: StudentState): string[] {
+  return ['spell', ...clefs, ...(state && spellingSolid(state) ? QUALITY_LANES : [])];
 }
 
 // ───────────────────────── the staff ─────────────────────────
@@ -79,7 +197,7 @@ export const snowmanNotes = (clef: Clef, root: Letter): Note[] => [0, 2, 4].map(
 
 /** The answer string for what a kid placed (positions, any order). */
 export function buildAnswer(item: SnowItem, positions: readonly number[]): string {
-  if (item.lane === 'spell') throw new Error('Spell items are answered with letters');
+  if (item.lane !== 'treble' && item.lane !== 'bass') throw new Error('Only build items are answered on the staff');
   const clef = item.lane;
   const sorted = [...positions].sort((a, b) => a - b);
   const letters = sorted.map((p) => noteAtPosition(p, clef).letter).join('');
@@ -91,6 +209,11 @@ export function buildAnswer(item: SnowItem, positions: readonly number[]): strin
 /** Every answer a kid can produce, for the guardrail simulations. */
 export function spellAnswerSpace(): string[] {
   return LETTERS.flatMap((a) => LETTERS.map((b) => a + b));
+}
+/** Every answer the quality pad can produce: any two names with a natural, sharp or flat (21 x 21). */
+export function qualityAnswerSpace(): string[] {
+  const names = LETTERS.flatMap((l) => ['', '#', 'b'].map((a) => l + a));
+  return names.flatMap((a) => names.map((b) => a + b));
 }
 export function buildAnswerSpace(clef: Clef): string[] {
   const { low, high } = STAFF_RANGE[clef];
@@ -125,5 +248,7 @@ export function attemptWords(item: SnowItem, answer: string | null): string {
 
 export function snowLabel(id: string): string {
   const i = snowItem(id);
+  if (i.pattern) return `Hear it: ${[...i.pattern].map((c) => (c === 'M' ? 'major' : 'minor')).join(', ')}`;
+  if (i.quality) return `${i.root} ${i.quality}`;
   return `${i.root} snowman${i.lane === 'spell' ? ' (spelling)' : ` (${i.lane} clef)`}`;
 }

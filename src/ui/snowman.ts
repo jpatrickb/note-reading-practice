@@ -5,25 +5,38 @@
 import type { Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
 import { coreMode } from '../core/modes';
-import { type Clef, LETTERS, type Letter, midi, shiftLetter } from '../core/music';
+import { type Clef, LETTERS, type Letter, midi, parseAnswerName, shiftLetter } from '../core/music';
+import { parseAnswerToken, pitchClassOf } from '../core/accidentals';
 import {
+  HEAR_LENGTH,
   LANES,
+  QUALITY_LANES,
   SNOWMAN,
   SNOWMAN_MODE,
   STAFF_RANGE,
+  type SnowItem,
   type SnowLane,
+  answerMidis,
   attemptWords,
   buildAnswer,
+  chordMidis,
+  chordNotes,
+  hearRoots,
   letterWalk,
+  patternQualities,
+  prettyName,
   rootNote,
   skipHint,
   snowGroups,
   snowItem,
   snowLabel,
   snowmanNotes,
+  splitNames,
   targetPositions,
   triad,
+  upperNames,
 } from '../core/snowman';
+import { accidentalPad } from './accidentalInput';
 import { renderStaffSequence } from '../render/staffSequence';
 import { type StaffInput, createStaffInput } from '../render/staffInput';
 import { clear, h } from './dom';
@@ -35,47 +48,122 @@ import './snowman.css';
 
 /** Which clef a spelling question's reveal staff uses. */
 const SPELL_CLEF: Clef = 'treble';
-const clefOf = (lane: SnowLane): Clef => (lane === 'spell' ? SPELL_CLEF : lane);
+const clefOf = (lane: SnowLane): Clef => (lane === 'treble' || lane === 'bass' ? lane : SPELL_CLEF);
 
 interface SnowInput extends AnswerInput<string> {
   /** After the answer: the correct snowman on a staff, beside the kid's attempt. */
   showAnswer(itemId: string, correct: boolean): void;
+  /** Hear lane: play all four chords (the question's roots). */
+  playAll(): void;
+  /** The roots of the hear question being asked. */
+  roots(): readonly Letter[];
+  /** The quality lane's entered answer ("F#A"), once both notes are in. */
+  entered(): string | null;
 }
 
-function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLElement): SnowInput {
+const QUALITY_WORD = { M: 'Major', m: 'Minor' } as const;
+
+function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLElement, synth: Synth): SnowInput {
   let item = SNOWMAN.items[0]!;
-  let picked: Letter[] = [];
+  /** The letters (spell lane) or exact names ("F#") the kid has entered so far. */
+  let picked: string[] = [];
   let staff: StaffInput | null = null;
   let open = true;
+  let roots: Letter[] = [];
+  let hearPicks: ('M' | 'm')[] = [];
+  let answered = false;
 
   const slots = [0, 1].map((i) =>
-    h('button', { class: 'snow-slot', type: 'button', 'aria-label': `Letter ${i + 2}, empty`, onClick: () => open && clearFrom(i) }, '?'),
+    h('button', { class: 'snow-slot', type: 'button', 'aria-label': `Note ${i + 2}, empty`, onClick: () => open && clearFrom(i) }, '?'),
   );
   const rootBall = h('span', { class: 'snow-root', 'aria-hidden': 'true' });
   const slotRow = h('div', { class: 'snow-slots', role: 'group', 'aria-label': 'Your letters' }, rootBall, ...slots);
   const pad = letterPad('Letter names', (l) => (l === null ? onAnswer(null) : choose(l)), () => 'A');
+  // Quality lane: the same pad with sharp/flat modifiers (exact spelling, #10); each tap is one note name.
+  const qpad = accidentalPad({
+    label: 'Note names',
+    onAnswer: (token) => {
+      if (token === null) return onAnswer(null);
+      const name = parseAnswerToken(token)?.name;
+      if (name) choose(name);
+    },
+    target: () => 'C',
+  });
   const buildHost = h('div', { class: 'snow-build' });
   const idk = h('button', { class: 'place-idk', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => open && onAnswer(null) }, '? I don’t know');
   const buildPane = h('div', { class: 'snow-pane snow-pane--build' }, buildHost, idk);
   const spellPane = h('div', { class: 'snow-pane snow-pane--spell' }, slotRow, pad.el);
+
+  // Hear lane: four chord cards (tap to hear it again), then Major / Minor once per chord.
+  const cards = Array.from({ length: HEAR_LENGTH }, (_, i) =>
+    h(
+      'button',
+      { class: 'snow-chord', type: 'button', 'data-chord': String(i), onClick: () => playOne(i) },
+      h('span', { class: 'snow-chord__root' }),
+      h('span', { class: 'snow-chord__say' }),
+      h('span', { class: 'snow-chord__note' }),
+    ),
+  );
+  const heard = h('div', { class: 'snow-chords', role: 'group', 'aria-label': 'The four chords. Tap one to hear it again.' }, ...cards);
+  const choiceButtons = (['M', 'm'] as const).map((q) =>
+    h('button', { class: 'pad__key snow-quality', type: 'button', 'data-answer': q, 'data-testid': `hear-${q === 'M' ? 'major' : 'minor'}`, onClick: () => hearPick(q) }, QUALITY_WORD[q]),
+  );
+  const undo = h('button', { class: 'pad__key snow-undo', type: 'button', 'aria-label': 'Undo the last choice', onClick: () => open && hearUndo() }, '↶');
+  const hearIdk = h('button', { class: 'pad__key pad__idk', type: 'button', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => open && onAnswer(null) }, '?');
+  const replay = h('button', { class: 'snow-replay', type: 'button', onClick: () => playAll() }, '🔊 Play all again');
+  const hearPane = h('div', { class: 'snow-pane snow-pane--hear' }, heard, replay, h('div', { class: 'pad snow-hear-pad', role: 'group', 'aria-label': 'Major or minor' }, ...choiceButtons, undo, hearIdk));
+  // Only the pad in use is in the page (a hidden duplicate would still match a `.pad [data-answer]` lookup).
   const el = h('div', { class: 'snow-input', 'data-testid': 'snow-input' }, spellPane, buildPane);
 
+  const typed = () => item.lane === 'quality';
+  const spoken = (name: string) => name.replace('#', ' sharp').replace(/(?<=[A-G])b/, ' flat');
   const drawSlots = () => {
     slots.forEach((s, i) => {
-      s.textContent = picked[i] ?? '?';
-      s.classList.toggle('is-filled', !!picked[i]);
-      s.setAttribute('aria-label', picked[i] ? `Letter ${i + 2}, ${picked[i]}. Tap to clear.` : `Letter ${i + 2}, empty`);
+      const name = picked[i];
+      s.textContent = name ? (typed() ? prettyName(name) : name) : '?';
+      s.classList.toggle('is-filled', !!name);
+      s.setAttribute('aria-label', name ? `Note ${i + 2}, ${typed() ? spoken(name) : name}. Tap to clear.` : `Note ${i + 2}, empty`);
     });
   };
   function clearFrom(i: number) {
     picked = picked.slice(0, i);
     drawSlots();
   }
-  function choose(l: Letter) {
+  function choose(l: string) {
     if (!open || picked.length >= 2) return;
     picked.push(l);
     drawSlots();
     if (picked.length === 2) onAnswer(picked.join(''));
+  }
+
+  const hearQualities = () => patternQualities(item.pattern ?? 'MMMM');
+  function playOne(i: number, when = 0) {
+    if (roots[i]) synth.chord(chordMidis(roots[i]!, hearQualities()[i]!), when, 1.1);
+  }
+  function playAll() {
+    synth.stopAll();
+    roots.forEach((_, i) => playOne(i, i * 1.4));
+  }
+  function drawHear() {
+    cards.forEach((c, i) => {
+      const r = roots[i];
+      const pick = hearPicks[i];
+      c.querySelector('.snow-chord__root')!.textContent = r ?? '';
+      c.querySelector('.snow-chord__say')!.textContent = pick ? QUALITY_WORD[pick] : '';
+      c.classList.toggle('is-current', !answered && i === hearPicks.length);
+      c.setAttribute('aria-label', `Chord ${i + 1}, root ${r}${pick ? `, you said ${QUALITY_WORD[pick]}` : ''}. Tap to hear it.`);
+    });
+    undo.toggleAttribute('disabled', !open || hearPicks.length === 0);
+  }
+  function hearPick(q: 'M' | 'm') {
+    if (!open || hearPicks.length >= HEAR_LENGTH) return;
+    hearPicks.push(q);
+    drawHear();
+    if (hearPicks.length === HEAR_LENGTH) onAnswer(hearPicks.join(''));
+  }
+  function hearUndo() {
+    hearPicks.pop();
+    drawHear();
   }
 
   return {
@@ -83,16 +171,32 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
     ask(id) {
       item = snowItem(id);
       picked = [];
+      hearPicks = [];
+      answered = false;
+      slotRow.classList.remove('is-wrong');
       drawSlots();
       revealHost.replaceChildren();
-      const spell = item.lane === 'spell';
-      spellPane.hidden = !spell;
-      buildPane.hidden = spell;
+      const lane = item.lane;
+      spellPane.hidden = lane !== 'spell' && lane !== 'quality';
+      spellPane.replaceChildren(slotRow, lane === 'quality' ? qpad.el : pad.el);
+      qpad.ask?.(id);
+      buildPane.hidden = lane !== 'treble' && lane !== 'bass';
+      if (lane === 'hear') el.append(hearPane);
+      else hearPane.remove();
       rootBall.textContent = item.root;
+      slotRow.setAttribute('aria-label', lane === 'quality' ? 'Your notes' : 'Your letters');
       clear(buildHost);
       staff = null;
-      if (!spell) {
-        const clef = item.lane as Clef;
+      if (lane === 'hear') {
+        roots = hearRoots();
+        cards.forEach((c) => {
+          c.classList.remove('is-right', 'is-wrong');
+          c.querySelector('.snow-chord__note')!.textContent = '';
+        });
+        drawHear();
+      }
+      if (lane === 'treble' || lane === 'bass') {
+        const clef: Clef = lane;
         staff = createStaffInput({
           clef,
           lowPos: STAFF_RANGE[clef].low,
@@ -107,11 +211,21 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
     setEnabled(enabled) {
       open = enabled;
       pad.setEnabled(enabled);
+      qpad.setEnabled(enabled);
       slots.forEach((s) => (s.disabled = !enabled));
       idk.disabled = !enabled;
+      for (const b of [...choiceButtons, hearIdk]) b.disabled = !enabled;
+      undo.disabled = !enabled || hearPicks.length === 0;
       staff?.setEnabled(enabled);
     },
     markRight() {
+      if (item.lane === 'hear') {
+        answered = true;
+        // The shell marks the right answer after a wrong one too: only the chords the kid got right (or all, for "?").
+        const truth = patternQualities(item.pattern!).map((q) => (q === 'major' ? 'M' : 'm'));
+        cards.forEach((c, i) => c.classList.toggle('is-right', hearPicks.length < HEAR_LENGTH || hearPicks[i] === truth[i]));
+        return heard;
+      }
       if (!staff) return slotRow;
       const want = targetPositions(item.lane as Clef, item.root);
       for (const p of staff.placed) if (want.includes(p)) staff.mark(p, 'right');
@@ -119,9 +233,15 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       return staff.el;
     },
     markWrong(_id, answer) {
+      if (item.lane === 'hear') {
+        answered = true;
+        const right = patternQualities(item.pattern!).map((q) => (q === 'major' ? 'M' : 'm'));
+        cards.forEach((c, i) => c.classList.add(answer[i] === right[i] ? 'is-right' : 'is-wrong'));
+        return heard;
+      }
       if (!staff) {
         slotRow.classList.add('is-wrong');
-        picked = answer.replace('~', '').split('') as Letter[];
+        picked = item.lane === 'quality' ? (splitNames(answer) ?? []) : answer.replace('~', '').split('');
         drawSlots();
         return slotRow;
       }
@@ -131,6 +251,23 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
     },
     fromKey(e) {
       if (e.key === '?' || e.key === '/') return { answer: null };
+      if (item.lane === 'hear') {
+        if (e.key === '1') return hearPick('M'), 'handled';
+        if (e.key === '2') return hearPick('m'), 'handled';
+        if (e.key === 'Backspace') return hearUndo(), 'handled';
+        return undefined;
+      }
+      if (item.lane === 'quality') {
+        const r = qpad.fromKey(e);
+        if (r !== undefined) {
+          if (r === 'handled') return r;
+          const name = r.answer === null ? null : parseAnswerToken(r.answer)?.name;
+          if (name) choose(name);
+          return name === null ? { answer: null } : 'handled';
+        }
+        if (e.key === 'Backspace') return clearFrom(Math.max(0, picked.length - 1)), 'handled';
+        return undefined;
+      }
       if (item.lane !== 'spell') return undefined;
       if (e.key === 'Backspace') {
         clearFrom(Math.max(0, picked.length - 1));
@@ -138,25 +275,45 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       }
       const k = e.key.toUpperCase();
       if ((LETTERS as readonly string[]).includes(k)) {
-        choose(k as Letter);
+        choose(k);
         return 'handled';
       }
       return undefined;
     },
     showAnswer(id, correct) {
       const it = snowItem(id);
+      if (it.lane === 'hear') {
+        const qs = patternQualities(it.pattern!);
+        cards.forEach((c, i) => {
+          c.querySelector('.snow-chord__note')!.textContent = `${roots[i]} ${qs[i]}`;
+          c.querySelector('.snow-chord__say')!.textContent = QUALITY_WORD[qs[i] === 'major' ? 'M' : 'm'];
+        });
+        return;
+      }
+      if (it.lane === 'quality') {
+        revealHost.replaceChildren(
+          renderStaffSequence([chordNotes(it.root, it.quality!)], SPELL_CLEF, {
+            states: [correct ? 'right' : 'reveal'],
+            labels: [[it.root, ...upperNames(it.root, it.quality!)].map(prettyName).join(' ')],
+            maxWidth: 260,
+          }),
+        );
+        return;
+      }
       // The build staff already shows the notes; the spelling lane gets the snowman drawn on a staff.
       if (it.lane !== 'spell') return;
       const clef = clefOf(it.lane);
-      const notes = snowmanNotes(clef, it.root);
       revealHost.replaceChildren(
-        renderStaffSequence([notes], clef, {
+        renderStaffSequence([snowmanNotes(clef, it.root)], clef, {
           states: [correct ? 'right' : 'reveal'],
           labels: [triad(it.root).split('').join(' ')],
           maxWidth: 260,
         }),
       );
     },
+    playAll,
+    roots: () => roots,
+    entered: () => (picked.length === 2 && item.lane === 'quality' ? picked.join('') : null),
     dispose() {
       staff?.setEnabled(false);
     },
@@ -170,12 +327,18 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
   let input: SnowInput | null = null;
   let outcome: 'correct' | 'wrong' | 'idk' = 'correct';
 
+  /** A block chord, then (when right) the same notes broken, one after another. */
+  const playChord = (midis: readonly number[], at: number, broken: boolean) => {
+    synth.chord(midis, at, 1.4);
+    if (broken) midis.forEach((m, i) => synth.note(440 * 2 ** ((m - 69) / 12), at + 1.6 + i * 0.35, 0.9, 0.3));
+  };
+
   return new PlayShell<string>(host, {
     unit: 'snowmen',
     screenClass: 'snowman',
     cardClass: 'staff-card lm-card snow-card',
     promptEl,
-    input: (onAnswer) => (input = snowInput(onAnswer, revealHost)),
+    input: (onAnswer) => (input = snowInput(onAnswer, revealHost, synth)),
     newBadge: '✨ New snowman! Know how to stack it? If not, tap ?',
     correctMs: 1400,
     mastered: (state) => {
@@ -187,33 +350,41 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       clear(promptEl);
       promptEl.dataset.item = id;
       promptEl.dataset.lane = item.lane;
-      promptEl.append(
-        h(
-          'p',
-          { class: 'lm-prompt' },
-          item.lane === 'spell' ? 'Spell the ' : 'Build the ',
-          h('strong', { class: 'lm-letter' }, item.root),
-          ' snowman',
-          item.lane === 'spell' ? ':' : '.',
-        ),
-        revealHost,
-      );
+      const line =
+        item.lane === 'hear'
+          ? h('p', { class: 'lm-prompt' }, 'Listen: is each chord major or minor?')
+          : item.lane === 'quality'
+            ? h('p', { class: 'lm-prompt' }, 'Make ', h('strong', { class: 'lm-letter' }, item.root), ` ${item.quality}:`)
+            : h('p', { class: 'lm-prompt' }, item.lane === 'spell' ? 'Spell the ' : 'Build the ', h('strong', { class: 'lm-letter' }, item.root), ' snowman', item.lane === 'spell' ? ':' : '.');
+      promptEl.append(line, revealHost);
     },
     reveal: (id, o) => {
       outcome = o === 'correct' ? 'correct' : o === 'wrong' ? 'wrong' : 'idk';
       input?.showAnswer(id, o === 'correct');
       if (o === 'correct') promptEl.append(face);
     },
-    // Sound only after the answer: block chord then broken (right), or the block chord once (wrong).
+    // Building and spelling: sound only after the answer (block chord then broken when right; the kid's chord, then the
+    // right one, when wrong). Hearing is the one place sound comes first: the four chords play when the question opens.
     play: (id, when) => {
-      if (when !== 'answer') return;
       const item = snowItem(id);
-      const midis = snowmanNotes(clefOf(item.lane), item.root).map(midi);
-      synth.chord(midis, 0, 1.4);
-      if (outcome === 'correct') midis.forEach((m, i) => synth.note(440 * 2 ** ((m - 69) / 12), 1.6 + i * 0.35, 0.9, 0.3));
+      if (item.lane === 'hear') {
+        if (when === 'ask') input?.playAll();
+        return;
+      }
+      if (when !== 'answer') return;
+      if (item.lane === 'quality') {
+        const right = chordMidis(item.root, item.quality!);
+        const kids = outcome === 'wrong' && input?.entered() ? answerMidis(item.root, input.entered()!) : null;
+        if (kids) synth.chord(kids, 0, 1.2);
+        playChord(right, kids ? 1.6 : 0, outcome === 'correct');
+        return;
+      }
+      playChord(snowmanNotes(clefOf(item.lane), item.root).map(midi), 0, outcome === 'correct');
     },
     feedback: ({ itemId, outcome: o, answer, isNew }) => {
       const item = snowItem(itemId);
+      if (item.lane === 'quality') return qualityFeedback(item, o, answer, isNew);
+      if (item.lane === 'hear') return hearFeedback(item, o, answer, isNew);
       const r = item.root;
       const lead =
         o === 'wrong'
@@ -236,11 +407,64 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
   });
 }
 
-const TITLES: Record<SnowLane, string> = { spell: 'Spell it', treble: 'Build: treble', bass: 'Build: bass' };
+const TITLES: Record<SnowLane, string> = { spell: 'Spell it', treble: 'Build: treble', bass: 'Build: bass', quality: 'Major and minor: spell it', hear: 'Major and minor: hear it' };
+
+/** Two names for the same key (F♯ and G♭)? */
+function sameKey(a: string, b: string): boolean {
+  const pa = parseAnswerName(a);
+  const pb = parseAnswerName(b);
+  return !!pa && !!pb && pitchClassOf(pa) === pitchClassOf(pb);
+}
+
+const MIDDLE_HINT = "Major and minor share the bottom and top notes; only the middle note moves. Minor's middle is one key lower.";
+const spaced = (names: readonly string[]) => names.map(prettyName).join('-');
+
+/** "Make D major": what the kid spelled, the right spelling, and the one rule that separates major from minor. */
+function qualityFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null, isNew: boolean): HTMLElement {
+  const { root, quality } = item;
+  const right = upperNames(root, quality!);
+  const rightWords = `${root} ${quality} is ${spaced([root, ...right])}.`;
+  const names = answer === null ? null : splitNames(answer);
+  let lead: string;
+  if (o === 'idk' || !names) lead = `${isNew ? "Here's a new one! " : 'Thanks for being honest! '}${rightWords}`;
+  else {
+    const enharmonic = names.some((n, i) => n !== right[i] && sameKey(n, right[i]!));
+    const said = spaced([root, ...names]);
+    lead = enharmonic
+      ? `${isNew ? "Here's a new one! " : ''}You spelled ${said}. Those keys sound right, but the names must follow the letters ${root}-${right[0]![0]}-${right[1]![0]}. ${rightWords}`
+      : `${isNew ? "Here's a new one! " : ''}You spelled ${said}. ${rightWords}`;
+  }
+  const minor = quality === 'minor';
+  const middle = minor ? `Minor: take ${spaced([root, ...upperNames(root, 'major')])} and lower the middle note one key.` : `Major: the middle note is the one that is a bit higher than minor's.`;
+  return h('div', { class: `hint hint--${o}` }, h('p', { class: 'hint__lead' }, lead), h('p', {}, '🧭 ', MIDDLE_HINT), h('p', {}, '⛄ ', middle));
+}
+/** Hear it: which chords were which, and what to listen for. */
+function hearFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null, isNew: boolean): HTMLElement {
+  const qs = patternQualities(item.pattern!);
+  const said = answer === null ? null : [...answer].map((c) => (c === 'M' ? 'major' : 'minor'));
+  const wrongCount = said ? said.filter((q, i) => q !== qs[i]).length : 0;
+  const lead =
+    o === 'wrong'
+      ? `${isNew ? "Here's a new one! " : ''}${wrongCount === 1 ? 'One chord was different.' : `${wrongCount} chords were different.`} They were ${qs.join(', ')}.`
+      : `${isNew ? "Here's a new one! " : 'Thanks for being honest! '}They were ${qs.join(', ')}.`;
+  return h(
+    'div',
+    { class: `hint hint--${o}` },
+    h('p', { class: 'hint__lead' }, lead),
+    h('p', {}, '🧭 Tap a chord to hear it again. Listen to the middle note: minor is one key lower, so it sounds darker.'),
+    h('p', {}, '⛄ ', MIDDLE_HINT),
+  );
+}
+
+/** What a map cell says: the root ("D"), "Dm" for minor, or the pattern's number in the hear lane (its chords stay unlisted). */
+const cellMark = (item: SnowItem, n: number): string => (item.pattern ? String(n + 1) : item.quality === 'minor' ? `${item.root}m` : item.root);
+const cellName = (item: SnowItem, n: number): string => (item.pattern ? `Chord set ${n + 1}` : item.quality ? `${item.root} ${item.quality}` : `${item.root} snowman`);
 
 /** The Snowman progress map: a row of roots for each lane. */
 export function renderSnowMap(state: StudentState, now: number, opts: { lanes?: readonly string[] } = {}): HTMLElement {
-  const lanes = LANES.filter((l) => l === 'spell' || !opts.lanes || opts.lanes.includes(l));
+  // The major/minor rows show once practiced (or asked for): they are not part of a kid's clef choice.
+  const played = (l: SnowLane) => SNOWMAN.groups[l]!.some((i) => (state.items[i.id]?.n ?? 0) > 0);
+  const lanes = LANES.filter((l) => (QUALITY_LANES.includes(l) ? (opts.lanes ? opts.lanes.includes(l) : played(l)) : l === 'spell' || !opts.lanes || opts.lanes.includes(l)));
   return h(
     'div',
     { class: 'lm-map', 'data-testid': 'snow-map' },
@@ -252,11 +476,11 @@ export function renderSnowMap(state: StudentState, now: number, opts: { lanes?: 
         h(
           'span',
           { class: 'lm-row__cells' },
-          ...SNOWMAN.groups[lane]!.map((item) => {
+          ...SNOWMAN.groups[lane]!.map((item, n) => {
             const it = state.items[item.id]!;
             const lvl = level(it);
             const dusty = isDusty(it, now);
-            const text = lvl === 'locked' ? 'Coming soon' : `${item.root} snowman, ${TITLES[lane].toLowerCase()}: ${lvl}${dusty ? ' (needs a polish)' : ''}`;
+            const text = lvl === 'locked' ? 'Coming soon' : `${cellName(item, n)}, ${TITLES[lane].toLowerCase()}: ${lvl}${dusty ? ' (needs a polish)' : ''}`;
             return h(
               'span',
               {
@@ -268,7 +492,7 @@ export function renderSnowMap(state: StudentState, now: number, opts: { lanes?: 
                 title: text,
                 style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
               },
-              lvl === 'locked' ? '' : item.root,
+              lvl === 'locked' ? '' : cellMark(item, n),
             );
           }),
         ),
@@ -292,7 +516,7 @@ export const snowmanMode = defineMode<string>({
     encourage: 'Every practice makes your chords stronger. Squares turn silver when you know them well, and gold when you still know them on another day!',
   },
   createPlay: (host, env) => snowmanPlay(host, env.synth),
-  groups: (clefs) => snowGroups(clefs),
+  groups: (clefs, profile) => snowGroups(clefs, profile?.snow),
   renderMap: renderSnowMap,
   itemLabel: snowLabel,
 });

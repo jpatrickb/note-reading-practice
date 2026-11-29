@@ -113,3 +113,96 @@
     animation: none;
   }
 }
+
+/* Hear it: four chord cards (tap to hear again), then Major / Minor once per chord. */
+.snow-pane--hear {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.snow-pane--hear[hidden] {
+  display: none;
+}
+.snow-chords {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.snow-chord {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 84px;
+  padding: 6px 4px;
+  border-radius: var(--radius);
+  border: 3px solid var(--primary);
+  background: var(--secondary);
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+}
+.snow-chord:not(.is-current):not(.is-right):not(.is-wrong) {
+  border-color: transparent;
+}
+.snow-chord__root {
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+.snow-chord__root::after {
+  content: ' 🔊';
+  font-size: 0.9rem;
+}
+.snow-chord__say {
+  min-height: 1.2em;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+.snow-chord__note {
+  min-height: 1em;
+  font-size: 0.8rem;
+}
+.snow-chord.is-right {
+  background: var(--right);
+  color: var(--right-ink);
+  border-color: transparent;
+}
+.snow-chord.is-wrong {
+  background: var(--wrong);
+  color: var(--wrong-ink);
+  border-color: transparent;
+}
+.snow-chord.is-right .snow-chord__say::after {
+  content: ' ✓';
+}
+.snow-chord.is-wrong .snow-chord__say::after {
+  content: ' ✗';
+}
+.snow-replay {
+  align-self: center;
+  min-height: 44px;
+  padding: 6px 16px;
+  border-radius: var(--radius);
+  border: 0;
+  background: var(--secondary);
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.snow-hear-pad {
+  grid-template-columns: 2fr 2fr 1fr 1fr;
+}
+.snow-hear-pad .pad__key {
+  min-height: 56px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .snow-chord {
+    transition: border-color 0.15s;
+  }
+}
