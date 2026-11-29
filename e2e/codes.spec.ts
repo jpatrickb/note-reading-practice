@@ -134,6 +134,23 @@ test.describe('a code with gold keys', () => {
     await expect(page.getByText(importText.letters)).toBeVisible();
   });
 
+  test('a code under the budget shows the QR; one over it shows the fallback and a working Copy', async ({ page, context }) => {
+    await expect(page.locator('.qr svg')).toBeVisible();
+    await expect(page.getByTestId('qr-fallback')).toHaveCount(0);
+
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await page.evaluate((n) => localStorage.setItem('nrp:debug:qrBudget', String(n)), code.length - 1);
+    await page.reload();
+    await page.getByRole('button', { name: /Save/ }).click();
+    await expect(page.getByTestId('qr-fallback')).toBeVisible();
+    await expect(page.locator('.qr')).toHaveCount(0);
+    expect(await page.getByTestId('progress-code').inputValue()).toBe(code);
+    const copy = page.getByRole('button', { name: 'Copy code' });
+    expect((await copy.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await copy.click();
+    await expect(page.getByText(/Copied!|Select the code above/)).toBeVisible();
+  });
+
   test('imports from a whole link pasted on the Save screen', async ({ page, baseURL }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /Save/ }).click();

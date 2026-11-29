@@ -9,7 +9,7 @@ import type { Clef } from './music';
 import { type ThemeId, isThemeId } from './themes';
 
 const STATE_KEY = 'nrp:v1:state';
-const SETTINGS_KEY = 'nrp:v1:settings';
+export const SETTINGS_KEY = 'nrp:v1:settings';
 
 /** A game mode's id (`CoreMode.id`): 'name', 'letters', ... */
 export type ModeId = string;

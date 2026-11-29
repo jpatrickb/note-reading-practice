@@ -12,25 +12,54 @@ import {
   letterNotes,
   prompt,
   rungRows,
+  shown,
   rungTitle,
+  sameNameFeedback,
+  startName,
 } from '../core/letters';
 import { coreMode } from '../core/modes';
-import { type Letter, frequency } from '../core/music';
+import { type AnswerName, frequency } from '../core/music';
 import { clear, h } from './dom';
-import { letterPad } from './letterPad';
+import { type AccidentalAnswer, accidentalPad, parseAnswerToken } from './accidentalInput';
+import type { AnswerInput } from './letterPad';
 import { defineMode, medalCounts } from './mode';
 import { type PlayHost, PlayShell } from './playShell';
 import { icon } from './world/icons';
 import './letterMath.css';
 
-export function letterMathPlay(host: PlayHost<Letter>, synth: Synth): PlayShell<Letter> {
+/**
+ * The answer input: the A–G pad, plus ♯/♭ only for the 'enh' ("another name for C♯") questions. Always the PAD, never
+ * the 12-key keyboard: a key has no spelling and is graded by pitch, so tapping the key the question already names
+ * would be "right", and "another name" is exactly the spelling. On the pad the original spelling is wrong.
+ * Answers are bare names ('C', 'Db'): the engine compares them with the item's spelled answer.
+ */
+export function letterInput(onAnswer: (answer: string | null) => void, target: (id: string) => string): AnswerInput<string> {
+  const bare = (t: AccidentalAnswer | null) => (t === null ? null : parseAnswerToken(t)!.name);
+  const pad = accidentalPad({
+    label: 'Letter names',
+    accidentals: () => false,
+    target: (id) => target(id) as AnswerName,
+    onAnswer: (t) => onAnswer(bare(t)),
+  });
+  return {
+    ...pad,
+    ask: (id) => pad.setAccidentals(letterItem(id).rung === 'enh'), // off = absent from the page, not hidden
+    markWrong: (id, answer) => pad.markWrong(id, `pad:${answer}` as AccidentalAnswer),
+    fromKey(e) {
+      const r = pad.fromKey(e);
+      return r === undefined || r === 'handled' ? r : { answer: bare(r.answer) };
+    },
+  };
+}
+
+export function letterMathPlay(host: PlayHost<string>, synth: Synth): PlayShell<string> {
   const promptEl = h('div', { class: 'lm-question', 'data-testid': 'lm-question' });
-  return new PlayShell<Letter>(host, {
+  return new PlayShell<string>(host, {
     unit: 'skills',
     screenClass: 'letter-math',
     cardClass: 'staff-card lm-card',
     promptEl,
-    input: (onAnswer) => letterPad('Letter names', onAnswer, (id) => host.session.mode.engine.answerOf(id)),
+    input: (onAnswer) => letterInput(onAnswer, (id) => host.session.mode.engine.answerOf(id)),
     newBadge: '✨ New question! Know it? If not, tap ?',
     correctMs: 1000,
     praiseTarget: true,
@@ -50,16 +79,17 @@ export function letterMathPlay(host: PlayHost<Letter>, synth: Synth): PlayShell<
       if (when === 'ask') return;
       const [a, b] = letterNotes(letterItem(id));
       synth.note(frequency(a), 0, 0.9);
-      synth.note(frequency(b), 0.5, 1.2);
+      if (frequency(a) !== frequency(b)) synth.note(frequency(b), 0.5, 1.2); // another name: the same key, heard once
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = letterItem(itemId);
       const hint = letterHint(item);
       const sentence = answerSentence(item);
+      const same = sameNameFeedback(item, answer);
       const lead = isNew
-        ? `Here's a new one! ${outcome === 'wrong' ? `(Not ${answer}.) ` : ''}${sentence}`
+        ? `Here's a new one! ${outcome === 'wrong' ? `(Not ${shown(answer!)}.) ` : ''}${same} ${sentence}`.replace('  ', ' ')
         : outcome === 'wrong'
-          ? `Not ${answer}. ${sentence}`
+          ? `${same || `Not ${shown(answer!)}.`} ${sentence}`
           : `${sentence} Thanks for being honest!`;
       const last = hint.walk.length - 1;
       return h(
@@ -73,7 +103,7 @@ export function letterMathPlay(host: PlayHost<Letter>, synth: Synth): PlayShell<
             h(
               'li',
               { class: `lm-step${i === 0 ? ' lm-step--start' : ''}${i === last ? ' lm-step--end' : ''}${s.skipped ? ' lm-step--skipped' : ''}` },
-              s.letter,
+              s.label ?? s.letter,
               s.n !== undefined && h('small', {}, String(s.n)),
             ),
           ),
@@ -85,7 +115,7 @@ export function letterMathPlay(host: PlayHost<Letter>, synth: Synth): PlayShell<
 }
 
 /** Letter Math's registration: its home card, and everything the app needs to play it and show its progress. */
-export const letterMathMode = defineMode<Letter>({
+export const letterMathMode = defineMode<string>({
   id: 'letters',
   title: 'Letter Math',
   icon: 'letters',
@@ -141,7 +171,7 @@ export function renderLetterMap(state: StudentState, now: number): HTMLElement {
                 title: lvl === 'locked' ? 'Coming soon' : label,
                 style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
               },
-              lvl === 'locked' ? '' : item.start,
+              lvl === 'locked' ? '' : startName(item),
             );
           }),
         ),

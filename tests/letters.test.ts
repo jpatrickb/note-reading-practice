@@ -37,17 +37,18 @@ function correct(s: StudentState, id: string, now: number, rt = 1500) {
 }
 
 describe('Letter Math items', () => {
-  it('has 18 rungs of 7 items with unique ids', () => {
-    expect(LADDER).toHaveLength(18);
-    expect(LETTER_ITEMS).toHaveLength(126);
-    expect(new Set(LETTER_ITEMS.map((i) => i.id)).size).toBe(126);
+  it('has 18 rungs of 7 items, then the 10-item enharmonic rung, with unique ids', () => {
+    expect(LADDER).toHaveLength(19);
+    expect(LADDER.at(-1)!.rung).toBe('enh');
+    expect(LETTER_ITEMS).toHaveLength(136);
+    expect(new Set(LETTER_ITEMS.map((i) => i.id)).size).toBe(136);
     expect(LETTER_ITEMS.every((i) => isLetterItemId(i.id))).toBe(true);
     expect(isLetterItemId('name:treble:G4')).toBe(false);
     expect(() => letterItem('lm:nope:C')).toThrow();
   });
 
   it('every rung starts from each letter once and has each answer once', () => {
-    for (const { rung, starts } of LADDER) {
+    for (const { rung, starts } of LADDER.filter((r) => r.rung !== 'enh')) {
       expect([...starts].sort()).toEqual([...LETTERS].sort());
       const answers = [...starts].map((s) => ans(rung, s as Letter));
       expect(new Set(answers).size, rung).toBe(7);
@@ -97,7 +98,7 @@ describe('Letter Math items', () => {
 describe('Letter Math ladder: one button can’t carry early play', () => {
   it('starts with next-letter-up, then down, then skips, then numbered intervals', () => {
     expect(LADDER.slice(0, 4).map((r) => r.rung)).toEqual(['after', 'before', 'skipUp', 'skipDown']);
-    expect(LADDER.slice(4).every((r) => rungSize(r.rung) !== null)).toBe(true);
+    expect(LADDER.slice(4, -1).every((r) => rungSize(r.rung) !== null)).toBe(true);
     expect(lane.map((i) => i.id)).toEqual(LETTER_ITEMS.map((i) => i.id));
   });
 
@@ -212,7 +213,7 @@ describe('Letter Math hints: show the letter walk', () => {
 
 describe('Letter Math sound', () => {
   it('plays the start note and then the answer, going the asked direction near middle C', () => {
-    for (const i of LETTER_ITEMS) {
+    for (const i of LETTER_ITEMS.filter((x) => x.rung !== 'enh')) {
       const [a, b] = letterNotes(i);
       expect(a.letter).toBe(i.start);
       expect(b.letter).toBe(letterAnswer(i));
@@ -226,9 +227,10 @@ describe('Letter Math sound', () => {
 describe('mastery map rows', () => {
   it('lists every rung with its items by start letter A–G', () => {
     const rows = rungRows();
-    expect(rows).toHaveLength(18);
+    expect(rows).toHaveLength(19);
     expect(rows[0]!.items.map((i) => i.start).join('')).toBe('ABCDEFG');
-    expect(rows.flatMap((r) => r.items)).toHaveLength(126);
+    expect(rows.flatMap((r) => r.items)).toHaveLength(136);
+    expect(rows.at(-1)!.items.map((i) => i.id.slice(7))).toEqual(['F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab', 'Gb', 'A#', 'Db', 'D#']);
   });
 });
 
@@ -368,5 +370,56 @@ describe('Letter Math with the shared engine', () => {
 
   it('ignores unknown lanes when unlocking', () => {
     expect(letterEngine.maybeUnlock(letterEngine.newStudent(), 'nope', T0)).toBeNull();
+  });
+});
+
+describe('Letter Math enharmonics ("another name for C♯?")', () => {
+  const enh = LETTER_ITEMS.filter((i) => i.rung === 'enh');
+  const sameKey = (id: string) => {
+    const [a, b] = letterNotes(letterItem(id));
+    return midi(a) === midi(b);
+  };
+
+  it('has the ten black-key spellings, no naturals and no doubles', () => {
+    expect(enh.map((i) => i.id.slice(7)).sort()).toEqual(['A#', 'Ab', 'Bb', 'C#', 'D#', 'Db', 'E' + 'b', 'F#', 'G#', 'Gb'].sort());
+    expect(enh.every((i) => i.acc === 1 || i.acc === -1)).toBe(true);
+  });
+
+  it('the answer is the other spelling of the same key, on a different letter', () => {
+    const answers: Record<string, string> = { 'F#': 'Gb', Bb: 'A#', 'C#': 'Db', Eb: 'D#', 'G#': 'Ab', Ab: 'G#', Gb: 'F#', 'A#': 'Bb', Db: 'C#', 'D#': 'Eb' };
+    for (const i of enh) {
+      const name = i.id.slice(7);
+      expect(letterAnswer(i), name).toBe(answers[name]);
+      expect(letterAnswer(i)[0]).not.toBe(i.start);
+      expect(sameKey(i.id)).toBe(true);
+      expect(letterAnswer(letterItem(`lm:enh:${letterAnswer(i)}`))).toBe(name); // pairs round-trip
+    }
+  });
+
+  it('the written spelling is wrong, the other spelling is right, a different key is wrong (engine grade)', () => {
+    const id = 'lm:enh:C#';
+    expect(letterEngine.grade(id, 'Db')).toBe('correct');
+    expect(letterEngine.grade(id, 'C#')).toBe('wrong'); // the same name I gave you
+    expect(letterEngine.grade(id, 'D#')).toBe('wrong');
+    expect(letterEngine.grade(id, 'C')).toBe('wrong');
+    expect(letterEngine.grade(id, null)).toBe('idk');
+  });
+
+  it('prompt and wording say the symbol, hint shows both names', () => {
+    const i = letterItem('lm:enh:Bb');
+    expect(prompt(i)).toEqual({ lead: "What's another name for", letter: 'B♭', tail: '?' });
+    expect(answerSentence(i)).toBe('B♭ and A♯ are two names for the same key.');
+    expect(letterLabel(i.id)).toBe('another name for B♭');
+    expect(letterHint(i).walk.map((w) => w.label)).toEqual(['B♭', 'A♯']);
+    expect(rungTitle('enh')).toBe('Other name');
+  });
+
+  it('is last in the lane: opens only after every earlier rung', () => {
+    expect(lane.slice(-10).map((i) => i.rung)).toEqual(Array(10).fill('enh'));
+    expect(lane.slice(-10)[0]!.id).toBe('lm:enh:F#');
+  });
+
+  it('the first six answers are all different (one button cannot carry them)', () => {
+    expect(new Set(enh.slice(0, 6).map(letterAnswer)).size).toBe(6);
   });
 });
