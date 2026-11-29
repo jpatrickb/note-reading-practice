@@ -6,7 +6,7 @@ import { buildServiceWorker, precacheList } from '../src/pwa/precache';
 const ORIGIN = 'https://notes.test';
 const SCOPE = `${ORIGIN}/`;
 const TEMPLATE = readFileSync(new URL('../src/pwa/sw.js', import.meta.url), 'utf8');
-const DIST = ['index.html', 'assets/index-abc.js', 'assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest', '_headers', 'sw.js', 'assets/index-abc.js.map'];
+const DIST = ['index.html', 'assets/index-abc.js', 'assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest', '_headers', '_routes.json', 'sw.js', 'assets/index-abc.js.map'];
 
 describe('precacheList', () => {
   it('lists the built files, minus host config, the worker itself, and source maps', () => {

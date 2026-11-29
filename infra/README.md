@@ -142,19 +142,32 @@ Each Pages project (production and preview configs) gets two environment variabl
   `<project>.pages.dev` can't be used to get around the zone's WAF rules.
 
 The pepper must exist before the Functions that need it deploy; deploy applies Terraform first, so it does.
-Sync codes appear in `/api/sync/<code>` paths, so WAF/Security events can contain them: never enable Logpush
-or Workers Logs capture of request URLs for this zone.
+The sync code travels in the `X-Sync-Code` request header (never in the URL), so URL-based logs and WAF events
+don't contain it: never enable capture of request *headers* in Logpush or Workers Logs for this zone.
 
 ## WAF rate limit
 
-`cloudflare_ruleset.api_rate_limit` limits `/api/*` to 60 requests per 10 s per IP (block for 10 s), before a
-Function and its D1 writes run. Free-plan shape: one rule, IP-based, 10 s period and timeout. A zone has a
+`cloudflare_ruleset.api_rate_limit` limits `/api/*` to 20 requests per 10 s per IP (block for 10 s), before a
+Function and its D1 writes run. The Function itself no longer counts requests (a refused request costs no D1
+write), so this rule is the only request-rate limit. Free-plan shape (Cloudflare docs: one rule, IP-based
+counting, 10 s period, 10 s timeout, no minimum or maximum for requests per period). A zone has a
 single ruleset per phase and both environments share the zone, so it is managed from the production state only
 and matches both hostnames.
 
 It is off by default (`enable_api_waf = false`) because the API token needs the zone permission **Zone > Zone
 WAF > Edit** (shown as "Zone WAF" in the token UI). To enable: add it to the token, then set the repository
 variable `ENABLE_API_WAF=true` (deploy passes it as `TF_VAR_enable_api_waf`). Tracked in a `human-only` issue.
+**Turn the rule on before turning sync on.**
+
+### Remaining risk: the free D1 write quota is shared
+
+Staging and production live in one Cloudflare account, so they share its free D1 quota (100,000 rows written a
+day). The Functions write only for requests that look up or create a code (a reservation against the miss
+budget, then a refund for hits), never for requests that are refused, malformed, cross-site or over the budget.
+But a client that stays under the WAF rule and its miss budget can still cause writes, and many addresses
+together can use up the day's quota; then sync (not the game) fails until 00:00 UTC. Staging traffic counts
+against the same quota as production. If that ever happens, the fixes are a lower WAF limit, a paid D1 plan, or
+a Cloudflare Turnstile/challenge in front of `/api/*`.
 
 ## Running locally (optional)
 
