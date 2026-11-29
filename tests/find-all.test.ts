@@ -29,7 +29,8 @@ import { T0 } from './helpers';
 const WHOLE = ['find:C', 'find:F', 'find:E', 'find:B', 'find:D', 'find:G', 'find:A'];
 const NEAR = ['find:2oct:C', 'find:2oct:F', 'find:2oct:E', 'find:2oct:B', 'find:2oct:D', 'find:2oct:G', 'find:2oct:A'];
 // The whole-keyboard items shipped first; the gentle stage was appended after them.
-const GOLDEN = [...WHOLE, ...NEAR];
+// Sharps and flats (#36) were appended after them.
+const GOLDEN = [...WHOLE, ...NEAR, ...['F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'].map((n) => `find:2oct:${n}`), ...['F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'].map((n) => `find:${n}`)];
 
 describe('the Find All item set', () => {
   it('has one item per letter in a pinned order; the first three answers differ; the answer space is 7', () => {
@@ -39,7 +40,7 @@ describe('the Find All item set', () => {
       const first = FIND_ALL.groups[lane]!.slice(0, 3).map((i) => findEngine.answerOf(i.id));
       expect(new Set(first).size, lane).toBe(3);
     }
-    expect(new Set(FIND_ALL.items.map((i) => findEngine.answerOf(i.id))).size).toBe(7);
+    expect(new Set(FIND_ALL.items.map((i) => findEngine.answerOf(i.id))).size).toBe(13); // seven letters and six sharps/flats
   });
 
   it('targets are every white key with the letter on the C2 to C6 keyboard, low to high', () => {
@@ -299,7 +300,7 @@ describe('the Find All registration', () => {
     expect(findAllMode.group).toBe('keys');
     expect(findAllMode.blurb.split(' ').length).toBeLessThanOrEqual(8);
     const map = renderFindMap(findEngine.newStudent(), T0);
-    expect(map.querySelectorAll('[data-item]')).toHaveLength(14);
+    expect(map.querySelectorAll('[data-item]')).toHaveLength(26);
     expect(findAllMode.groups([], undefined)).toEqual(['near']);
     expect(findAllMode.itemLabel('find:G')).toBe('G keys');
     expect(findAllMode.itemLabel('find:2oct:G')).toBe('G keys near middle C');
@@ -321,6 +322,7 @@ describe('the stage-1 zone tint in every theme', () => {
     expect(/\.is-zone[^{]*\{[^}]*color-mix\(in srgb, var\(--meter\) (\d+)%, var\(--key-white\)\)/.exec(css)![1]).toBe('14');
     expect(css).toMatch(/inset 0 -8px 0 color-mix\(in srgb, var\(--meter\) 65%, var\(--key-ink\)\)/);
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i);
+    expect(css).toContain('color-mix(in srgb, var(--meter) 55%, var(--key-white))');
   });
 
   for (const theme of THEMES) {
@@ -334,6 +336,12 @@ describe('the stage-1 zone tint in every theme', () => {
       expect(contrast(c.keyInk, tint), 'focus ring').toBeGreaterThanOrEqual(MIN.large);
       const bar = blend(c.meter, c.keyInk, 0.65); // box-shadow color in findAll.css
       expect(contrast(bar, tint), 'bottom bar').toBeGreaterThanOrEqual(MIN.large);
+    });
+
+    it(`${theme.id}: the bar on a tinted BLACK key (stage 1, once black keys are answers) stands out from the key`, () => {
+      const c = theme.colors;
+      const bar = blend(c.meter, c.keyWhite, 0.55); // gradient color in findAll.css, on .piano__key--black.is-zone
+      expect(contrast(bar, c.keyBlack), 'bar on black key').toBeGreaterThanOrEqual(MIN.large);
     });
   }
 });
