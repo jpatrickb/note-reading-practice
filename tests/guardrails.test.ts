@@ -11,7 +11,7 @@ import { LETTERS } from '../src/core/music';
 import { FIND_ALL_MODE } from '../src/core/findAll';
 import { KEY_TO_STAFF_MODE, keyAnswerSpace } from '../src/core/keyToStaff';
 import { PLACE_IT_MODE, placeAnswerSpace } from '../src/core/placeIt';
-import { PARAMS, recall } from '../src/core/engine';
+import { PARAMS, recall, type StudentState } from '../src/core/engine';
 import { CORE_MODES } from '../src/core/modes';
 import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
@@ -191,6 +191,82 @@ describe.each(CASES)('guardrails: $name', ({ mode, groups, space, luckySilver })
     expect(calls).toBe(r.picks.length);
     expect(calls).toBe(60);
   });
+});
+
+/**
+ * An INFORMED guesser: uniform over the answers of the items open right now (recomputed as items
+ * unlock), not over the whole pad. Early on that can be as few as 3 answers, so it is the realistic
+ * worst case a kid who notices "only these come up" can reach. Held to Name It's rate, not a lucky seed.
+ */
+const INFORMED_SEEDS = 150;
+const INFORMED_SESSIONS = 10;
+/**
+ * Name It, the reference, measures 0.034 silver per run over 500 seeds (SE about 0.008), so the bar is 0.05:
+ * above the noise of a good mode, far below the 0.15-0.2 an under-protected mode showed (3 open answers).
+ */
+const MAX_SILVER_PER_RUN = 0.05;
+/** The long horizon: 60 sessions, fewer seeds. Name It itself drifts upward here, so modes are held to ITS rate plus a margin. */
+const LONG_SESSIONS = 60;
+const LONG_SEEDS = 25;
+const LONG_MARGIN = 0.05;
+let nameItLong: number | undefined;
+const longRate = (mode: SessionMode<string>, groups: string[]) => {
+  let silver = 0;
+  for (let seed = 1; seed <= LONG_SEEDS; seed++) silver += informedRun(mode, groups, seed, LONG_SESSIONS).silver;
+  return silver / LONG_SEEDS;
+};
+function informedRun(mode: SessionMode<string>, groups: string[], seed: number, sessions = INFORMED_SESSIONS) {
+  const { engine } = mode;
+  let state: StudentState | null = null;
+  const spy: SessionMode<string> = {
+    ...mode,
+    engine: { ...engine, newStudent: () => (state = engine.newStudent()) },
+  };
+  const lane = engine.set.items.filter((i) => groups.includes(engine.set.groupOf(i)));
+  const policy: Policy<string> = {
+    answer: (_i, _t, _e, _s, rng) => {
+      const open = [...new Set(lane.filter((i) => state!.items[i.id]!.unlocked).map((i) => engine.answerOf(i.id)))];
+      return { answer: open[Math.floor(rng() * open.length)]!, rtMs: 250 + 100 * rng() };
+    },
+    pCorrect: () => 0,
+  };
+  return simulate({ mode: spy, groups, policy, sessions, seed });
+}
+
+describe('guardrails: an informed guesser (answers of the open items only) gains nothing (D63)', () => {
+  // The informed space does not depend on the pad size, so the Note Catcher window variants run once.
+  // Shipped modes only (the 3-answer fixture is a deliberately weak harness mode). Find All is held to its first stage:
+  // the far lane only joins once every near letter is silver, when all seven letters are already open.
+  const informedCases = CASES.filter((c, i) => CORE_MODES.some((m) => m.engine === c.mode.engine) && CASES.findIndex((d) => d.mode === c.mode) === i).map((c) =>
+    c.mode === FIND_ALL_MODE ? { ...c, groups: ['near'] } : c,
+  );
+  for (const { name, mode, groups } of informedCases) {
+    // TODO(informed-guesser): Letter Math is one lane with three open answers; informed guessers earn silver at about
+    // 0.18 per run. initialUnlock: 4 fixes it (0.02) without changing honest pacing, but breaks the owner-tuned
+    // pacing/golden tests (#25, #93: fast-track, lm-rungs, pacing, codec-v3, letters). Owner decision needed.
+    const knownGap = name === 'Letter Math' ? it.fails : it;
+    knownGap(`${name}: silver per run stays at the Name It rate, no unlocks`, { timeout: 30000 }, () => {
+      let silver = 0;
+      let unlocked = 0;
+      for (let seed = 1; seed <= INFORMED_SEEDS; seed++) {
+        const r = informedRun(mode, groups, seed);
+        silver += r.silver;
+        unlocked += r.unlocked;
+      }
+      const rate = silver / INFORMED_SEEDS;
+      expect(rate, 'silvers per run').toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
+      expect(unlocked / INFORMED_SEEDS, 'unlocks per run').toBeLessThanOrEqual(0.03);
+    });
+    // TODO(informed-guesser): Find All reaches ~0.15 silver per run over 60 sessions (Name It ~0.03): only 7 letters, so a
+    // guesser who learns the open answers keeps stumbling into silvers. Needs a design decision (e.g. a stricter silver
+    // for single-lane modes); not fixed here because it would change owner-tuned pacing.
+    const longGap = name === 'Letter Math' || name.startsWith('Find All') ? it.fails : it;
+    longGap(`${name}: over ${LONG_SESSIONS} sessions silver per run is no more than Name It's plus ${LONG_MARGIN}`, { timeout: 60000 }, () => {
+      const rate = longRate(mode, groups);
+      const reference = (nameItLong ??= mode === NAME_IT_MODE ? rate : longRate(NAME_IT_MODE, ['treble', 'bass']));
+      expect(rate, 'silvers per run').toBeLessThanOrEqual(reference + LONG_MARGIN);
+    });
+  }
 });
 
 describe('guardrails: only new mastery is rewarded (D12, D14)', () => {

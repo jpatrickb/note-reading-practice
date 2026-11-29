@@ -72,7 +72,10 @@ export const FIND_ALL = defineItemSet<FindItem, string>({
   answerOf: (i) => i.letter,
   // A question takes as many taps as it has keys: the speed baseline is per key, so C (five keys) is not "slow".
   rtUnits: (i) => targetsOf(i.letter, i.span).length,
-  pacing: { firstTryRun: 1 },
+  // Four letters open at first (distinct answers C F E B) and first-try credit after a run of 3: an informed guesser
+  // (open answers only) earned silver 0.2 per run with three open; this brings it to the Name It rate. Honest pacing is unchanged.
+  initialUnlock: 4,
+  pacing: { firstTryRun: 3 },
 });
 
 /**
