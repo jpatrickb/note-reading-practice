@@ -29,7 +29,7 @@ export interface FindItem {
  */
 export const NEAR_ZONE = { low: 'C3', high: 'B4' } as const;
 
-/** Teaching order: the anchors first (C, F: the black-key groups), their neighbors next. First three answers differ. */
+/** Teaching order: the anchors first (C, F: the black-key groups), their neighbors next. First four answers differ (four open at first). */
 const TEACHING: readonly Letter[] = ['C', 'F', 'E', 'B', 'D', 'G', 'A'];
 
 export const NEAR_LANE = 'near';

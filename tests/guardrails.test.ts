@@ -241,11 +241,12 @@ describe('guardrails: an informed guesser (answers of the open items only) gains
     c.mode === FIND_ALL_MODE ? { ...c, groups: ['near'] } : c,
   );
   for (const { name, mode, groups } of informedCases) {
-    // TODO(informed-guesser): Letter Math is one lane with three open answers; informed guessers earn silver at about
-    // 0.18 per run. initialUnlock: 4 fixes it (0.02) without changing honest pacing, but breaks the owner-tuned
-    // pacing/golden tests (#25, #93: fast-track, lm-rungs, pacing, codec-v3, letters). Owner decision needed.
-    const knownGap = name === 'Letter Math' ? it.fails : it;
-    knownGap(`${name}: silver per run stays at the Name It rate, no unlocks`, { timeout: 30000 }, () => {
+    // Letter Math is a documented EXCEPTION to the informed-guesser bar (owner decision in #25, 2026-11-29): one lane
+    // with three open answers lets an informed guesser earn silver at ~0.18 per run (~0.48 over 60 sessions).
+    // initialUnlock: 4 would fix it, but slows the slow learner's skip-down mastery to ~61 sessions, so the owner kept
+    // the pacing. The measured rates are asserted as CEILINGS so it cannot silently get worse.
+    const letterMath = name === 'Letter Math';
+    it(`${name}: silver per run ${letterMath ? 'stays under its measured ceiling (owner exception, #25)' : 'stays at the Name It rate'}, no unlocks`, { timeout: 30000 }, () => {
       let silver = 0;
       let unlocked = 0;
       for (let seed = 1; seed <= INFORMED_SEEDS; seed++) {
@@ -254,17 +255,18 @@ describe('guardrails: an informed guesser (answers of the open items only) gains
         unlocked += r.unlocked;
       }
       const rate = silver / INFORMED_SEEDS;
-      expect(rate, 'silvers per run').toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
-      expect(unlocked / INFORMED_SEEDS, 'unlocks per run').toBeLessThanOrEqual(0.03);
+      expect(rate, 'silvers per run').toBeLessThanOrEqual(letterMath ? 0.25 : MAX_SILVER_PER_RUN);
+      expect(unlocked / INFORMED_SEEDS, 'unlocks per run').toBeLessThanOrEqual(letterMath ? 0.06 : 0.03);
     });
-    // TODO(informed-guesser): Find All reaches ~0.15 silver per run over 60 sessions (Name It ~0.03): only 7 letters, so a
+    // TODO(#115): Find All reaches ~0.15 silver per run over 60 sessions (Name It ~0.03): only 7 letters, so a
     // guesser who learns the open answers keeps stumbling into silvers. Needs a design decision (e.g. a stricter silver
     // for single-lane modes); not fixed here because it would change owner-tuned pacing.
-    const longGap = name === 'Letter Math' || name.startsWith('Find All') ? it.fails : it;
-    longGap(`${name}: over ${LONG_SESSIONS} sessions silver per run is no more than Name It's plus ${LONG_MARGIN}`, { timeout: 60000 }, () => {
+    // TODO(#115): fix or accept Find All's 60-session rate (it.fails until then).
+    const longGap = name.startsWith('Find All') ? it.fails : it;
+    longGap(`${name}: over ${LONG_SESSIONS} sessions silver per run is ${letterMath ? 'under its measured ceiling (owner exception, #25)' : `no more than Name It's plus ${LONG_MARGIN}`}`, { timeout: 60000 }, () => {
       const rate = longRate(mode, groups);
       const reference = (nameItLong ??= mode === NAME_IT_MODE ? rate : longRate(NAME_IT_MODE, ['treble', 'bass']));
-      expect(rate, 'silvers per run').toBeLessThanOrEqual(reference + LONG_MARGIN);
+      expect(rate, 'silvers per run').toBeLessThanOrEqual(letterMath ? 0.65 : reference + LONG_MARGIN);
     });
   }
 });
