@@ -1,0 +1,279 @@
+// Echo: hear a reference note, then a second note, and find the second one on the piano (relative
+// pitch only, D3). A thin client of the play shell. The reference is named and glows on the keyboard;
+// the keys are announced by position only while a question is open, so no name gives the answer away.
+// Sound is the content here: with sound off the question can't be answered, and says so.
+
+import type { NoteEvent } from '../audio/sequence';
+import type { Synth } from '../audio/synth';
+import { type StudentState, isDusty, level, recall } from '../core/engine';
+import { BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, missText, playPlan } from '../core/echo';
+import { coreMode } from '../core/modes';
+import { frequency, midi, parseNote } from '../core/music';
+import { clear, h } from './dom';
+import type { AnswerInput } from './letterPad';
+import { defineMode, medalCounts } from './mode';
+import { neutralKeyLabels } from './noteCatcher';
+import { type Piano, type PianoKey, createPiano, keyName, pianoKeys } from './piano';
+import { type PlayHost, PlayShell } from './playShell';
+import './letterMath.css';
+import './echo.css';
+
+const MIDDLE_C_MIDI = midi(parseNote('C4'));
+
+/** What the kid reads when the sound is off. */
+export const NEEDS_SOUND = 'Echo needs sound! Tap the speaker button at the top to turn it on.';
+
+/** The note events of a question's play plan (reference first, then the second note). */
+export function planEvents(item: EchoItem, lead = 0): NoteEvent[] {
+  return playPlan(item, lead).map((p) => ({ midi: midi(p.note), beat: p.beat, beats: p.beats, voice: 'melody', vel: 0.9 }));
+}
+
+interface EchoInput extends AnswerInput<string> {
+  /** Show the question: rebuild the piano around the reference. */
+  show(item: EchoItem): void;
+  /** The key tapped for the current question (null: none, or "?"). */
+  given(): string | null;
+}
+
+function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: () => void, targetOf: (id: string) => string): EchoInput {
+  let piano: Piano | null = null;
+  let keys: PianoKey[] = [];
+  let item: EchoItem | null = null;
+  let given: string | null = null;
+  let open = false;
+  let sawMuted = false;
+  const slot = h('div', { class: 'echo-input__piano' });
+  const idk = h('button', { class: 'pad__key pad__idk echo__idk', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => answer(null) }, '?');
+  const again = h('button', { class: 'secondary echo__again', 'data-testid': 'echo-replay', onClick: () => replay() }, '🔊 Hear it again');
+  const status = h('p', { class: 'echo__status', role: 'status', 'data-testid': 'echo-status' });
+  const tip = h('p', { class: 'echo__tip', role: 'status', 'data-testid': 'echo-tip' });
+  const el = h('div', { class: 'echo-input', role: 'group', 'aria-label': 'Find the second note on the piano' }, h('div', { class: 'echo__bar' }, again, status), slot, tip, idk);
+
+  const label = (named: boolean) => {
+    const neutral = neutralKeyLabels(keys);
+    piano?.el.querySelectorAll<HTMLButtonElement>('.piano__key').forEach((b) => {
+      const k = keys.find((key) => key.midi === Number(b.dataset.midi))!;
+      const isRef = item && k.midi === midi(item.reference);
+      const text = named ? keyName(k) : neutral.get(k.midi)!;
+      b.setAttribute('aria-label', isRef ? `${text}, the reference note ${item!.reference.letter}` : text);
+    });
+    piano?.el.setAttribute('aria-label', named ? 'Piano keyboard' : 'Piano keys');
+  };
+
+  /** Keys and "?" answer only while a question is open AND sound is on. */
+  const apply = () => {
+    const muted = synth.muted;
+    const on = open && !muted;
+    idk.disabled = !on;
+    piano?.setEnabled(on);
+    if (open && muted) {
+      status.textContent = NEEDS_SOUND;
+      status.classList.add('echo__status--nosound');
+    } else if (status.classList.contains('echo__status--nosound')) {
+      status.textContent = open ? 'Listen…' : '';
+      status.classList.remove('echo__status--nosound');
+    }
+    sawMuted = open && muted;
+  };
+
+  function answer(a: string | null) {
+    if (!open || synth.muted) return;
+    // A black key is never an answer: say so, with no score, and let the kid tap again.
+    if (a !== null && parseNote(a).acc) {
+      tip.textContent = BLACK_KEY_TIP;
+      synth.note(frequency(parseNote(a)));
+      return;
+    }
+    tip.textContent = '';
+    given = a;
+    // The pressed key sounds at once (D4); the shell replays the pair after it.
+    if (a !== null) synth.note(frequency(parseNote(a)));
+    onAnswer(a);
+  }
+
+  // Turning the sound on (the top bar's button, anywhere on the page) wakes a question that was waiting.
+  const onClick = () => {
+    const wasMuted = sawMuted;
+    apply();
+    if (wasMuted && !synth.muted && open) replay();
+  };
+  document.addEventListener('click', onClick);
+
+  return {
+    el,
+    given: () => given,
+    show(it) {
+      item = it;
+      piano?.dispose();
+      keys = pianoKeys(ECHO_RANGE.low, ECHO_RANGE.high);
+      piano = createPiano({ low: ECHO_RANGE.low, high: ECHO_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, onPress: (_m, id) => answer(id) });
+      clear(slot);
+      slot.append(piano.el);
+      // The reference glows for the whole question. The view is centered on it, so where the keyboard is
+      // scrolled says nothing about the answer (middle C stays in view too when both fit).
+      piano.highlight(midi(it.reference));
+      piano.reveal([midi(it.reference), MIDDLE_C_MIDI], false);
+      given = null;
+      tip.textContent = '';
+      status.classList.remove('echo__status--nosound');
+      status.textContent = 'Listen…';
+      label(false);
+    },
+    setEnabled(enabled) {
+      open = enabled;
+      if (enabled) {
+        piano?.clearMarks();
+        label(false);
+      } else label(true);
+      apply();
+    },
+    markRight(itemId) {
+      const target = targetOf(itemId);
+      piano?.mark(midi(parseNote(target)), given === target ? 'right' : 'target');
+      // After a miss or "?", bring the right key, the reference and the tapped key into view together.
+      if (given !== target && item) piano?.reveal([midi(parseNote(target)), midi(item.reference), ...(given ? [midi(parseNote(given))] : [])], true);
+      status.textContent = '';
+      return piano?.el.querySelector<HTMLElement>(`[data-note="${target}"]`) ?? null;
+    },
+    markWrong(_itemId, ans) {
+      piano?.mark(midi(parseNote(ans)), 'wrong');
+      return piano?.el.querySelector<HTMLElement>(`[data-note="${ans}"]`) ?? null;
+    },
+    fromKey(e) {
+      if (e.key === 'r' || e.key === 'R') {
+        replay();
+        return 'handled';
+      }
+      return e.key === '?' || e.key === '/' ? { answer: null } : undefined;
+    },
+    dispose() {
+      document.removeEventListener('click', onClick);
+      piano?.dispose();
+    },
+  };
+}
+
+export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string> {
+  const prompt = h('p', { class: 'lm-prompt echo__prompt' });
+  const promptEl = h('div', { class: 'lm-question echo-question', 'data-testid': 'echo-question' }, prompt);
+  let current: EchoItem | null = null;
+  let handle: { stop(): void } | null = null;
+  let input: EchoInput | null = null;
+
+  /** Play the reference, then the second note (always in that order). `lead` is beats to wait first. */
+  const playPair = (lead = 0) => {
+    handle?.stop();
+    handle = null;
+    if (!current || synth.muted) return;
+    handle = synth.playSequence(planEvents(current, lead), { bpm: ECHO_BPM });
+  };
+
+  return new PlayShell<string>(host, {
+    unit: 'keys',
+    screenClass: 'echo',
+    cardClass: 'staff-card lm-card',
+    promptEl,
+    input: (onAnswer) => (input = echoInput(synth, onAnswer, () => playPair(0), (id) => host.session.mode.engine.answerOf(id))),
+    newBadge: '✨ New sound! Know the key? If not, tap ?',
+    correctMs: 1400,
+    mastered: (state) => {
+      const c = medalCounts(state);
+      return c.gold + c.silver;
+    },
+    renderPrompt: (id) => {
+      current = echoItem(id);
+      clear(prompt);
+      prompt.append('This is ', h('strong', { class: 'lm-letter' }, current.reference.letter), '. Now listen: where is the next note?');
+      input?.show(current);
+    },
+    // The pair plays with the question (reference first), and again with the answer after the tapped
+    // key has rung: a right answer, a miss and "?" all hear it (D4). Nothing here depends on the answer.
+    play: (_id, when) => playPair(when === 'ask' ? 0 : input?.given() ? 1.2 : 0),
+    feedback: ({ itemId, outcome, answer, isNew }) => {
+      const item = echoItem(itemId);
+      const found = `The second note was ${foundWords(item)}: the ${item.target.letter} key.`;
+      const lead = outcome === 'wrong' ? `${isNew ? "Here's a new one! " : ''}${missText(item, answer!)}` : `${isNew ? "Here's a new one! " : 'Thanks for being honest! '}${found}`;
+      return h(
+        'div',
+        { class: `hint hint--${outcome}` },
+        h('p', { class: 'hint__lead' }, lead),
+        h('p', {}, '👂 Listen to both notes again. Higher notes are to the right on the piano; lower notes are to the left.'),
+      );
+    },
+  });
+}
+
+const RUNG_TITLES: Record<EchoRung, string> = {
+  stepUp: 'A step up',
+  stepDown: 'A step down',
+  skipUp: 'A skip up',
+  skipDown: 'A skip down',
+  fifthUp: 'A leap up',
+  fifthDown: 'A leap down',
+  octaveUp: 'An octave up',
+  octaveDown: 'An octave down',
+};
+
+/** The Echo progress map: a row of five squares per rung, one for each reference note. */
+export function renderEchoMap(state: StudentState, now: number): HTMLElement {
+  const items = ECHO.groups.echo!;
+  const rungs = [...new Set(items.map((i) => i.rung))];
+  return h(
+    'div',
+    { class: 'lm-map echo-map', 'data-testid': 'echo-map' },
+    ...rungs.map((rung) =>
+      h(
+        'div',
+        { class: 'lm-row' },
+        h('span', { class: 'lm-row__title' }, RUNG_TITLES[rung]),
+        h(
+          'span',
+          { class: 'lm-row__cells echo-map__cells' },
+          ...items
+            .filter((i) => i.rung === rung)
+            .map((item) => {
+              const it = state.items[item.id]!;
+              const lvl = level(it);
+              const dusty = isDusty(it, now);
+              const text = lvl === 'locked' ? 'Coming soon' : `${echoLabel(item.id)}: ${lvl}${dusty ? ' (needs a polish)' : ''}`;
+              return h(
+                'span',
+                {
+                  class: `lm-cell lm-cell--${lvl}${dusty ? ' lm-cell--dusty' : ''}`,
+                  'data-item': item.id,
+                  'data-level': lvl,
+                  role: 'img',
+                  'aria-label': text,
+                  title: text,
+                  style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
+                },
+                lvl === 'locked' ? '' : item.reference.letter,
+              );
+            }),
+        ),
+      ),
+    ),
+  );
+}
+
+/** Echo's registration: its home card, and everything the app needs to play it and show its progress. */
+export const echoMode = defineMode<string>({
+  id: 'echo',
+  title: 'Echo',
+  icon: 'soundOn',
+  blurb: 'Hear a note, find the next one',
+  group: 'ear',
+  core: coreMode('echo'),
+  session: ECHO_MODE,
+  words: {
+    item: 'sound',
+    medal: 'echo',
+    encourage: 'Every practice trains your ears. Squares turn silver when you hear them well, and gold when you still do on another day!',
+  },
+  createPlay: (host, env) => echoPlay(host, env.synth),
+  renderMap: renderEchoMap,
+  itemLabel: echoLabel,
+  // No placement round: hearing is not something a kid can show at sight, and the ladder's first
+  // rungs are quick with first-try credit and rung transfer (see the PR notes).
+  placement: false,
+});

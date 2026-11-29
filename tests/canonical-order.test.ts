@@ -10,6 +10,7 @@ import { defineItemSet } from '../src/core/itemset';
 import { ACCIDENTAL_ORDER, NAME_IT, TEACHING_ORDER } from '../src/core/items';
 import { LETTER_MATH } from '../src/core/letters';
 import { PLACE_IT } from '../src/core/placeIt';
+import { ECHO } from '../src/core/echo';
 import { KEY_TO_STAFF } from '../src/core/keyToStaff';
 import type { CoreMode } from '../src/core/modes';
 import { WORD_SET } from '../src/core/wordDecoder';
@@ -90,7 +91,23 @@ const KEY_TO_STAFF_GOLDEN = [
   'k2s:bass:A2', 'k2s:bass:C4', 'k2s:bass:B3', 'k2s:bass:F2',
 ];
 
+/** Echo: index 0..39 (8 rungs of 5 references; append new ones at the end). */
+const ECHO_GOLDEN = [
+  'echo:stepUp:C', 'echo:stepUp:G', 'echo:stepUp:F', 'echo:stepUp:D', 'echo:stepUp:A',
+  'echo:stepDown:G', 'echo:stepDown:A', 'echo:stepDown:F', 'echo:stepDown:D', 'echo:stepDown:C',
+  'echo:skipUp:C', 'echo:skipUp:A', 'echo:skipUp:G', 'echo:skipUp:F', 'echo:skipUp:D',
+  'echo:skipDown:A', 'echo:skipDown:G', 'echo:skipDown:D', 'echo:skipDown:C', 'echo:skipDown:F',
+  'echo:fifthUp:C', 'echo:fifthUp:G', 'echo:fifthUp:F', 'echo:fifthUp:D', 'echo:fifthUp:A',
+  'echo:fifthDown:G', 'echo:fifthDown:C', 'echo:fifthDown:A', 'echo:fifthDown:D', 'echo:fifthDown:F',
+  'echo:octaveUp:C', 'echo:octaveUp:A', 'echo:octaveUp:G', 'echo:octaveUp:F', 'echo:octaveUp:D',
+  'echo:octaveDown:G', 'echo:octaveDown:F', 'echo:octaveDown:C', 'echo:octaveDown:A', 'echo:octaveDown:D',
+];
+
 describe('canonical item order is pinned', () => {
+  it('Echo: every item keeps its index', () => {
+    expect(ECHO.items.map((i) => i.id)).toEqual(ECHO_GOLDEN);
+  });
+
   it('Key to Staff: every item keeps its index', () => {
     expect(KEY_TO_STAFF.items.map((i) => i.id)).toEqual(KEY_TO_STAFF_GOLDEN);
   });

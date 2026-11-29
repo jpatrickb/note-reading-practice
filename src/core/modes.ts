@@ -10,6 +10,7 @@ import { placeEngine } from './placeIt';
 import { findEngine } from './findAll';
 import { catcherEngine } from './noteCatcher';
 import { wordEngine } from './wordDecoder';
+import { echoEngine } from './echo';
 
 export interface CoreMode {
   /** Key of this mode's learner model in a profile. */
@@ -27,6 +28,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'find', tag: 5, engine: findEngine },
   { id: 'k2s', tag: 6, engine: keyToStaffEngine },
   { id: 'words', tag: 7, engine: wordEngine },
+  { id: 'echo', tag: 8, engine: echoEngine },
 ];
 
 /** A registered mode by id; throws on an unknown id (for a mode file looking up its own entry). */
