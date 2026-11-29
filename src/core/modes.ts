@@ -28,7 +28,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'find', tag: 5, engine: findEngine },
   { id: 'k2s', tag: 6, engine: keyToStaffEngine },
   { id: 'words', tag: 7, engine: wordEngine },
-  { id: 'echo', tag: 8, engine: echoEngine },
+  { id: 'echo', tag: 10, engine: echoEngine },
 ];
 
 /** A registered mode by id; throws on an unknown id (for a mode file looking up its own entry). */

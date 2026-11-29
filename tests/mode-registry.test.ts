@@ -72,7 +72,7 @@ describe('the core mode registry', () => {
       ['find', 5],
       ['k2s', 6],
       ['words', 7],
-      ['echo', 8],
+      ['echo', 10],
     ]);
   });
 
