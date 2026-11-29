@@ -12,6 +12,10 @@ terraform {
       source  = "cloudflare/cloudflare"
       version = "~> 5.29"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 
   # Configured at init time:
@@ -53,6 +57,19 @@ resource "cloudflare_d1_database" "sync" {
   }
 }
 
+# Secret key for hashing sync codes and client IPs (SYNC_PEPPER, read by functions/_lib/keys.ts).
+# NEVER ROTATE: every stored record is looked up by an HMAC keyed with it, so a new value orphans all
+# synced progress. The value lives only in the private R2 state (and the Pages secret); it is not an
+# output and never printed.
+resource "random_password" "sync_pepper" {
+  length  = 48
+  special = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "cloudflare_pages_project" "app" {
   account_id        = var.account_id
   name              = local.project
@@ -62,11 +79,21 @@ resource "cloudflare_pages_project" "app" {
   # (per-environment) database so a stray preview deployment can't hit a missing binding.
   deployment_configs = {
     production = {
+      env_vars = {
+        SYNC_PEPPER = { type = "secret_text", value = random_password.sync_pepper.result }
+        # Functions refuse any other Host, so *.pages.dev can't bypass the zone's WAF rules.
+        SYNC_HOST = { type = "plain_text", value = local.hostname }
+      }
       d1_databases = {
         (local.d1_binding) = { id = cloudflare_d1_database.sync.id }
       }
     }
     preview = {
+      env_vars = {
+        SYNC_PEPPER = { type = "secret_text", value = random_password.sync_pepper.result }
+        # Functions refuse any other Host, so *.pages.dev can't bypass the zone's WAF rules.
+        SYNC_HOST = { type = "plain_text", value = local.hostname }
+      }
       d1_databases = {
         (local.d1_binding) = { id = cloudflare_d1_database.sync.id }
       }
@@ -88,4 +115,31 @@ resource "cloudflare_dns_record" "app" {
   proxied = true
   ttl     = 1
   comment = "Managed by Terraform (note-reading-practice, ${var.environment})"
+}
+
+# Rate limit for the sync API at the edge, before a Function (and its D1 writes) runs. A zone has one
+# ruleset per phase, and staging and production share the zone, so it is managed from the production
+# state only and matches both hostnames. Free plan: one rule, IP characteristic, 10 s period, 10 s
+# block. Off until the API token has the zone ruleset scope (see README, "WAF rate limit").
+resource "cloudflare_ruleset" "api_rate_limit" {
+  count = local.is_prod && var.enable_api_waf ? 1 : 0
+
+  zone_id     = data.cloudflare_zone.site.zone_id
+  name        = "Sync API rate limit"
+  description = "Managed by Terraform (note-reading-practice)"
+  kind        = "zone"
+  phase       = "http_ratelimit"
+
+  rules = [{
+    description = "Limit /api/* to 60 requests per 10 s per IP"
+    action      = "block"
+    expression  = "starts_with(http.request.uri.path, \"/api/\") and http.host in {\"${var.app_name}.${var.zone_name}\" \"${var.app_name}-staging.${var.zone_name}\"}"
+    enabled     = true
+    ratelimit = {
+      characteristics     = ["cf.colo.id", "ip.src"]
+      period              = 10
+      requests_per_period = 60
+      mitigation_timeout  = 10
+    }
+  }]
 }

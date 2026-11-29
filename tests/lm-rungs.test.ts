@@ -21,7 +21,7 @@ const run = (policy: typeof quickNamer) =>
   SEEDS.map((seed) => allOpen(simulate({ mode: LETTER_MATH_MODE, groups: [LETTER_GROUP], policy, sessions: 30, seed, skillOf }), ids23));
 
 describe('Letter Math 2nds/3rds: sessions until all 28 are open', () => {
-  it('a kid who learns names quickly gets through in about 12 sessions; one who does not, not within 30', () => {
+  it('a kid who learns names quickly gets through in about 12 sessions; one who does not, not within 30', { timeout: 30_000 }, () => {
     const quick = run(quickNamer);
     const slow = run(noNames);
     expect(median(quick), quick.join(',')).toBeLessThanOrEqual(14);

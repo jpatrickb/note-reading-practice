@@ -12,3 +12,10 @@ WHERE updated_at < CASE
     THEN CAST(strftime('%s', 'now', '-400 days') AS INTEGER) * 1000
   ELSE CAST(strftime('%s', 'now', '-400 days') AS INTEGER)
 END;
+
+-- Expired rate-limit counters (functions/_lib/rateLimit.ts; `expires_at` is epoch ms). The Function
+-- only sweeps these occasionally, so a miss flood would otherwise leave rows behind. retention.yml
+-- runs this statement only if the rate_limit table exists.
+-- @rate_limit
+DELETE FROM rate_limit
+WHERE expires_at < CAST(strftime('%s', 'now') AS INTEGER) * 1000;
