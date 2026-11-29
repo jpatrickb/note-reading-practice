@@ -48,7 +48,18 @@ jobs:
             echo "No sync table in $DATABASE yet; nothing to clean up."
             exit 0
           fi
+          # infra/retention.sql holds two statements, split by an "-- @rate_limit" marker line: the sync
+          # DELETE first, then the rate_limit DELETE (run only if that table exists yet).
           # Drop the SQL comment lines: a leading "--" would be parsed as a CLI flag.
-          sql=$(sed '/^--/d' infra/retention.sql)
-          npx wrangler d1 execute "$DATABASE" --remote --json --command "$sql" \
+          sync_sql=$(awk '/^-- @rate_limit/{exit} {print}' infra/retention.sql | sed '/^--/d')
+          rate_sql=$(awk 'f{print} /^-- @rate_limit/{f=1}' infra/retention.sql | sed '/^--/d')
+          npx wrangler d1 execute "$DATABASE" --remote --json --command "$sync_sql" \
             | jq -r --arg db "$DATABASE" '"Deleted \(.[0].meta.changes // "an unknown number of") record(s) from \($db)"'
+          has_rate=$(npx wrangler d1 execute "$DATABASE" --remote --json \
+            --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rate_limit'" | jq '.[0].results | length')
+          if [ "$has_rate" != "1" ]; then
+            echo "No rate_limit table in $DATABASE yet; skipping."
+            exit 0
+          fi
+          npx wrangler d1 execute "$DATABASE" --remote --json --command "$rate_sql" \
+            | jq -r --arg db "$DATABASE" '"Deleted \(.[0].meta.changes // "an unknown number of") expired rate-limit row(s) from \($db)"'

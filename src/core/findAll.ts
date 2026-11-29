@@ -42,7 +42,7 @@ const accItem = (span: Span, name: string): FindItem => {
  */
 export const NEAR_ZONE = { low: 'C3', high: 'B4' } as const;
 
-/** Teaching order: the anchors first (C, F: the black-key groups), their neighbors next. First three answers differ. */
+/** Teaching order: the anchors first (C, F: the black-key groups), their neighbors next. First four answers differ (four open at first). */
 const TEACHING: readonly Letter[] = ['C', 'F', 'E', 'B', 'D', 'G', 'A'];
 
 export const NEAR_LANE = 'near';
@@ -107,7 +107,10 @@ export const FIND_ALL = defineItemSet<FindItem, string>({
   canUnlock: (i, state) => !i.acc || accidentalsOpen(state, i),
   // A question takes as many taps as it has keys: the speed baseline is per key, so C (five keys) is not "slow".
   rtUnits: (i) => keysOf(i).length,
-  pacing: { firstTryRun: 1 },
+  // Four letters open at first (distinct answers C F E B) and first-try credit after a run of 3: an informed guesser
+  // (open answers only) earned silver 0.2 per run with three open; this brings it to the Name It rate. Honest pacing is unchanged.
+  initialUnlock: 4,
+  pacing: { firstTryRun: 3 },
 });
 
 const silver = (state: StudentState, id: string) => (state.items[id]?.best ?? 0) >= 1;
