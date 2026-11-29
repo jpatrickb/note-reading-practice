@@ -58,9 +58,9 @@ describe('items and order', () => {
     expect(CANONICAL_ORDER[14]).toBe('snow:bass:C');
   });
 
-  it('the first three open items of each lane have different answers', () => {
+  it('the first five open items of each lane have different answers', () => {
     for (const lane of Object.values(SNOWMAN.groups)) {
-      expect(new Set(lane.slice(0, 3).map((i) => SNOWMAN.answerOf(i))).size).toBe(3);
+      expect(new Set(lane.slice(0, 5).map((i) => SNOWMAN.answerOf(i))).size).toBe(5);
     }
     expect(new Set(TEACHING.map(upperLetters)).size).toBe(7);
   });
