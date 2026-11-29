@@ -12,7 +12,7 @@ import { ACCIDENTAL_GLYPH, HEIGHT, K, NOTE_X, WIDTH, el, glyph, yOf } from './ge
 /** Where the signature starts on a single-note staff: just right of the clef (22 + its 48 width + a gap). */
 export const KEY_SIG_X = 78;
 /** Horizontal distance between neighbouring accidentals: a sharp is 17.9 wide, so they overlap a little, as printed ones do. */
-const STEP = 15;
+const STEP = 17;
 
 /** Width (viewBox units) of a signature with `count` accidentals (signed); 0 for none. */
 export function keySignatureWidth(count: number): number {

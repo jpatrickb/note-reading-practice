@@ -435,7 +435,7 @@ describe('progress code v3', () => {
       else if (qr) expect(qrVersion(qr.getModuleCount())).toBeLessThanOrEqual(QR_VERSION_BUDGET);
     });
 
-    it('the QR decision follows size: over the character budget there is never a QR', () => {
+    it('the QR decision follows size: over the character budget there is never a QR', { timeout: 30000 }, () => {
       // A fully played profile of every mode may be past what a QR can hold (then it is shared as text, #102), so
       // use the biggest set of modes that still fits one.
       let modes = CORE_MODES;

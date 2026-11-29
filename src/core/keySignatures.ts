@@ -317,7 +317,7 @@ export function keySigHint(item: KeySigItem): KeyHint {
     return {
       lines: [
         `${sharpsOrFlats(count)}: ${names.join(' ')}.`,
-        `Sharps: the last sharp is ${lastName}. The key is one half step up from it: ${shown(item.key.name)}. So this is ${key}.`,
+        `Sharps: the last sharp is ${lastName}. The key is one half step up from it: ${shown(item.key.name)}.`,
       ],
     };
   }
@@ -326,7 +326,7 @@ export function keySigHint(item: KeySigItem): KeyHint {
       `${sharpsOrFlats(count)}: ${names.join(' ')}.`,
       count === -1
         ? 'One flat is always F major. Learn that one by heart.'
-        : `Flats: the second-to-last flat is the key's name. Here that is ${shown(item.key.name)}, so this is ${key}.`,
+        : `Flats: the second-to-last flat is the key's name. Here that is ${shown(item.key.name)}.`,
     ],
   };
 }

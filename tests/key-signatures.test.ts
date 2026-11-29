@@ -208,13 +208,13 @@ describe('feedback', () => {
     const g = keySigHint(item('ks:treble:G')).lines.join(' ');
     expect(g).toContain('last sharp is F♯');
     expect(g).toContain('half step');
-    expect(g).toContain('G major');
+    expect(g).toContain('half step up from it: G');
     expect(keySigHint(item('ks:treble:F#')).lines.join(' ')).toContain('last sharp is E♯');
     expect(keySigHint(item('ks:treble:B')).lines.join(' ')).toContain('last sharp is A♯');
   });
 
   it('teaches "second-to-last flat" for flat keys, and one flat is F major', () => {
-    expect(keySigHint(item('ks:treble:Eb')).lines.join(' ')).toMatch(/second-to-last flat is the key's name. Here that is E♭/);
+    expect(keySigHint(item('ks:treble:Eb')).lines.join(' ')).toMatch(/second-to-last flat is the key's name. Here that is E♭\./);
     expect(keySigHint(item('ks:treble:Gb')).lines.join(' ')).toMatch(/second-to-last flat .* G♭/);
     expect(keySigHint(item('ks:treble:F')).lines.join(' ')).toContain('One flat is always F major');
   });
