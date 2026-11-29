@@ -14,3 +14,4 @@ playwright-report/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+wrangler.d1.json
