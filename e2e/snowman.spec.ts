@@ -48,31 +48,35 @@ test('spell a snowman: two letters, then the chord and a drawn snowman (no sound
   await expect(page.locator('.snow-reveal svg')).toBeVisible();
 });
 
-test('build a snowman by touch; a wrong build shows the right notes beside it and waits', async ({ page }) => {
-  test.setTimeout(60_000);
-  await start(page);
-  let q = await question(page);
-  for (let i = 0; i < 20 && q.lane !== 'treble'; i++) {
+/** Skip ahead with "?" until a treble build question is showing (the session mixes lanes, so never assume one). */
+async function untilBuild(page: Page, after?: string): Promise<{ id: string; lane: string; root: string }> {
+  if (after) await expect(page.getByTestId('snow-question')).not.toHaveAttribute('data-item', after, { timeout: 5000 });
+  for (let i = 0; i < 30; i++) {
+    const q = await question(page);
+    if (q.lane === 'treble') {
+      await expect(page.locator('.staff-input__slider[aria-disabled="false"]')).toBeVisible();
+      return q;
+    }
     await page.locator('[data-answer="?"]:visible').first().click();
     await page.getByTestId('continue').click();
-    q = await question(page);
+    await expect(page.getByTestId('snow-question')).not.toHaveAttribute('data-item', q.id);
   }
-  expect(q.lane).toBe('treble');
+  throw new Error('no treble build question came up');
+}
+
+test('build a snowman by touch; a wrong build shows the right notes beside it and waits', async ({ page }) => {
+  test.setTimeout(90_000);
+  await start(page);
   const tap = (pos: number) => page.locator(`.staff-input .staff-input__hit[data-pos="${pos}"]`).click();
+  const q = await untilBuild(page);
   const root = treblePos(q.root);
   await tap(root + 2);
   await tap(root + 4);
   await expect(page.locator('.praise')).toBeVisible();
   await expect(page.locator('[data-mark="right"]')).toHaveCount(2);
 
-  // Next treble question: build it wrong (one step down from each right spot).
-  await expect(page.locator('.staff-input__slider[aria-disabled="false"]')).toBeVisible({ timeout: 5000 });
-  let q2 = await question(page);
-  for (let i = 0; i < 20 && q2.lane !== 'treble'; i++) {
-    await page.locator('[data-answer="?"]:visible').first().click();
-    await page.getByTestId('continue').click();
-    q2 = await question(page);
-  }
+  // The next build question: build it wrong (one step down from each right spot).
+  const q2 = await untilBuild(page, q.id);
   const r2 = treblePos(q2.root);
   await tap(r2 + 1);
   await tap(r2 + 3);
@@ -80,4 +84,23 @@ test('build a snowman by touch; a wrong build shows the right notes beside it an
   await expect(page.locator('[data-reveal]')).toHaveCount(2);
   await expect(page.locator('[data-mark="wrong"]')).toHaveCount(2);
   await expect(page.locator('.hint')).toContainText('Skip a letter');
+});
+
+test('after a wrong spelling the pad and the whole answer fit without scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await start(page);
+  for (let i = 0; i < 30; i++) {
+    const q = await question(page);
+    if (q.lane === 'spell') break;
+    await page.locator('[data-answer="?"]:visible').first().click();
+    await page.getByTestId('continue').click();
+    await expect(page.getByTestId('snow-question')).not.toHaveAttribute('data-item', q.id);
+  }
+  const q = await question(page);
+  const wrong = up(q.root, 2) === 'C' ? 'D' : 'C';
+  await page.locator(`.pad [data-answer="${wrong}"]`).click();
+  await page.locator(`.pad [data-answer="${wrong}"]`).click();
+  await expect(page.getByTestId('continue')).toBeVisible();
+  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
+  expect(fits).toBe(true);
 });

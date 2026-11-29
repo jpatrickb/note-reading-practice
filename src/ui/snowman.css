@@ -2,6 +2,7 @@
 
 .snow-card {
   flex-direction: column;
+  min-height: 0; /* give up space first: the pad and staff must stay in view after a wrong answer */
 }
 .snow-question {
   position: relative;
@@ -13,10 +14,29 @@
   justify-content: center;
   margin-top: 8px;
 }
-.snow-reveal .staff-seq,
 .snow-reveal svg {
-  max-width: 280px;
+  max-width: 200px;
+  max-height: 120px;
   height: auto;
+}
+/* A solid panel for the pad too, like the staff panel (staffInput.css). */
+.snow-pane--spell {
+  padding: 10px 12px 12px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+/* Compact feedback: the letter walk's tiles are smaller here so the whole screen fits without scrolling. */
+.snowman .lm-step {
+  min-width: 36px;
+  min-height: 36px;
+  font-size: 1.1rem;
+}
+.snowman .lm-walk {
+  margin: 2px 0 4px;
+}
+.snowman .hint p {
+  margin: 2px 0;
 }
 .snow-input {
   width: 100%;
