@@ -1,0 +1,17 @@
+/* Key Signatures. Theme variables only (see styles.css :root); the map reuses Letter Math's squares. */
+.ks-card {
+  min-height: 34dvh;
+  padding-top: 36px; /* the top strip is the "new" badge's */
+}
+.ks-question {
+  text-align: center;
+}
+.ks-prompt {
+  margin: 0 0 4px;
+  font-size: clamp(1.3rem, 4vw, 2rem);
+  font-weight: 700;
+}
+/* Many more squares than Letter Math's 7 per row: wrap them. */
+.ks-cells {
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+}
