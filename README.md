@@ -21,6 +21,10 @@ an item set (`src/core/itemset.ts`) and gets its own engine from `createEngine` 
 note in turn. It unlocks once a clef has a few silver notes in Name It. The word lists live in
 `src/core/words.ts` for teacher review.
 
+**Echo** is relative-pitch ear training: the app plays a named reference note (glowing on the piano), then a
+second note, and the kid taps the second key. A ladder of steps, skips, leaps and octaves (`src/core/echo.ts`).
+It always gives a reference first and never asks for a note from sound alone.
+
 **Note Catcher** shows a note on the staff and the kid taps its exact key on an on-screen piano
 (octave matters; a right letter in the wrong octave is a kind, specific miss). Its items live in
 `src/core/noteCatcher.ts`.

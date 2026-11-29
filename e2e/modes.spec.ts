@@ -34,7 +34,7 @@ async function playSome(page: Page, mode: 'name' | 'letters', questions = 4) {
 test('home shows a card per mode, grouped under headings, with the chosen one marked', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('mode-chooser')).toBeVisible();
-  await expect(page.locator('.mode-card')).toHaveCount(8);
+  await expect(page.locator('.mode-card')).toHaveCount(9);
   await expect(page.getByRole('heading', { name: 'Read notes' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Find keys' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Alphabet & theory' })).toBeVisible();

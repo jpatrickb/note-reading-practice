@@ -8,6 +8,7 @@ import { LETTER_GROUP, LETTER_MATH_MODE } from '../src/core/letters';
 import { CATCHER_RANGE, NOTE_CATCHER_MODE } from '../src/core/noteCatcher';
 import { pianoKeys } from '../src/ui/piano';
 import { LETTERS } from '../src/core/music';
+import { ECHO_MODE, ECHO_RANGE } from '../src/core/echo';
 import { FIND_ALL_MODE } from '../src/core/findAll';
 import { KEY_TO_STAFF_MODE, keyAnswerSpace } from '../src/core/keyToStaff';
 import { PLACE_IT_MODE, placeAnswerSpace } from '../src/core/placeIt';
@@ -61,6 +62,17 @@ const visibleAround = (n: number) => {
 const CATCHER_PHONE_VIEW = visibleAround(7);
 const CATCHER_IPAD_VIEW = visibleAround(21);
 
+/**
+ * Echo's keyboard is the same one, and the kid taps any white key on it. The reference is centered, so a
+ * phone shows about 7 keys around it (reference letters C G F D A in octave 4: modeled around F4) and an
+ * iPad about 21. Echo's answers sit between C3 and A5, so the windows are modeled on the keys around F4.
+ */
+const ECHO_KEYS = pianoKeys(ECHO_RANGE.low, ECHO_RANGE.high).filter((k) => !k.black).map((k) => k.id);
+const echoWindow = (n: number) => {
+  const from = Math.max(0, ECHO_KEYS.indexOf('F4') - Math.floor(n / 2));
+  return ECHO_KEYS.slice(from, from + n);
+};
+
 const CASES: Case[] = [
   { name: 'Name It', mode: NAME_IT_MODE, groups: ['treble', 'bass'], space: LETTERS, luckySilver: 0 },
   { name: 'Letter Math', mode: LETTER_MATH_MODE, groups: [LETTER_GROUP], space: LETTERS, luckySilver: 0 },
@@ -88,6 +100,10 @@ const CASES: Case[] = [
   // Interval numbers 2nd-8th: seven answers, all on screen from the first question (D63, #44). A 3-answer
   // step/skip/leap pad was the easy-to-game design this replaces.
   { name: 'Step or Skip', mode: STEP_SKIP_MODE, groups: ['treble', 'bass'], space: STEP_ANSWERS, luckySilver: 0 },
+  // Echo's answer is the exact target key (C2-C6 white keys; a kid who never scrolls sees only the keys around the reference).
+  { name: 'Echo (C3-A5, where every answer lies)', mode: ECHO_MODE, groups: ['echo'], space: ECHO_KEYS.slice(ECHO_KEYS.indexOf('C3'), ECHO_KEYS.indexOf('A5') + 1), luckySilver: 0 },
+  { name: 'Echo (visible window, phone)', mode: ECHO_MODE, groups: ['echo'], space: echoWindow(7), luckySilver: 0 },
+  { name: 'Echo (visible window, iPad)', mode: ECHO_MODE, groups: ['echo'], space: echoWindow(21), luckySilver: 0 },
   { name: 'a mode with three answers', mode: MOVE_MODE, groups: ['a', 'b'], space: MOVES, luckySilver: 1 },
 ];
 const SEEDS = [1, 2, 3, 4, 5];
