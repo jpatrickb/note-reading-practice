@@ -15,3 +15,6 @@ playwright-report/
 # Claude Code agent worktrees
 .claude/worktrees/
 wrangler.d1.json
+
+# Local Cloudflare state (wrangler dev / D1)
+.wrangler/
