@@ -29,7 +29,7 @@ import {
 } from './sim';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-const letters = (mode: SessionMode, policy: Policy, sessions: number) =>
+const letters = (mode: SessionMode<string>, policy: Policy<string>, sessions: number) =>
   SEEDS.map((seed) => simulate({ mode, groups: [LETTER_GROUP], policy, sessions, seed }));
 const treble = (mode: SessionMode<string>, policy: Policy<string>, sessions: number) =>
   SEEDS.map((seed) => simulate({ mode, groups: ['treble'], policy, sessions, seed }));

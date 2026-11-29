@@ -8,6 +8,7 @@ import { THEME_EVENT } from './world/world';
 export function applyTheme(theme: Theme, doc: Document = document): void {
   const root = doc.documentElement;
   for (const [name, value] of Object.entries(themeVars(theme))) root.style.setProperty(name, value);
+  root.style.removeProperty('background-color'); // the boot script's stand-in until the CSS loads
   root.style.colorScheme = theme.dark ? 'dark' : 'light';
   root.dataset.theme = theme.id;
 
