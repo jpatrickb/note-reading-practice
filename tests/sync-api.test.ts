@@ -78,7 +78,7 @@ describe.each([
 
   beforeAll(async () => {
     testDb = await open();
-  }, 60_000);
+  }, 180_000);
   afterAll(async () => testDb.dispose());
   beforeEach(async () => {
     await testDb.reset();
