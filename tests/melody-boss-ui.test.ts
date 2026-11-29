@@ -11,7 +11,7 @@ import { ITEMS } from '../src/core/items';
 import { MELODY_MODE, melodyEngine, melodyItem } from '../src/core/melodyBoss';
 import { startSession } from '../src/core/session';
 import { h } from '../src/ui/dom';
-import { melodyBossMode, melodyBossPlay, staffOf } from '../src/ui/melodyBoss';
+import { MIN_NOTE_GAP, melodyBossMode, melodyBossPlay, staffOf } from '../src/ui/melodyBoss';
 import type { PlayShell } from '../src/ui/playShell';
 import { T0 } from './helpers';
 
@@ -152,6 +152,24 @@ describe('Melody Boss play', () => {
     s.shell.dispose();
     expect(s.host.stopSound).toHaveBeenCalled();
     expect(stopAll).toHaveBeenCalled();
+  });
+});
+
+describe('Melody Boss staff size', () => {
+  const eight = melodyItem('melody:treble:C4-D4-E4-F4-G4-F4-E4-D4');
+  it('a short phrase is stretched to fill a wide card and fits a phone with room between the notes', () => {
+    const short = melodyItem('melody:treble:E4-F4-G4');
+    expect(staffOf(short, 904).spacing).toBeGreaterThan(2);
+    const phone = staffOf(short, 304);
+    expect(phone.spacing).toBe(1);
+    // At the phone's card width the notes are at least MIN_NOTE_GAP apart, so it never needs to scroll.
+    expect(phone.minWidth).toBeLessThanOrEqual(304);
+  });
+  it('a long phrase on a phone keeps its notes apart by scrolling instead of shrinking', () => {
+    const phone = staffOf(eight, 304);
+    expect(phone.minWidth).toBeGreaterThan(304);
+    expect(staffOf(eight, 904).minWidth).toBeLessThanOrEqual(904);
+    expect(MIN_NOTE_GAP).toBeGreaterThanOrEqual(28);
   });
 });
 

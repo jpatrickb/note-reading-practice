@@ -64,6 +64,23 @@ test('a clean phrase: the cursor follows the taps, then the tune comes alive', a
   if (info.project.name === 'desktop-chromium') await page.screenshot({ path: process.env.MB_SHOTS ? `${process.env.MB_SHOTS}/alive.png` : undefined });
 });
 
+for (const [w, h] of [[1280, 720], [1180, 820], [390, 844], [360, 640]] as const) {
+  test(`the question fits the screen without scrolling at ${w}x${h}, and the first tap does not move the page`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await seed(page, SILVER_TREBLE);
+    await start(page);
+    const notes = await pitches(page);
+    const fits = () => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1);
+    expect(await fits()).toBe(true);
+    const staff = await page.locator('.staff--seq').boundingBox();
+    const card = await page.locator('.mb-card').boundingBox();
+    expect(staff!.width).toBeGreaterThan(0.85 * card!.width);
+    await key(page, notes[0]!).click();
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    expect(await fits()).toBe(true);
+  });
+}
+
 test('a phrase with a miss: the note is marked, the cursor goes on, and it plays plainly with a hint', async ({ page }, info) => {
   await seed(page, SILVER_TREBLE);
   await start(page);

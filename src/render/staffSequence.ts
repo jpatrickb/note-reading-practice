@@ -233,7 +233,7 @@ export interface MountedStaffSequence {
   /** Scrollable region to put in the page: keyboard-focusable, labelled, `overflow-x: auto`. */
   el: HTMLDivElement;
   svg: SVGSVGElement;
-  /** Moves the reading cursor (undefined clears it) and scrolls it into view (`behavior: 'auto'`, so no animation). */
+  /** Moves the reading cursor (undefined clears it) and scrolls it into view (smooth unless the kid prefers reduced motion). */
   setCursor(index: number | undefined): void;
   /** Re-draws with changed options (states, labels...), keeping the scroll position. */
   update(patch: Partial<SequenceOptions>): void;
@@ -276,7 +276,7 @@ export function mountStaffSequence(
       const margin = 24;
       if (left - margin >= region.scrollLeft && right + margin <= region.scrollLeft + view) return; // already visible
       const target = Math.max(0, (left + right) / 2 - view / 2);
-      if (typeof region.scrollTo === 'function') region.scrollTo({ left: target, behavior: 'auto' });
+      if (typeof region.scrollTo === 'function') region.scrollTo({ left: target, behavior: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       else region.scrollLeft = target;
     },
   };

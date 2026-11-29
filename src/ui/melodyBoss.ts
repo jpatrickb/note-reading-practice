@@ -46,8 +46,19 @@ export const BLACK_KEY_TIP = 'That one is a black key. This tune uses white keys
 
 const valueOf = (beats: number): NoteValue => (beats >= 4 ? 'whole' : beats >= 2 ? 'half' : 'quarter');
 
-/** What the staff draws for a phrase: its notes, their values and the bar lines (after the note ending a bar). */
-export function staffOf(item: MelodyItem) {
+/** The card's inner width in px: measured when laid out, else estimated from the window (the card is at most 928 wide, 12px padding). */
+const cardWidth = (el: HTMLElement) => el.clientWidth || Math.max(240, Math.min(928, (typeof window === 'undefined' ? 928 : window.innerWidth) - 32) - 24);
+/** Smallest gap between two neighbouring notes, in px, before the staff scrolls instead of shrinking. */
+export const MIN_NOTE_GAP = 28;
+/** The staff is drawn at about this many px per viewBox unit when there is room (the height cap may make it smaller). */
+const TARGET_SCALE = 1.3;
+
+/**
+ * What the staff draws for a phrase: its notes, their values and the bar lines (after the note ending a bar).
+ * `spacing` stretches the notes so a short phrase fills most of a wide card; `minWidth` (px) stops a long
+ * phrase from shrinking below `MIN_NOTE_GAP` between notes: it scrolls instead (the cursor follows).
+ */
+export function staffOf(item: MelodyItem, width = 928) {
   const { phrase } = item;
   const notes = phrase.notes.filter((n) => !isRest(n));
   const starts = noteStarts(phrase).filter((_, i) => !isRest(phrase.notes[i]!));
@@ -57,10 +68,12 @@ export function staffOf(item: MelodyItem) {
     const end = starts[i]! + n.beats;
     if (i < notes.length - 1 && Math.abs(end / bar - Math.round(end / bar)) < 1e-9) bars.push(i);
   });
-  // Spread a short phrase so its staff is drawn large and fills most of the card (a long one just scrolls).
   const nominal = notes.reduce((a, n) => a + 44 * { quarter: 1, half: 1.4, whole: 1.8 }[valueOf(n.beats)], 0);
-  const spacing = Math.min(3, Math.max(1, 700 / Math.max(1, nominal)));
-  return { events: notes.map((n) => parseNote(n.pitch)), beats: notes.map((n) => valueOf(n.beats)), bars, spacing };
+  const fixed = 112 + bars.length * 16; // clef, margins and bar lines in viewBox units
+  const spacing = Math.min(3, Math.max(1, (width / TARGET_SCALE - fixed) / Math.max(1, nominal)));
+  // Quarter gap in viewBox units is 44 * spacing; the whole drawing is about fixed + nominal * spacing wide.
+  const minWidth = Math.round(((fixed + nominal * spacing) * MIN_NOTE_GAP) / (44 * spacing));
+  return { events: notes.map((n) => parseNote(n.pitch)), beats: notes.map((n) => valueOf(n.beats)), bars, spacing, minWidth };
 }
 
 /** How long a phrase plays, in ms, at its own tempo (accompaniment included: same length). */
@@ -248,7 +261,7 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
     cardClass: 'staff-card mb-card',
     promptEl,
     input: () => input,
-    newBadge: '✨ New tune! Know how it goes? If not, tap ?',
+    newBadge: '✨ New tune! Not sure? Tap ?',
     // Correct phrases play back as music before the next one: wait for the tune to end, then a beat.
     get correctMs() {
       return lastMs + 700;
@@ -261,8 +274,9 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
       stop(); // the previous tune's playback must not run over the new phrase
       const item = melodyItem(id);
       promptEl.dataset.item = id;
-      const { events, beats, bars, spacing } = staffOf(item);
+      const { events, beats, bars, spacing, minWidth } = staffOf(item, cardWidth(staffEl));
       const mount = mountStaffSequence(events, item.clef, { beats, bars, spacing, maxWidth: 900, cursor: 0 }, 'The tune to play, scrolls sideways');
+      staffEl.style.setProperty('--mb-min-w', `${minWidth}px`);
       clear(staffEl);
       staffEl.append(mount.el);
       const { noteIndex } = tuneEvents(item.phrase);

@@ -30,11 +30,22 @@
 .mb-miss p {
   margin: 4px 0;
 }
-/* The tune is the task: draw it large, as wide as the card allows, but never so tall that the keyboard
-   leaves the screen (the height cap wins on short screens; the staff then centres in the card). */
+/* The tune is the task: draw it large, filling most of the card, but never so tall that the keyboard leaves the
+   screen (the height cap wins on short screens; the staff then centres in the card). A tune too long to keep
+   its notes apart scrolls inside the card (--mb-min-w, set per phrase) and the cursor scrolls into view. */
 .note-catcher.melody-boss .staff-card .staff.staff--seq {
-  max-height: 34dvh;
-  min-width: calc(var(--staff-seq-w) * 0.6); /* spacing is already generous: a long tune scrolls, a short one fits */
+  max-height: 28dvh;
+  min-width: var(--mb-min-w, 0);
+}
+.melody-boss .staff-card {
+  padding-top: 36px;
+  padding-bottom: 4px;
+}
+.melody-boss .badge {
+  display: inline-block;
+  max-width: calc(100% - 16px);
+  font-size: 0.95rem;
+  padding: 3px 12px;
 }
 .mb-staff {
   display: flex;
@@ -42,4 +53,33 @@
 }
 .mb-staff .staff-seq-scroll {
   width: 100%;
+}
+
+/* Everything must fit one screen with no scrolling (1280x720 and up, and phones): shallower keys, a smaller "?"
+   and a slimmer coach row. A long hint still scrolls the page, but the question never does. */
+.note-catcher.melody-boss .piano__keys {
+  height: clamp(110px, 19dvh, 170px);
+}
+.melody-boss .catcher-input {
+  gap: 6px;
+}
+.melody-boss .catcher__idk {
+  min-height: 48px;
+}
+.melody-boss .coach {
+  min-height: 56px;
+}
+.melody-boss .coach__mascot {
+  --size: 56px;
+}
+.melody-boss .mb-actions {
+  min-height: 44px;
+}
+@media (max-height: 700px) {
+  .melody-boss .mb-actions {
+    min-height: 0;
+  }
+  .melody-boss .staff-card {
+    padding-top: 32px;
+  }
 }
