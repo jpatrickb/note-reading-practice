@@ -41,8 +41,8 @@ export const SNOWMAN = defineItemSet<SnowItem, string>({
   groups: Object.fromEntries(LANES.map((lane) => [lane, TEACHING.map((root) => ({ id: `snow:${lane}:${root}`, lane, root }))])),
   order: CANONICAL_ORDER,
   groupOf: (i) => i.lane,
-  // Four open from the start (5 failed the honest-learner recall floor), all with different answers: an informed guesser is right 1 time in 4.
-  initialUnlock: 4,
+  // Five distinct opening snowmen per lane: an informed guesser is right 1 time in 5 (4 failed the shared informed-guesser bar; see recallFloor in tests/guardrails.test.ts).
+  initialUnlock: 5,
   answerOf: (i) => upperLetters(i.root),
   pacing: { firstTryRun: 1 },
 });
