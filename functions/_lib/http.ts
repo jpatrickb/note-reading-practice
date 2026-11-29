@@ -15,7 +15,7 @@ const STATUS: Record<SyncErrorCode, number> = {
   unavailable: 503,
 };
 
-/** JSON that is never cached, sniffed or sent on as a referrer (the sync code is in the URL). */
+/** JSON that is never cached, never sniffed as another type, and never sent on as a referrer. */
 export function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,

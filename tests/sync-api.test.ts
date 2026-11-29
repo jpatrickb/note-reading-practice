@@ -2,15 +2,15 @@
 // SQLite and a real local D1 (see tests/d1.ts). All data is made up; IPs are documentation ranges.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { batchRecords, getRecord, health, putRecord } from '../functions/_lib/handlers';
-import type { Ctx, Deps, Env } from '../functions/_lib/env';
+import type { Ctx, D1Like, Deps, Env } from '../functions/_lib/env';
 import { onRequest as healthAny, onRequestGet as healthGet } from '../functions/api/health';
 import { onRequest as batchAny, onRequestPost as batchPost } from '../functions/api/sync/batch';
 import { onRequest as codeAny, onRequestGet as codeGet, onRequestPut as codePut } from '../functions/api/sync/index';
 import { clientId, codeKey } from '../functions/_lib/keys';
-import { LIMITS, TIGHT_MISSES, hit } from '../functions/_lib/rateLimit';
+import { LIMITS, TIGHT_MISSES, claimAll } from '../functions/_lib/rateLimit';
 import { cutoff, sweep } from '../functions/_lib/store';
 import { crc16, decodeProfileSections, encodeProfile } from '../src/core/codec';
-import { MAX_BATCH_CODES, MAX_PROGRESS_CHARS, RETENTION_DAYS, SYNC_CODE_HEADER } from '../src/core/syncProtocol';
+import { MAX_BATCH_CODES, MAX_PROGRESS_CHARS, RETENTION_DAYS, SYNC_CODE_HEADER, TIGHT_BATCH_CODES } from '../src/core/syncProtocol';
 import { GOLDEN_CODES } from './fixtures/codes';
 import { DAY, T0 } from './helpers';
 import { type TestDb, localD1, sqliteDb } from './d1';
@@ -110,7 +110,16 @@ describe.each([
   const made = async (code: string, progress = P1) => (await jsonOf(await create(code, progress))).version as number;
   const unknownCodes = (n: number, tag = 'guess') => Array.from({ length: n }, (_, i) => `${tag}-guess-guess-${String(i).padStart(2, '0')}`);
   /** Counter rows written directly, to reach a limit without thousands of requests. */
-  const seed = (bucket: Parameters<typeof hit>[3], subject: string, cost: number, ip = IP) => hit(testDb.db, env, t, bucket, subject === 'ip' ? clientId(request('/', { ip })).client : subject, cost);
+  const seed = (bucket: Parameters<typeof claimAll>[3][number]['bucket'], subject: string, n: number, ip = IP) =>
+    claimAll(testDb.db, env, t, [{ bucket, subject: subject === 'ip' ? clientId(request('/', { ip })).client : subject, n, limit: 1e9 }]);
+  const counters = async () => JSON.stringify((await testDb.db.prepare('SELECT key, count FROM rate_limit ORDER BY key').all()).results);
+  const missCount = async () =>
+    (await testDb.db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM rate_limit WHERE key LIKE 'miss:%'").first<{ n: number }>())!.n;
+  /** The same database, remembering every statement prepared on it. */
+  const spyOn = (db: D1Like) => {
+    const sql: string[] = [];
+    return { sql, db: { prepare: (q: string) => (sql.push(q), db.prepare(q)) } satisfies D1Like };
+  };
 
   describe('create and fetch', () => {
     it('creates a record and returns it by sync code', async () => {
@@ -248,8 +257,9 @@ describe.each([
       expect(malformed.status).toBe(404);
     });
 
-    it('does not read a malformed PUT body before saying 404', async () => {
-      expect((await put('nope', undefined, { raw: '{not json' })).status).toBe(404);
+    it('checks the body before the code, so a bad body is a 400 whatever the code', async () => {
+      expect((await put('nope', undefined, { raw: '{not json' })).status).toBe(400);
+      expect((await put(B, undefined, { raw: '{not json' })).status).toBe(400);
     });
 
     it('gives a create that collides nothing but the word "conflict"', async () => {
@@ -455,97 +465,122 @@ describe.each([
     });
   });
 
-  describe('rate limits', () => {
-    it(`allows ${LIMITS.ip.max} requests a minute per client, then 429 with Retry-After`, async () => {
-      for (let i = 0; i < LIMITS.ip.max; i++) expect((await get(B)).status).toBe(404);
-      const over = await get(B);
-      expect(over.status).toBe(429);
-      expect(await jsonOf(over)).toEqual({ error: 'rate_limited' });
-      expect(Number(over.headers.get('Retry-After'))).toBeGreaterThan(0);
-      expect(Number(over.headers.get('Retry-After'))).toBeLessThanOrEqual(60);
-
-      expect((await get(B, { ip: '203.0.113.99' })).status).toBe(404); // someone else is unaffected
-      t += 60_000; // the next window
-      expect((await get(B)).status).toBe(404);
+  describe('the miss budget (guessing limits)', () => {
+    it('turns away a client that used its budget, even when the code it asks for exists, and writes nothing', async () => {
+      await create(A);
+      const per = LIMITS.miss.max / 10;
+      await seed('miss', 'ip', 1); // (the create above already cost one miss)
+      for (let i = 0; i < 9; i++) expect((await batch(unknownCodes(per, `g${i}`))).status).toBe(200);
+      expect((await batch(unknownCodes(per - 2, 'last'))).status).toBe(200); // 1 + 1 + 180 + 18 = 200
+      const before = await counters();
+      // Budget gone: everything is refused, hits included, on every path.
+      expect((await get(A)).status).toBe(429);
+      expect((await get(B)).status).toBe(429);
+      expect((await batch([A])).status).toBe(429);
+      expect((await put(A, { progress: P2, baseVersion: 1 })).status).toBe(429);
+      expect((await create(B)).status).toBe(429);
+      expect(await counters()).toBe(before); // refused requests wrote nothing
+      const refused = await get(A);
+      expect(refused.headers.get('Retry-After')).not.toBeNull();
+      expect(await refused.text()).toBe('{"error":"rate_limited"}'); // no record
+      t += 3_600_000; // the hour is over
+      expect((await get(A)).status).toBe(200);
     });
 
-    it('counts an IPv6 client by its /64, so rotating addresses inside it does not reset the limit', async () => {
-      for (let i = 0; i < LIMITS.ip.max; i++) await get(B, { ip: `2001:db8:1:2:${i.toString(16)}::1` });
-      expect((await get(B, { ip: '2001:db8:1:2:dead:beef:0:1' })).status).toBe(429);
-      expect((await get(B, { ip: '2001:db8:1:3::1' })).status).toBe(404);
+    it('reserves a batch before looking anything up: one that does not fit what is left is refused whole', async () => {
+      await create(A);
+      await seed('miss', 'ip', LIMITS.miss.max - 11);
+      const fits = await batch([A, ...unknownCodes(9)]);
+      expect(fits.status).toBe(200);
+      const { records } = (await jsonOf(fits)) as { records: unknown[] };
+      expect(records[0]).toMatchObject({ progress: P1 });
+      expect(records.slice(1).every((r) => r === null)).toBe(true);
+      const before = await counters();
+      expect((await batch(unknownCodes(5, 'next'))).status).toBe(429); // 9 misses are on the books; 5 more do not fit...
+      expect(await counters()).toBe(before);
     });
 
-    describe('the miss budget gates every lookup', () => {
-      it('turns away a client that used its budget, even when the code it asks for exists', async () => {
-        await create(A);
-        const per = LIMITS.miss.max / 10;
-        await seed('miss', 'ip', 1); // (the create above already cost one miss)
-        for (let i = 0; i < 9; i++) expect((await batch(unknownCodes(per, `g${i}`))).status).toBe(200);
-        expect((await batch(unknownCodes(per - 2, 'last'))).status).toBe(200); // 1 + 1 + 180 + 18 = 200
-        // Budget gone: everything is refused, hits included, on every path.
-        expect((await get(A)).status).toBe(429);
-        expect((await get(B)).status).toBe(429);
-        expect((await batch([A])).status).toBe(429);
-        expect((await put(A, { progress: P2, baseVersion: 1 })).status).toBe(429);
-        expect((await create(B)).status).toBe(429);
-        const refused = await get(A);
-        expect(refused.headers.get('Retry-After')).not.toBeNull();
-        expect(await refused.text()).toBe('{"error":"rate_limited"}'); // no record
-        t += 3_600_000; // the hour is over
-        expect((await get(A)).status).toBe(200);
+    it('gives the hits back, so a client that only finds its records is never throttled', async () => {
+      await create(A);
+      for (let i = 0; i < LIMITS.miss.max + 50; i++) expect((await get(A)).status).toBe(200);
+      expect((await batch([A, A, A])).status).toBe(200);
+      expect(await missCount()).toBe(1); // just the create
+    });
+
+    it('counts every create attempt as a miss', async () => {
+      await seed('miss', 'ip', LIMITS.miss.max - 1);
+      expect((await create(A)).status).toBe(201); // the 200th miss
+      expect((await get(A)).status).toBe(429);
+    });
+
+    it('caps misses for a whole IPv6 /48, however many /64s it spreads over', async () => {
+      const inBlock = (n: number) => `2001:db8:77:${n.toString(16)}::1`;
+      await seed('miss48', '2001:db8:77', LIMITS.miss48.max);
+      // None of these /64s has a miss of its own, but the /48 is out of budget.
+      expect((await get(A, { ip: inBlock(9) })).status).toBe(429);
+      expect((await get(A, { ip: '2001:db8:78::1' })).status).toBe(404); // another /48 is fine
+      expect((await get(A, { ip: IP })).status).toBe(404);
+    });
+
+    it('charges IPv6 misses to the /48 too', async () => {
+      await get(B, { ip: '2001:db8:5:1::1' });
+      await get(B, { ip: '2001:db8:5:2::1' });
+      const rows = await testDb.db.prepare("SELECT count FROM rate_limit WHERE key LIKE 'miss48:%'").all<{ count: number }>();
+      expect(rows.results.map((r) => r.count)).toEqual([2]);
+    });
+
+    describe('parallel requests cannot overspend it', () => {
+      it('120 parallel batches of 60 unknown codes from one IP do at most budget-many lookups', async () => {
+        const spy = spyOn(testDb.db);
+        const e: Env = { DB: spy.db, SYNC_PEPPER: PEPPER };
+        const codes = unknownCodes(60);
+        const results = await Promise.all(Array.from({ length: 120 }, () => batch(codes, {}, e)));
+        const served = results.filter((r) => r.status === 200).length;
+        expect(served).toBeLessThanOrEqual(Math.floor(LIMITS.miss.max / 60)); // 3
+        expect(served).toBeGreaterThan(0);
+        expect(results.filter((r) => r.status === 429)).toHaveLength(120 - served);
+        // The lookups themselves: one SELECT on the sync table per served batch, never more.
+        expect(spy.sql.filter((q) => /FROM sync\b/.test(q))).toHaveLength(served);
+        expect(await missCount()).toBeLessThanOrEqual(LIMITS.miss.max);
       });
 
-      it('lets a batch inside the budget have its hits and nulls, never a whole-batch 429', async () => {
-        await create(A);
+      it('parallel single lookups: exactly the remaining budget gets through', async () => {
         await seed('miss', 'ip', LIMITS.miss.max - 10);
-        const res = await batch([A, ...unknownCodes(50)]); // 50 misses: over the budget once charged
-        expect(res.status).toBe(200);
-        const { records } = (await jsonOf(res)) as { records: unknown[] };
-        expect(records[0]).toMatchObject({ progress: P1 });
-        expect(records.slice(1).every((r) => r === null)).toBe(true);
-        expect((await get(A)).status).toBe(429); // and now the budget is gone
+        const results = await Promise.all(Array.from({ length: 60 }, (_, i) => get(`word-word-word-${String(i).padStart(2, '0')}`)));
+        expect(results.filter((r) => r.status === 404)).toHaveLength(10);
+        expect(results.filter((r) => r.status === 429)).toHaveLength(50);
+        expect(await missCount()).toBe(LIMITS.miss.max);
       });
 
-      it('never throttles a client that only finds its records', async () => {
+      it('parallel lookups that hit give everything back', async () => {
         await create(A);
-        await create(B, P2, { ip: '198.51.100.9' });
-        for (let i = 0; i < 25; i++) expect((await get(A, { ip: `198.51.100.${i + 20}` })).status).toBe(200);
-        expect((await batch([A, B])).status).toBe(200);
+        const results = await Promise.all(Array.from({ length: 80 }, () => get(A)));
+        expect(results.every((r) => r.status === 200)).toBe(true);
+        expect(await missCount()).toBe(1);
       });
 
-      it('counts every create attempt as a miss', async () => {
-        await seed('miss', 'ip', LIMITS.miss.max - 1);
-        expect((await create(A)).status).toBe(201); // the 200th miss
-        expect((await get(A)).status).toBe(429);
+      it('a /48 is capped under parallel requests from many /64s too', async () => {
+        await seed('miss48', '2001:db8:99', LIMITS.miss48.max - 7);
+        const results = await Promise.all(Array.from({ length: 40 }, (_, i) => get(B, { ip: `2001:db8:99:${(i + 1).toString(16)}::1` })));
+        expect(results.filter((r) => r.status === 404)).toHaveLength(7);
+        expect(results.filter((r) => r.status === 429)).toHaveLength(33);
       });
 
-      it('caps misses for a whole IPv6 /48, however many /64s it spreads over', async () => {
-        const inBlock = (n: number) => `2001:db8:77:${n.toString(16)}::1`;
-        for (let n = 1; n <= 3; n++) {
-          await seed('miss', 'ip', 0, inBlock(n)); // touch the bucket
-          await seed('miss48', '2001:db8:77', LIMITS.miss48.max / 3, inBlock(n));
-        }
-        // None of these /64s has a miss of its own, but the /48 is out of budget.
-        expect((await get(A, { ip: inBlock(9) })).status).toBe(429);
-        expect((await get(A, { ip: '2001:db8:78::1' })).status).toBe(404); // another /48 is fine
-        expect((await get(A, { ip: IP })).status).toBe(404);
-      });
-
-      it('charges IPv6 misses to the /48 too', async () => {
-        await get(B, { ip: '2001:db8:5:1::1' });
-        await get(B, { ip: '2001:db8:5:2::1' });
-        const rows = await testDb.db.prepare("SELECT count FROM rate_limit WHERE key LIKE 'miss48:%'").all<{ count: number }>();
-        expect(rows.results.map((r) => r.count)).toEqual([2]);
+      it('parallel creates stop at the create limit', async () => {
+        await seed('create', 'ip', LIMITS.create.max - 5);
+        const results = await Promise.all(Array.from({ length: 30 }, (_, i) => create(`word-word-word-${String(i).padStart(2, '0')}`)));
+        expect(results.filter((r) => r.status === 201)).toHaveLength(5);
+        expect(results.filter((r) => r.status === 429)).toHaveLength(25);
       });
     });
 
-    describe('the global miss counter only tightens budgets for clients that already have misses', () => {
+    describe('when the global guess counter is over its limit', () => {
       beforeEach(async () => {
         await create(A);
         await seed('missAll', 'all', LIMITS.missAll.max + 1);
       });
 
-      it('leaves a teacher with a couple of stale codes alone, however many guessers there are', async () => {
+      it('leaves a teacher with a couple of stale codes alone', async () => {
         expect((await get(A, { ip: '192.0.2.1' })).status).toBe(200);
         const res = await batch([A, 'stale-old-code-01', 'stale-old-code-02'], { ip: '192.0.2.2' });
         expect(res.status).toBe(200);
@@ -553,11 +588,14 @@ describe.each([
         expect((await batch([A], { ip: '192.0.2.2' })).status).toBe(200);
       });
 
-      it(`stops a client at ${TIGHT_MISSES} misses, hits included`, async () => {
+      it(`allows ${TIGHT_MISSES} outstanding lookups a client, so a teacher page asks ${TIGHT_BATCH_CODES} at a time`, async () => {
         const ip = '192.0.2.3';
-        expect((await batch(unknownCodes(TIGHT_MISSES), { ip })).status).toBe(200);
-        expect((await get(A, { ip })).status).toBe(429);
-        expect((await get(A, { ip: '192.0.2.4' })).status).toBe(200);
+        expect((await batch(unknownCodes(TIGHT_BATCH_CODES + 1), { ip })).status).toBe(429); // too big for tight mode
+        const chunk = await batch([A, ...unknownCodes(TIGHT_BATCH_CODES - 1)], { ip });
+        expect(chunk.status).toBe(200); // fits, and its hit is given back
+        expect(((await jsonOf(chunk)).records as unknown[])[0]).toMatchObject({ progress: P1 });
+        expect((await batch(unknownCodes(2, 'more'), { ip })).status).toBe(429); // 9 misses on the books
+        expect((await get(A, { ip: '192.0.2.4' })).status).toBe(200); // a client with none is unaffected
       });
 
       it('does not apply before the global counter is over its limit', async () => {
@@ -572,8 +610,10 @@ describe.each([
     describe('creating codes', () => {
       it(`allows ${LIMITS.create.max} new codes an hour per client`, async () => {
         for (let i = 0; i < LIMITS.create.max; i++) expect((await create(`word-word-word-${String(i).padStart(2, '0')}`)).status).toBe(201);
+        const before = await counters();
         expect((await create(A)).status).toBe(429);
-        expect((await put('word-word-word-00', { progress: P2, baseVersion: 1 })).status).not.toBe(429 + 1); // updates are not creates
+        expect(await counters()).toBe(before);
+        expect((await put('word-word-word-00', { progress: P2, baseVersion: 1 })).status).toBe(409); // updates are not creates
         expect((await create(A, P1, { ip: '203.0.113.50' })).status).toBe(201);
       });
 
@@ -588,17 +628,31 @@ describe.each([
         expect((await create(B, P1, { ip: '198.51.100.2' })).status).toBe(201);
       });
     });
+  });
 
-    it(`allows ${LIMITS.code.max} requests a minute for one code, from anywhere`, async () => {
-      const v = await made(A);
-      await create(B);
-      for (let i = 0; i < LIMITS.code.max; i++) expect((await get(A, { ip: `198.51.100.${i + 1}` })).status).toBe(200);
-      const over = await get(A, { ip: '198.51.100.250' });
-      expect(over.status).toBe(429);
-      expect((await get(B)).status).toBe(200); // other codes are unaffected
-      expect((await put(A, { progress: P2, baseVersion: v })).status).toBe(429);
-      t += 60_000;
-      expect((await get(A)).status).toBe(200);
+  describe('a request that needs no database costs none', () => {
+    it('refuses cross-site and malformed requests before any statement', async () => {
+      const spy = spyOn(testDb.db);
+      const e: Env = { DB: spy.db, SYNC_PEPPER: PEPPER, SYNC_HOST: HOST };
+      const good = JSON.stringify({ progress: P1, baseVersion: 0 });
+      const cases: [string, Promise<Response>, number][] = [
+        ['text/plain PUT', put(A, undefined, { raw: good, type: 'text/plain' }, e), 415],
+        ['text/plain batch', batch([A], { type: 'text/plain' }, e), 415],
+        ['no content type', put(A, undefined, { raw: good, type: null }, e), 415],
+        ['no code header', putRecord(ctx('/api/sync', { method: 'PUT', body: { progress: P1, baseVersion: 0 } }, e), deps), 400],
+        ['no code header (GET)', getRecord(ctx('/api/sync', {}, e), deps), 400],
+        ['bad JSON', put(A, undefined, { raw: '{nope' }, e), 400],
+        ['extra field', put(A, { progress: P1, baseVersion: 0, x: 1 }, {}, e), 400],
+        ['bad progress', put(A, { progress: 'AAAA', baseVersion: 0 }, {}, e), 400],
+        ['oversized progress', put(A, { progress: 'A'.repeat(MAX_PROGRESS_CHARS + 1), baseVersion: 0 }, {}, e), 413],
+        ['bad batch', batch('nope', {}, e), 400],
+        ['too many codes', batch(unknownCodes(MAX_BATCH_CODES + 1), {}, e), 400],
+        ['empty batch', batch([], {}, e), 200],
+        ['wrong host', get(A, { host: 'x.pages.dev' }, e), 403],
+        ['no pepper', get(A, {}, { DB: spy.db, SYNC_HOST: HOST }), 503],
+      ];
+      for (const [what, response, status] of cases) expect((await response).status, what).toBe(status);
+      expect(spy.sql).toEqual([]);
     });
   });
 
@@ -654,15 +708,14 @@ describe.each([
       expect(windows?.n).toBe(0);
     });
 
-    it('cleans up rate-limit rows left behind by a flood of misses, without any write', async () => {
-      for (let i = 1; i <= 5; i++) await get(B, { ip: `198.51.100.${i}` }); // 3 rows each: ip, miss, missAll(shared)
-      const before = (await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit').first<{ n: number }>())!.n;
-      expect(before).toBeGreaterThanOrEqual(11);
+    it('cleans up rate-limit rows left behind by a flood of misses', async () => {
+      for (let i = 1; i <= 5; i++) await get(B, { ip: `198.51.100.${i}` }); // a miss row each, plus the shared global one
+      const rows = async () => (await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit').first<{ n: number }>())!.n;
+      expect(await rows()).toBeGreaterThanOrEqual(6);
       t += 2 * 3_600_000;
       random = 0;
       expect((await get(B, { ip: '203.0.113.200' })).status).toBe(404);
-      const after = (await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit').first<{ n: number }>())!.n;
-      expect(after).toBeLessThanOrEqual(3); // only this request's own fresh rows
+      expect(await rows()).toBeLessThanOrEqual(2); // only this request's own fresh rows
     });
 
     it('sweeps in bounded batches', async () => {

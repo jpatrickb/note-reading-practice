@@ -33,6 +33,15 @@ export const MAX_PROGRESS_CHARS = 3600;
 /** Most sync codes one batch request may ask about (the teacher page). */
 export const MAX_BATCH_CODES = 60;
 
+/**
+ * Smallest batch a client must be able to fall back to. Each code in a batch is a lookup that is
+ * reserved against the client's miss budget (200 an hour, given back for every hit). After the
+ * global guess counter trips, the budget drops to 10 outstanding lookups for the rest of the hour,
+ * and a larger batch gets 429 with a Retry-After. A teacher page (#42/#43) must then page through
+ * its students in chunks of at most this many codes, and not retry the big batch until Retry-After.
+ */
+export const TIGHT_BATCH_CODES = 10;
+
 /** Records not written to for this long are gone (decision #11); a read of one stops finding it. */
 export const RETENTION_DAYS = 400;
 

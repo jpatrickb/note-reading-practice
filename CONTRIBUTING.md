@@ -160,7 +160,9 @@ npm test             # tests/sync-api.test.ts runs the handlers on in-memory SQL
 A new migration is a new numbered file in `migrations/` (never edit an applied one). The sync code is a
 bearer secret: it travels in the `X-Sync-Code` header (never a URL), is never logged, never put in an error
 body, and never stored unhashed. The API answers 503 until the `SYNC_PEPPER` secret (32+ characters) is set; set
-`SYNC_HOST` to the custom domain in production so `*.pages.dev` is refused.
+`SYNC_HOST` to the custom domain in production so `*.pages.dev` is refused. Teacher-page clients
+(#42/#43): a batch of up to 60 codes is fine normally, but after a 429 (the guess counters are in "tight" mode)
+request at most `TIGHT_BATCH_CODES` (10) at a time and honor `Retry-After`.
 
 ## Local testing is light; CI is heavy
 

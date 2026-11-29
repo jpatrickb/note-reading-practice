@@ -1,29 +1,28 @@
-// Fixed-window counters in D1. The API is unauthenticated and its credential has ~10^11 values, so
-// the limits are what make guessing impractical:
+// Guess and create limits in D1. The API is unauthenticated and its credential has ~10^11 values, so
+// these are what make guessing impractical. (Request RATE is the edge WAF rule's job, 20 requests
+// per 10 s per IP in infra/main.tf: nothing here counts requests, so a refused request costs the
+// database nothing.)
 //
-//   ip        every request from one client                      120 / minute
-//   miss      wrong guesses, per client                          200 / hour
-//   miss48    wrong guesses, per IPv6 /48                        600 / hour
-//   missAll   wrong guesses, everyone together                 5,000 / hour
-//   create    new sync codes, per client                          60 / hour
-//   createAll new sync codes, everyone together                1,000 / hour
-//   code      requests naming one existing sync code              30 / minute
+//   miss       lookups not yet known to be hits, per client            200 / hour
+//   miss48     the same, per IPv6 /48                                   600 / hour
+//   missAll    wrong guesses, everyone together                       5,000 / hour (a signal only)
+//   create     new sync codes, per client                                60 / hour
+//   createAll  new sync codes, everyone together                      1,000 / hour
 //
 // "Per client" is the IP (IPv6: its /64). Schools share one IP across a whole class, so these are
 // generous.
 //
-// The miss budget GATES lookups: before any lookup, a client that has used its budget (its own, or
-// its /48's) gets 429 for every request, whether the code it names exists or not. Counting misses
-// but still serving hits would only turn a 404 into a 429 and let a guesser keep going. A "miss" is
-// a lookup that found nothing, and every create attempt (a create that collides is a hit on a
-// stranger's code). The global counter never blocks anyone by itself: once it passes 5,000 an
-// hour, clients that already have 10 or more misses in the window (or sit in a /48 that does) are
-// blocked, so a botnet spread over many addresses is cut off while a teacher with a couple of
-// stale codes is not.
+// How the miss budget works. A request that will look up N codes first RESERVES N against the
+// client's counters with one atomic conditional upsert ("add N unless that goes over the limit";
+// when it is over, the statement changes nothing and so costs no write). Only a request that got
+// its reservation looks anything up, so parallel requests cannot all slip past a budget that was
+// read before any of them charged it. When the lookup is done the hits are given back; what stays
+// counted is the misses. A client out of budget gets 429 for everything, hits included.
 //
-// Each counted request costs a D1 write (free tier: 100,000 writes a day), so a flood is also a
-// denial of service on the free tier. The rate-limit rule at the edge (WAF, #40/#105) is what stops
-// a flood before it reaches a Function; these counters bound what gets through.
+// The global counter never blocks anyone by itself. Once it passes 5,000 in an hour the limit for
+// each client (and /48) drops from 200 (600) to 10 outstanding lookups for the rest of the hour,
+// which cuts off a botnet spread over many addresses. A teacher page then has to ask for its
+// students in chunks of at most 10 codes (see src/core/syncProtocol.ts).
 //
 // Keys are keyed hashes (keys.ts), never raw IPs or codes, and rows disappear in the sweep.
 
@@ -31,19 +30,25 @@ import type { D1Like, Env } from './env.ts';
 import { type Client, keyedHash } from './keys.ts';
 
 export const LIMITS = {
-  ip: { windowMs: 60_000, max: 120 },
   miss: { windowMs: 3_600_000, max: 200 },
   miss48: { windowMs: 3_600_000, max: 600 },
   missAll: { windowMs: 3_600_000, max: 5_000 },
   create: { windowMs: 3_600_000, max: 60 },
   createAll: { windowMs: 3_600_000, max: 1_000 },
-  code: { windowMs: 60_000, max: 30 },
 } as const;
 
-/** Misses a client (or its /48) may have in the hour once `missAll` is over its limit. */
+/** Outstanding lookups a client (or /48) may have once `missAll` is over its limit. */
 export const TIGHT_MISSES = 10;
 
 export type Bucket = keyof typeof LIMITS;
+
+/** A claim on `n` units of one counter, allowed only while the counter stays at or below `limit`. */
+export interface Claim {
+  bucket: Bucket;
+  subject: string;
+  n: number;
+  limit: number;
+}
 
 async function keyOf(env: Env, bucket: Bucket, subject: string, now: number): Promise<{ key: string; resetsAt: number }> {
   const { windowMs } = LIMITS[bucket];
@@ -54,28 +59,58 @@ async function keyOf(env: Env, bucket: Bucket, subject: string, now: number): Pr
 
 const secondsUntil = (resetsAt: number, now: number) => Math.max(1, Math.ceil((resetsAt - now) / 1000));
 
-/**
- * Adds `cost` to the counter for `bucket` + `subject` in the current window. Returns null when
- * the count is still within the limit, or the seconds until the window resets when it isn't.
- */
-export async function hit(db: D1Like, env: Env, now: number, bucket: Bucket, subject: string, cost = 1): Promise<number | null> {
-  const { key, resetsAt } = await keyOf(env, bucket, subject, now);
+/** Atomically adds the claim if the counter stays within its limit. True when it did. */
+async function add(db: D1Like, env: Env, now: number, c: Claim): Promise<boolean> {
+  if (c.n > c.limit) return false;
+  const { key, resetsAt } = await keyOf(env, c.bucket, c.subject, now);
   const row = await db
     .prepare(
       'INSERT INTO rate_limit (key, count, expires_at) VALUES (?, ?, ?) ' +
-        'ON CONFLICT(key) DO UPDATE SET count = count + excluded.count RETURNING count',
+        'ON CONFLICT(key) DO UPDATE SET count = count + ? WHERE count + ? <= ? RETURNING count',
     )
-    .bind(key, cost, resetsAt)
+    .bind(key, c.n, resetsAt, c.n, c.n, c.limit)
     .first<{ count: number }>();
-  if (row && row.count <= LIMITS[bucket].max) return null;
-  return secondsUntil(resetsAt, now);
+  return row !== null;
+}
+
+/** Gives `n` units back (never below zero). */
+async function give(db: D1Like, env: Env, now: number, bucket: Bucket, subject: string, n: number): Promise<void> {
+  if (n <= 0) return;
+  const { key } = await keyOf(env, bucket, subject, now);
+  await db.prepare('UPDATE rate_limit SET count = MAX(count - ?, 0) WHERE key = ?').bind(n, key).run();
 }
 
 /**
- * Read-only (no write): is this client out of miss budget? Null if it may look things up, else the
- * seconds until its budget resets. Call before any lookup, and refuse every request when it says no.
+ * Takes every claim or none: if one is refused, the ones already taken are given back. Returns
+ * null when all were taken, else the seconds until the refusing counter's window ends.
  */
-export async function missBudget(db: D1Like, env: Env, now: number, who: Client): Promise<number | null> {
+export async function claimAll(db: D1Like, env: Env, now: number, claims: Claim[]): Promise<number | null> {
+  const taken: Claim[] = [];
+  for (const c of claims) {
+    if (await add(db, env, now, c)) {
+      taken.push(c);
+      continue;
+    }
+    for (const t of taken) await give(db, env, now, t.bucket, t.subject, t.n);
+    return secondsUntil((await keyOf(env, c.bucket, c.subject, now)).resetsAt, now);
+  }
+  return null;
+}
+
+/** What the miss counters say right now (one read, no write). */
+export interface MissState {
+  /** The global counter is over its limit: budgets are tight. */
+  tight: boolean;
+  /** Limits to claim against: this client's, and its /48's. */
+  own: number;
+  wide: number;
+  /** Seconds until the hour's counters reset. */
+  resetIn: number;
+  /** Counts used so far. */
+  used: { own: number; wide: number };
+}
+
+export async function missState(db: D1Like, env: Env, now: number, who: Client): Promise<MissState> {
   const mine = await keyOf(env, 'miss', who.client, now);
   const all = await keyOf(env, 'missAll', 'all', now);
   const wide = who.wide === null ? null : await keyOf(env, 'miss48', who.wide, now);
@@ -85,17 +120,58 @@ export async function missBudget(db: D1Like, env: Env, now: number, who: Client)
     .bind(...keys)
     .all<{ key: string; count: number }>();
   const count = (key: string | undefined) => results.find((r) => r.key === key)?.count ?? 0;
-  const own = count(mine.key);
-  const block = count(wide?.key);
   const tight = count(all.key) > LIMITS.missAll.max;
-  const blocked =
-    own >= LIMITS.miss.max || block >= LIMITS.miss48.max || (tight && (own >= TIGHT_MISSES || block >= TIGHT_MISSES));
-  return blocked ? secondsUntil(mine.resetsAt, now) : null;
+  return {
+    tight,
+    own: tight ? TIGHT_MISSES : LIMITS.miss.max,
+    wide: tight ? TIGHT_MISSES : LIMITS.miss48.max,
+    resetIn: secondsUntil(mine.resetsAt, now),
+    used: { own: count(mine.key), wide: count(wide?.key) },
+  };
 }
 
-/** Records `cost` wrong guesses against the client, its /48 and everyone. */
-export async function chargeMisses(db: D1Like, env: Env, now: number, who: Client, cost = 1): Promise<void> {
-  await hit(db, env, now, 'miss', who.client, cost);
-  if (who.wide !== null) await hit(db, env, now, 'miss48', who.wide, cost);
-  await hit(db, env, now, 'missAll', 'all', cost);
+/**
+ * Reserves `n` lookups for this client and its /48. Null when granted, else the seconds until the
+ * budget resets. A client that is plainly over budget is refused from the read alone, with no
+ * write; the atomic claims then settle any race between parallel requests.
+ */
+export async function reserveLookups(db: D1Like, env: Env, now: number, who: Client, n: number): Promise<{ wait: number | null; state: MissState }> {
+  const state = await missState(db, env, now, who);
+  if (state.used.own + n > state.own || (who.wide !== null && state.used.wide + n > state.wide)) return { wait: state.resetIn, state };
+  const claims: Claim[] = [{ bucket: 'miss', subject: who.client, n, limit: state.own }];
+  if (who.wide !== null) claims.push({ bucket: 'miss48', subject: who.wide, n, limit: state.wide });
+  return { wait: await claimAll(db, env, now, claims), state };
+}
+
+/** After the lookups: gives back the reservation for the hits and records the misses for everyone. */
+export async function settleLookups(db: D1Like, env: Env, now: number, who: Client, n: number, misses: number): Promise<void> {
+  const hits = n - misses;
+  if (hits > 0) {
+    await give(db, env, now, 'miss', who.client, hits);
+    if (who.wide !== null) await give(db, env, now, 'miss48', who.wide, hits);
+  }
+  if (misses > 0) {
+    const { key, resetsAt } = await keyOf(env, 'missAll', 'all', now);
+    await db
+      .prepare('INSERT INTO rate_limit (key, count, expires_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET count = count + excluded.count')
+      .bind(key, misses, resetsAt)
+      .run();
+  }
+}
+
+/**
+ * Reserves one new sync code: the create limits (per client, and overall) plus one miss, since a
+ * create that collides is a hit on a stranger's code. Nothing is given back afterwards (call
+ * settleLookups with `misses: 1` to record it for everyone). Null when granted, else seconds to wait.
+ */
+export async function reserveCreate(db: D1Like, env: Env, now: number, who: Client): Promise<number | null> {
+  const state = await missState(db, env, now, who);
+  if (state.used.own + 1 > state.own || (who.wide !== null && state.used.wide + 1 > state.wide)) return state.resetIn;
+  const claims: Claim[] = [
+    { bucket: 'create', subject: who.client, n: 1, limit: LIMITS.create.max },
+    { bucket: 'createAll', subject: 'all', n: 1, limit: LIMITS.createAll.max },
+    { bucket: 'miss', subject: who.client, n: 1, limit: state.own },
+  ];
+  if (who.wide !== null) claims.push({ bucket: 'miss48', subject: who.wide, n: 1, limit: state.wide });
+  return claimAll(db, env, now, claims);
 }
