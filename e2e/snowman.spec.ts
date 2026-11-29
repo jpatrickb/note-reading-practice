@@ -110,7 +110,7 @@ test('after a wrong spelling the pad and the whole answer fit without scrolling'
 
 const NATURAL_ORDER = ['C', 'G', 'F', 'A', 'D', 'E', 'B'];
 const QUALITY_IDS = ['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]);
-const HEAR_IDS = ['MmMm', 'mMmM', 'MMmm', 'mmMM', 'MmmM', 'mMMm', 'mMMM', 'mmmM', 'MmMM', 'mmMm', 'MMmM', 'mMmm', 'MMMm', 'Mmmm'].map((p) => `snow:hear:${p}`);
+const HEAR_IDS = ['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`);
 
 async function seedMajorMinor(page: Page, open: string, solid = true) {
   const every = [
@@ -165,29 +165,29 @@ test('Make C minor: the flat is part of the answer; the same key spelled D♯ is
   expect(fits).toBe(true);
 });
 
-test('hear it: four named chords, Major or Minor for each; a wrong pattern marks the chords and waits; the pad fits at 1180x820', async ({ page }) => {
+test('hear it: three named chords, Major or Minor for each; a wrong pattern marks the chords and waits; the pad fits at 1180x820', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
-  await seedMajorMinor(page, 'snow:hear:MmMm');
+  await seedMajorMinor(page, 'snow:hear:MmM');
   await start(page);
   await expect(page.locator('.snow-chord')).toHaveCount(4);
   const roots = await page.locator('.snow-chord__root').allTextContents();
-  expect(new Set(roots.map((r) => r.trim()[0])).size).toBe(4); // four different named roots
+  expect(new Set(roots.map((r) => r.trim()[0])).size).toBe(3); // three different named roots
   // Before the answer nothing says which chord is which.
-  await expect(page.locator('.snow-chord__note')).toHaveText(['', '', '', '']);
-  for (const q of ['major', 'major', 'major', 'major']) await page.getByTestId(`hear-${q}`).click();
+  await expect(page.locator('.snow-chord__note')).toHaveText(['', '', '']);
+  for (const q of ['major', 'major', 'major']) await page.getByTestId(`hear-${q}`).click();
   await expect(page.getByTestId('continue')).toBeVisible();
-  await expect(page.locator('.snow-chord.is-wrong')).toHaveCount(2);
+  await expect(page.locator('.snow-chord.is-wrong')).toHaveCount(1);
   await expect(page.locator('.snow-chord__note').first()).toContainText(/major|minor/);
   const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
   expect(fits).toBe(true);
 });
 
 test('hear it: the right pattern is correct (undo fixes a mis-tap first)', async ({ page }) => {
-  await seedMajorMinor(page, 'snow:hear:MmMm');
+  await seedMajorMinor(page, 'snow:hear:MmM');
   await start(page);
   await page.getByTestId('hear-minor').click(); // a mis-tap
   await page.locator('.snow-undo').click();
-  for (const q of ['major', 'minor', 'major', 'minor']) await page.getByTestId(`hear-${q}`).click();
+  for (const q of ['major', 'minor', 'major']) await page.getByTestId(`hear-${q}`).click();
   await expect(page.locator('.praise')).toBeVisible();
 });
 

@@ -31,7 +31,7 @@ import {
   upperNames,
 } from '../src/core/snowman';
 import { seededRng } from './helpers';
-import { type Policy, honestLearner, masher, randomGuesser, simulate } from './sim';
+import { type Policy, honestLearner, knower, masher, randomGuesser, simulate } from './sim';
 
 /** A learner whose seven natural spelling snowmen are all silver (made up): the gate is open. */
 function solidState(): StudentState {
@@ -106,8 +106,8 @@ describe('spelling major and minor triads', () => {
 });
 
 describe('items: order, answers, balance', () => {
-  it('appends 14 quality items and 14 hear items after the 21 natural ones (append-only, tag 9)', () => {
-    expect(CANONICAL_ORDER).toHaveLength(49);
+  it('appends 14 quality items and 6 hear items after the 21 natural ones (append-only, tag 9)', () => {
+    expect(CANONICAL_ORDER).toHaveLength(41);
     expect(CANONICAL_ORDER.slice(0, 21)).toEqual(
       (['spell', 'treble', 'bass'] as const).flatMap((lane) => ['C', 'G', 'F', 'A', 'D', 'E', 'B'].map((l) => `snow:${lane}:${l}`)),
     );
@@ -118,11 +118,11 @@ describe('items: order, answers, balance', () => {
     expect(SNOWMAN.items.map((i) => i.id)).toEqual(CANONICAL_ORDER);
   });
 
-  it('each new lane has 14 distinct answers and five different ones open first (D63, D33)', () => {
-    for (const lane of ['quality', 'hear']) {
+  it('each new lane has all-different answers and five different ones open first (D63, D33); the six hear items all open', () => {
+    for (const [lane, n] of [['quality', 14], ['hear', 6]] as const) {
       const items = SNOWMAN.groups[lane]!;
-      expect(items).toHaveLength(14);
-      expect(new Set(items.map((i) => SNOWMAN.answerOf(i))).size).toBe(14);
+      expect(items).toHaveLength(n);
+      expect(new Set(items.map((i) => SNOWMAN.answerOf(i))).size).toBe(n);
       expect(new Set(items.slice(0, 5).map((i) => SNOWMAN.answerOf(i))).size).toBe(5);
     }
   });
@@ -134,18 +134,18 @@ describe('items: order, answers, balance', () => {
     expect(first.filter((a) => !/[#b]/.test(a)).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('hear patterns: every four-chord pattern except all-major and all-minor; the six balanced ones open first', () => {
-    expect(HEAR_ANSWERS).toHaveLength(16);
-    expect(HEAR_PATTERNS).toHaveLength(14);
-    expect(new Set(HEAR_PATTERNS).size).toBe(14);
-    expect(HEAR_PATTERNS).not.toContain('MMMM');
-    expect(HEAR_PATTERNS).not.toContain('mmmm');
-    for (const p of HEAR_PATTERNS.slice(0, 6)) expect([...p].filter((c) => c === 'M')).toHaveLength(2);
-    expect(patternQualities('MmmM')).toEqual(['major', 'minor', 'minor', 'major']);
-    // Three-and-one and one-and-three alternate, so the later items keep the total even.
-    const rest = HEAR_PATTERNS.slice(6).map((p) => [...p].filter((c) => c === 'M').length);
-    expect(rest.filter((n) => n === 3)).toHaveLength(4);
-    expect(rest.filter((n) => n === 1)).toHaveLength(4);
+  it('hear patterns: the six mixed three-chord patterns, never all-major or all-minor, all open at the start', () => {
+    expect(HEAR_ANSWERS).toHaveLength(8);
+    expect(HEAR_PATTERNS).toHaveLength(6);
+    expect(new Set(HEAR_PATTERNS).size).toBe(6);
+    expect(HEAR_PATTERNS).not.toContain('MMM');
+    expect(HEAR_PATTERNS).not.toContain('mmm');
+    expect(patternQualities('MmM')).toEqual(['major', 'minor', 'major']);
+    // Three majors-of-two and three minors-of-two: what is asked stays even.
+    expect(HEAR_PATTERNS.filter((p) => [...p].filter((c) => c === 'M').length === 2)).toHaveLength(3);
+    const fresh = snowEngine.newStudent();
+    for (const i of SNOWMAN.groups.hear!) expect(fresh.items[i.id]!.unlocked, i.id).toBe(true);
+    expect(SNOWMAN.groups.quality!.filter((i) => fresh.items[i.id]!.unlocked)).toHaveLength(5);
   });
 
   it('neither answer is more than 60% of the chords in a session (the spec), over many seeds', () => {
@@ -162,7 +162,7 @@ describe('items: order, answers, balance', () => {
     expect(worst).toBeLessThanOrEqual(0.6);
   });
 
-  it('hear roots: four different natural roots, fresh each time, never perfect pitch (the answer does not depend on them)', () => {
+  it('hear roots: three different natural roots, fresh each time, never perfect pitch (the answer does not depend on them)', () => {
     const rng = seededRng(7);
     const seen = new Set<string>();
     for (let i = 0; i < 50; i++) {
@@ -179,7 +179,7 @@ describe('items: order, answers, balance', () => {
 
   it('labels the new items for the progress screens', () => {
     expect(snowLabel('snow:quality:D:major')).toBe('D major');
-    expect(snowLabel('snow:hear:MmMm')).toBe('Hear it: major, minor, major, minor');
+    expect(snowLabel('snow:hear:MmM')).toBe('Hear it: major, minor, major');
   });
 });
 
@@ -199,7 +199,6 @@ describe('the gate (canUnlock) and lanes', () => {
     const item = SNOWMAN.groups.quality![5]!;
     expect(SNOWMAN.canUnlock!(item, snowEngine.newStudent())).toBe(false);
     expect(SNOWMAN.canUnlock!(item, solidState())).toBe(true);
-    expect(SNOWMAN.canUnlock!(SNOWMAN.groups.hear![5]!, snowEngine.newStudent())).toBe(false);
     expect(SNOWMAN.canUnlock!(SNOWMAN.groups.treble![5]!, snowEngine.newStudent())).toBe(true);
     // Closed gate: even a kid with the five open items solid never gets the sixth.
     const s = snowEngine.newStudent();
@@ -219,8 +218,8 @@ describe('the gate (canUnlock) and lanes', () => {
     expect(snowEngine.grade(d.id, 'GbA')).toBe('wrong');
     expect(snowEngine.grade(d.id, 'FA')).toBe('wrong');
     expect(snowEngine.grade(d.id, null)).toBe('idk');
-    expect(snowEngine.grade('snow:hear:MmMm', 'MmMm')).toBe('correct');
-    expect(snowEngine.grade('snow:hear:MmMm', 'mMmM')).toBe('wrong');
+    expect(snowEngine.grade('snow:hear:MmM', 'MmM')).toBe('correct');
+    expect(snowEngine.grade('snow:hear:MmM', 'mMm')).toBe('wrong');
   });
 });
 
@@ -343,7 +342,7 @@ describe('with the gate open: guessers and mashers earn nothing', () => {
         repeats += given.filter((a, i) => i > 0 && a === given[i - 1]).length;
         total += given.length;
       }
-      expect(repeats / total, lane).toBeLessThan(0.6 / 14 + 0.02);
+      expect(repeats / total, lane).toBeLessThan(0.6 / answers.length + 0.02);
     }
   });
 });
@@ -379,10 +378,10 @@ describe('with the gate open: context-aware guessers (they see the given root, o
       pCorrect: () => 0,
     });
 
-  /** HEAR. The roots are random and say nothing; a guesser who knows the answer has two of each picks one of the six balanced patterns. */
+  /** HEAR. The roots are random and say nothing; a guesser who knows the answer is mixed picks one of the six patterns. */
   const hearGuesser: () => Policy<string> = () => ({
     answer: (_id, _t, _e, _s, rng) => {
-      const balanced = HEAR_PATTERNS.slice(0, 6);
+      const balanced = HEAR_PATTERNS;
       return { answer: balanced[Math.floor(rng() * balanced.length)]!, rtMs: 250 + 100 * rng() };
     },
     pCorrect: () => 0,
@@ -419,7 +418,7 @@ describe('with the gate open: context-aware guessers (they see the given root, o
     }
   });
 
-  it('hear: a guesser who knows every pattern has two majors and two minors stays at the bar', { timeout: 60000 }, () => {
+  it('hear: a guesser who knows no pattern is all-major or all-minor (1 in 6) stays at the bar', { timeout: 60000 }, () => {
     for (const groups of [['hear'], ['quality', 'hear'], ['spell', 'bass', 'quality', 'hear']]) {
       const r = rate(groups, hearGuesser, SESSIONS, SEEDS);
       expect(r.silver, groups.join('+')).toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
@@ -440,9 +439,35 @@ describe('with the gate open: an honest learner', () => {
       for (let seed = 1; seed <= 5; seed++) {
         const r = honest([...groups], space, seed);
         expect(r.silver, `${groups} seed ${seed}`).toBeGreaterThanOrEqual(3);
-        expect(r.unlocked, `${groups} seed ${seed}`).toBeGreaterThanOrEqual(1);
+        // The hear lane opens whole (six items), so only the quality lane has more to unlock.
+        if (groups[0] === 'quality') expect(r.unlocked, `${groups} seed ${seed}`).toBeGreaterThanOrEqual(1);
         expect(r.meanRecall, `${groups} seed ${seed}`).toBeGreaterThan(0.69);
       }
     }
+  });
+});
+
+describe('with the gate open: an honest listener who is right on each chord with probability p', () => {
+  // A question is right only when all three chords are (p cubed); a miss is a wrong pattern, not a "?". Measured (20 seeds):
+  // silver of 6 at 10/30 sessions: p 0.97 6/6, 0.92 5.9/6, 0.85 4.0/5.7. The old four-chord pattern (p^4) unlocked nothing at p = 0.85 in 30 sessions.
+  const table = (p: number, sessions: number) => {
+    let silver = 0;
+    let gold = 0;
+    let recallSum = 0;
+    const seeds = 20;
+    for (let seed = 1; seed <= seeds; seed++) {
+      const r = simulate({ mode: gateOpen, groups: ['hear'], policy: knower(p ** HEAR_LENGTH, 2500, HEAR_ANSWERS), sessions, seed });
+      silver += r.silver;
+      gold += r.gold;
+      recallSum += r.meanRecall;
+    }
+    return { silver: silver / seeds, gold: gold / seeds, recall: recallSum / seeds };
+  };
+
+  it('earns silver at 0.97 and 0.92 per chord, and still makes meaningful progress at 0.85', () => {
+    const rows = [0.97, 0.92, 0.85].map((p) => ({ p, ten: table(p, 10), thirty: table(p, 30) }));
+    expect(rows[0]!.ten.silver).toBeGreaterThanOrEqual(5); // measured 6
+    expect(rows[1]!.thirty.silver).toBeGreaterThanOrEqual(5); // measured 6
+    expect(rows[2]!.thirty.silver).toBeGreaterThanOrEqual(4); // measured 5.65 of 6 (gold 4.6)
   });
 });

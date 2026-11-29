@@ -14,10 +14,10 @@
 //   `quality` ("Make D major"): the kid spells the two notes above the given root on the letter pad with
 //     the sharp/flat modifiers. Answer key: the two names low to high, exact spelling (#10), e.g. D major
 //     -> "F#A", C minor -> "EbG". The same key under another spelling ("GbA") is wrong, with a gentle note.
-//   `hear` ("Which of these chords are major?"): four chords play, each from a NAMED root (relative pitch,
+//   `hear` ("Which of these chords are major?"): three chords play, each from a NAMED root (relative pitch,
 //     D3: the root is given, never asked); the kid marks each major or minor. Answer key: the pattern,
 //     e.g. "MmmM". An item is a PATTERN; the roots are drawn fresh every question, so the answer cannot be
-//     memorised from the roots, and a bare two-answer choice is a four-chord pattern (14 patterns, D63).
+//     memorised from the roots, and a bare two-answer choice is a three-chord pattern (6 patterns, D63).
 //   Both lanes open only after the seven natural spelling snowmen are silver (`canUnlock`, `snowGroups`).
 
 import { type StudentState, createEngine } from './engine';
@@ -54,20 +54,17 @@ export const QUALITY_ORDER: readonly { root: Letter; quality: Quality }[] = (['C
   (['major', 'minor'] as const).map((quality) => ({ root, quality })),
 );
 
-/** Hear patterns: every major/minor sequence of four chords except all-major and all-minor (14). */
-export const HEAR_LENGTH = 4;
-/** Every string a kid can enter on the hear input (16, including the two no item has). */
+/**
+ * Hear patterns: three chords, major or minor each. All-major and all-minor are never asked (a kid could learn to expect
+ * them), so there are six, all open from the start with six different answers. Four chords (all right or nothing) was too
+ * demanding: an honest listener at 85% per chord unlocked nothing in 30 sessions.
+ */
+export const HEAR_LENGTH = 3;
+/** Every string a kid can enter on the hear input (8, including the two no item has). */
 export const HEAR_ANSWERS: readonly string[] = Array.from({ length: 1 << HEAR_LENGTH }, (_, n) =>
   Array.from({ length: HEAR_LENGTH }, (_, b) => ((n >> (HEAR_LENGTH - 1 - b)) & 1 ? 'M' : 'm')).join(''),
 );
-const majors = (p: string) => [...p].filter((c) => c === 'M').length;
-/** Two majors and two minors first (six), then three-and-one and one-and-three alternating, so what is open stays balanced. */
-export const HEAR_PATTERNS: readonly string[] = (() => {
-  const balanced = ['MmMm', 'mMmM', 'MMmm', 'mmMM', 'MmmM', 'mMMm'];
-  const threeMajor = HEAR_ANSWERS.filter((p) => majors(p) === 3);
-  const oneMajor = HEAR_ANSWERS.filter((p) => majors(p) === 1);
-  return [...balanced, ...threeMajor.flatMap((p, i) => [p, oneMajor[i]!])];
-})();
+export const HEAR_PATTERNS: readonly string[] = ['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'];
 /** The roots a hear chord may be built on (all natural: relative pitch is about the interval, never the root). */
 export const HEAR_ROOTS: readonly Letter[] = ['C', 'D', 'E', 'F', 'G', 'A'];
 
@@ -128,7 +125,7 @@ export function answerMidis(root: Letter, answer: string, octave = 4): number[] 
   return names ? [midi({ letter: root, octave }), ...names.map((n) => midi(above(root, n, octave)))] : null;
 }
 
-/** Four distinct roots for one hear question (fresh every time, so the roots never give the answer away). */
+/** Three distinct roots for one hear question (fresh every time, so the roots never give the answer away). */
 export function hearRoots(rng: () => number = Math.random): Letter[] {
   const pool = [...HEAR_ROOTS];
   const out: Letter[] = [];
@@ -150,6 +147,8 @@ export const SNOWMAN = defineItemSet<SnowItem, string>({
   groupOf: (i) => i.lane,
   // Five distinct opening snowmen per lane: an informed guesser is right 1 time in 5 (4 failed the shared informed-guesser bar; see recallFloor in tests/guardrails.test.ts).
   initialUnlock: 5,
+  // The hear lane has six items with six different answers: all open at the start.
+  laneInitialUnlock: { hear: HEAR_PATTERNS.length },
   answerOf: (i) => (i.pattern ? i.pattern : i.quality ? qualityAnswer(i.root, i.quality) : upperLetters(i.root)),
   canUnlock: (i, state) => !QUALITY_LANES.includes(i.lane) || spellingSolid(state),
   // Placement tests the natural lanes only: nobody is placed past major and minor.

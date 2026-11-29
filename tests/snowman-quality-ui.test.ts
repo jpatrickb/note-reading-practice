@@ -150,19 +150,19 @@ describe('quality lane: Make D major', () => {
 });
 
 describe('hear lane: which chords are major?', () => {
-  it('plays the four chords when the question opens, from four named roots; Major and Minor answer one chord each', async () => {
+  it('plays the three chords when the question opens, from three named roots; Major and Minor answer one chord each', async () => {
     const s = setup(['hear']);
     await tick();
-    expect(synth.chord).toHaveBeenCalledTimes(4);
+    expect(synth.chord).toHaveBeenCalledTimes(3);
     const roots = [...document.querySelectorAll('.snow-chord__root')].map((e) => e.textContent!.trim()[0]!);
-    expect(new Set(roots).size).toBe(4);
+    expect(new Set(roots).size).toBe(3);
     const item = snowItem(s.session.current!.itemId);
     const qs = patternQualities(item.pattern!);
     // What played is what the item says, from the named roots: relative pitch, the root is never asked.
     vi.mocked(synth.chord).mock.calls.forEach((call, i) => expect(call[0]).toEqual(chordMidis(roots[i] as 'C', qs[i]!)));
     for (const c of item.pattern!) click(c === 'M' ? '[data-testid=hear-major]' : '[data-testid=hear-minor]');
     expect(s.session.results[0]!.outcome).toBe('correct');
-    expect([...document.querySelectorAll('.snow-chord.is-right')]).toHaveLength(4);
+    expect([...document.querySelectorAll('.snow-chord.is-right')]).toHaveLength(3);
   });
 
   it('a wrong pattern marks the chords that were wrong, says what they were, and waits', async () => {
@@ -173,7 +173,7 @@ describe('hear lane: which chords are major?', () => {
     for (const c of wrong) click(c === 'M' ? '[data-testid=hear-major]' : '[data-testid=hear-minor]');
     expect(s.session.results[0]!.outcome).toBe('wrong');
     expect(document.querySelectorAll('.snow-chord.is-wrong')).toHaveLength(1);
-    expect(document.querySelectorAll('.snow-chord.is-right')).toHaveLength(3);
+    expect(document.querySelectorAll('.snow-chord.is-right')).toHaveLength(2);
     expect(document.querySelector('.hint')!.textContent).toContain('One chord was different');
     expect(cont()).not.toBeNull();
     // Every card now says what its chord was, in words, not only by colour.
@@ -198,10 +198,10 @@ describe('hear lane: which chords are major?', () => {
     expect(s.session.results[0]!.outcome).toBe('idk');
   });
 
-  it('a masher on one button never answers right: all-major and all-minor are in no item', async () => {
+  it('a masher on one button never answers right: all-major and all-minor are in no item (three chords)', async () => {
     const s = setup(['hear']);
     await tick();
-    for (let i = 0; i < 4; i++) click('[data-testid=hear-major]');
+    for (let i = 0; i < 3; i++) click('[data-testid=hear-major]');
     expect(s.session.results[0]!.outcome).toBe('wrong');
   });
 });

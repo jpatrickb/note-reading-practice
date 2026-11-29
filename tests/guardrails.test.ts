@@ -123,7 +123,7 @@ const CASES: Case[] = [
   { name: 'Snowman Chords (spell + bass)', mode: SNOWMAN_MODE, groups: ['spell', 'bass'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7, recallFloor: 0.69, informedToo: true, informedCeiling: 0.06 },
   { name: 'Snowman Chords (all lanes)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'bass'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7, recallFloor: 0.69 },
   // Major and minor (#46). Quality: the two notes above a given root with sharps and flats (441 pairs, 14 item answers).
-  // Hear: four chords marked major/minor (16 strings, 14 item answers). Both open after the natural spelling lane is silver,
+  // Hear: three chords marked major/minor (8 strings, 6 item answers, all open). Both open after the natural spelling lane is silver,
   // so the realistic sessions are the clef combinations below with the two lanes added (the lanes alone, with the gate open,
   // and the context-aware guessers are in tests/snowman-quality.test.ts).
   { name: 'Snowman Chords (spell + treble + quality + hear)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'quality', 'hear'], space: qualityAnswerSpace(), luckySilver: 0, itemAnswers: 14, recallFloor: 0.69, informedToo: true },

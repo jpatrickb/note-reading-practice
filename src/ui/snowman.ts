@@ -53,7 +53,7 @@ const clefOf = (lane: SnowLane): Clef => (lane === 'treble' || lane === 'bass' ?
 interface SnowInput extends AnswerInput<string> {
   /** After the answer: the correct snowman on a staff, beside the kid's attempt. */
   showAnswer(itemId: string, correct: boolean): void;
-  /** Hear lane: play all four chords (the question's roots). */
+  /** Hear lane: play all three chords (the question's roots). */
   playAll(): void;
   /** The roots of the hear question being asked. */
   roots(): readonly Letter[];
@@ -94,7 +94,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
   const buildPane = h('div', { class: 'snow-pane snow-pane--build' }, buildHost, idk);
   const spellPane = h('div', { class: 'snow-pane snow-pane--spell' }, slotRow, pad.el);
 
-  // Hear lane: four chord cards (tap to hear it again), then Major / Minor once per chord.
+  // Hear lane: three chord cards (tap to hear it again), then Major / Minor once per chord.
   const cards = Array.from({ length: HEAR_LENGTH }, (_, i) =>
     h(
       'button',
@@ -104,7 +104,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       h('span', { class: 'snow-chord__note' }),
     ),
   );
-  const heard = h('div', { class: 'snow-chords', role: 'group', 'aria-label': 'The four chords. Tap one to hear it again.' }, ...cards);
+  const heard = h('div', { class: 'snow-chords', role: 'group', 'aria-label': 'The three chords. Tap one to hear it again.' }, ...cards);
   const choiceButtons = (['M', 'm'] as const).map((q) =>
     h('button', { class: 'pad__key snow-quality', type: 'button', 'data-answer': q, 'data-testid': `hear-${q === 'M' ? 'major' : 'minor'}`, onClick: () => hearPick(q) }, QUALITY_WORD[q]),
   );
@@ -365,7 +365,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       if (o === 'correct') promptEl.append(face);
     },
     // Building and spelling: sound only after the answer (block chord then broken when right; the kid's chord, then the
-    // right one, when wrong). Hearing is the one place sound comes first: the four chords play when the question opens.
+    // right one, when wrong). Hearing is the one place sound comes first: the three chords play when the question opens.
     play: (id, when) => {
       const item = snowItem(id);
       if (item.lane === 'hear') {

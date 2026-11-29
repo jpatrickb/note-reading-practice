@@ -83,11 +83,11 @@ const PLACE_IT_GOLDEN = [
   'place:bass:A2', 'place:bass:C4', 'place:bass:B3', 'place:bass:F2',
 ];
 
-/** Snowman Chords: index 0..48 (21 natural: spell, treble, bass; then #46 quality 14 and hear 14 appended; never reorder). */
+/** Snowman Chords: index 0..40 (21 natural: spell, treble, bass; then #46 quality 14 and hear 6 appended; never reorder). */
 const SNOWMAN_GOLDEN = [
   ...['spell', 'treble', 'bass'].flatMap((lane) => ['C', 'G', 'F', 'A', 'D', 'E', 'B'].map((l) => `snow:${lane}:${l}`)),
   ...['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]),
-  ...['MmMm', 'mMmM', 'MMmm', 'mmMM', 'MmmM', 'mMMm', 'mMMM', 'mmmM', 'MmMM', 'mmMm', 'MMmM', 'mMmm', 'MMMm', 'Mmmm'].map((p) => `snow:hear:${p}`),
+  ...['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`),
 ];
 
 /** Key to Staff: index 0..23 (same 12 notes per clef as Place It; append new ones at the end). */
