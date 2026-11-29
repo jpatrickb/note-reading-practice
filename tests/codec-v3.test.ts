@@ -183,6 +183,7 @@ describe('progress code v3', () => {
       ['words', 7],
       ['steps', 8],
       ['snow', 9],
+      ['echo', 10],
     ]);
     expect(new Set(CORE_MODES.map((m) => m.tag)).size).toBe(CORE_MODES.length);
   });

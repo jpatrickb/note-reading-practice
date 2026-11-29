@@ -7,6 +7,7 @@
 
 import { nameEngine } from '../core/engine';
 import { DEFAULT_MODE } from '../core/storage';
+import { echoMode } from './echo';
 import { findAllMode } from './findAll';
 import { keyToStaffMode } from './keyToStaff';
 import { letterMathMode } from './letterMath';
@@ -18,7 +19,7 @@ import { wordDecoderMode } from './wordDecoder';
 import { snowmanMode } from './snowman';
 import { stepSkipMode } from './stepSkip';
 
-export const MODES: readonly UiMode[] = [nameItMode, letterMathMode, placeItMode, noteCatcherMode, findAllMode, keyToStaffMode, wordDecoderMode, stepSkipMode, snowmanMode];
+export const MODES: readonly UiMode[] = [nameItMode, letterMathMode, placeItMode, noteCatcherMode, findAllMode, keyToStaffMode, wordDecoderMode, stepSkipMode, snowmanMode, echoMode];
 
 /**
  * A mode that is always locked. It exists only behind `?debug`, so the e2e suite can prove that a
