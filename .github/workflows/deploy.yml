@@ -55,6 +55,28 @@ jobs:
           terraform apply -input=false -auto-approve -var "environment=${ENVIRONMENT}"
           echo "project=$(terraform output -raw project_name)" >> "$GITHUB_OUTPUT"
           echo "url=$(terraform output -raw url)" >> "$GITHUB_OUTPUT"
+          echo "d1_name=$(terraform output -raw d1_database_name)" >> "$GITHUB_OUTPUT"
+          echo "d1_id=$(terraform output -raw d1_database_id)" >> "$GITHUB_OUTPUT"
+          echo "d1_binding=$(terraform output -raw d1_binding)" >> "$GITHUB_OUTPUT"
+
+      # Forward-only and idempotent: wrangler records applied files in the d1_migrations table, so a
+      # re-run (or a re-deploy of the same commit) applies nothing. Runs before the new code ships, so
+      # a migration must stay compatible with the previous deploy's Functions (expand, then contract).
+      # Skipped while the repo has no migrations/ directory yet. The database ID is not a secret.
+      - name: Apply D1 migrations
+        if: hashFiles('migrations/*.sql') != ''
+        env:
+          D1_NAME: ${{ steps.tf.outputs.d1_name }}
+          D1_ID: ${{ steps.tf.outputs.d1_id }}
+          D1_BINDING: ${{ steps.tf.outputs.d1_binding }}
+        run: |
+          # A throwaway config just for the d1 commands. Not named wrangler.*, so `wrangler pages
+          # deploy` never picks it up (Pages bindings are managed by Terraform).
+          jq -n --arg name "$D1_NAME" --arg id "$D1_ID" --arg binding "$D1_BINDING" \
+            '{name: "d1-migrations", d1_databases: [{binding: $binding, database_name: $name, database_id: $id, migrations_dir: "migrations"}]}' \
+            > wrangler.d1.json
+          npx wrangler d1 migrations apply "$D1_BINDING" --remote --config wrangler.d1.json
+          rm -f wrangler.d1.json
 
       - name: Build
         run: npm run build

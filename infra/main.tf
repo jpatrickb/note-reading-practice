@@ -1,5 +1,6 @@
 # Hosting for one environment (staging or production): a Cloudflare Pages project (direct upload,
-# deployed by GitHub Actions with wrangler), its custom domain, and the DNS record pointing at it.
+# deployed by GitHub Actions with wrangler), its custom domain, the DNS record pointing at it, and
+# the D1 database behind the sync API (bound to the Pages project as DB).
 #
 # State lives in Cloudflare R2 through the S3 backend; one state file per environment (see README).
 
@@ -28,6 +29,9 @@ locals {
   is_prod  = var.environment == "production"
   project  = local.is_prod ? var.app_name : "${var.app_name}-staging"
   hostname = "${local.project}.${var.zone_name}"
+
+  # Name the Functions code reads the database through: `env.DB` in functions/api/**.
+  d1_binding = "DB"
 }
 
 data "cloudflare_zone" "site" {
@@ -37,10 +41,37 @@ data "cloudflare_zone" "site" {
   }
 }
 
+# Sync storage (anonymous progress codes only; see docs/design.md). One database per environment, in
+# that environment's own state, so staging can never read or write production data.
+resource "cloudflare_d1_database" "sync" {
+  account_id = var.account_id
+  name       = "${local.project}-sync"
+
+  lifecycle {
+    # Renaming or recreating the database would delete every synced progress record.
+    prevent_destroy = true
+  }
+}
+
 resource "cloudflare_pages_project" "app" {
   account_id        = var.account_id
   name              = local.project
   production_branch = "main"
+
+  # Deploys use `--branch main`, so they are production deployments. Preview is bound to the same
+  # (per-environment) database so a stray preview deployment can't hit a missing binding.
+  deployment_configs = {
+    production = {
+      d1_databases = {
+        (local.d1_binding) = { id = cloudflare_d1_database.sync.id }
+      }
+    }
+    preview = {
+      d1_databases = {
+        (local.d1_binding) = { id = cloudflare_d1_database.sync.id }
+      }
+    }
+  }
 }
 
 resource "cloudflare_pages_domain" "app" {
