@@ -42,6 +42,7 @@ My Profile → **API Tokens** → **Create Token** → **Custom token**:
 | Account | D1 | Edit |
 | Zone | DNS | Edit |
 | Zone | Zone | Read |
+| Zone | Zone WAF | Edit (only to enable the `/api/*` rate limit; see "WAF rate limit") |
 
 - Account Resources: Include → *your account*
 - Zone Resources: Include → Specific zone → **jpatrickbeal.com**
@@ -125,6 +126,35 @@ Why a scheduled GitHub Actions workflow rather than the alternatives:
 
 `infra/retention.sql` compares `updated_at`, which the Function sets on every `PUT`. Reads don't extend
 retention. It accepts epoch seconds or milliseconds.
+
+Each run also deletes expired `rate_limit` rows (the second statement in `retention.sql`, after the
+`-- @rate_limit` marker) when that table exists, so a flood of misses can't leave counters behind.
+
+## Sync pepper and host
+
+Each Pages project (production and preview configs) gets two environment variables from Terraform:
+
+- `SYNC_PEPPER` (secret): the HMAC key for sync codes and client IPs. It is a `random_password` in that
+  environment's state, so the value exists only in the private R2 state and as a Pages secret. It is never an
+  output and never printed. **Never rotate it:** every record is looked up by an HMAC keyed with it, so a new
+  value orphans all synced progress. The resource has `prevent_destroy`; don't `-replace` or `taint` it.
+- `SYNC_HOST` (plain): the environment's custom hostname. The Functions refuse other hosts, so
+  `<project>.pages.dev` can't be used to get around the zone's WAF rules.
+
+The pepper must exist before the Functions that need it deploy; deploy applies Terraform first, so it does.
+Sync codes appear in `/api/sync/<code>` paths, so WAF/Security events can contain them: never enable Logpush
+or Workers Logs capture of request URLs for this zone.
+
+## WAF rate limit
+
+`cloudflare_ruleset.api_rate_limit` limits `/api/*` to 60 requests per 10 s per IP (block for 10 s), before a
+Function and its D1 writes run. Free-plan shape: one rule, IP-based, 10 s period and timeout. A zone has a
+single ruleset per phase and both environments share the zone, so it is managed from the production state only
+and matches both hostnames.
+
+It is off by default (`enable_api_waf = false`) because the API token needs the zone permission **Zone > Zone
+WAF > Edit** (shown as "Zone WAF" in the token UI). To enable: add it to the token, then set the repository
+variable `ENABLE_API_WAF=true` (deploy passes it as `TF_VAR_enable_api_waf`). Tracked in a `human-only` issue.
 
 ## Running locally (optional)
 

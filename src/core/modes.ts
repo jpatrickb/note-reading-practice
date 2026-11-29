@@ -11,6 +11,7 @@ import { findEngine } from './findAll';
 import { catcherEngine } from './noteCatcher';
 import { wordEngine } from './wordDecoder';
 import { snowEngine } from './snowman';
+import { stepSkipEngine } from './stepSkip';
 
 export interface CoreMode {
   /** Key of this mode's learner model in a profile. */
@@ -28,6 +29,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'find', tag: 5, engine: findEngine },
   { id: 'k2s', tag: 6, engine: keyToStaffEngine },
   { id: 'words', tag: 7, engine: wordEngine },
+  { id: 'steps', tag: 8, engine: stepSkipEngine },
   { id: 'snow', tag: 9, engine: snowEngine },
 ];
 
