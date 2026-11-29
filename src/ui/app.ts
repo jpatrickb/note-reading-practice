@@ -1,11 +1,13 @@
 import { Synth } from '../audio/synth';
 import { type DecodedCode, type Profile, ProgressCodeError, decodeProfileSections, encodeProfile, mergeImport } from '../core/codec';
 import { type MasteryEvent, WEEKLY_GOAL, daysThisWeek, isDusty, level, recall, stripStyle } from '../core/engine';
-import { codeFromHash, codeFromPasted, scannableQr } from '../core/progress-qr';
+import { codeFromHash, codeFromPasted, scannableQr, syncCodeFromHash } from '../core/progress-qr';
 import type { Clef } from '../core/music';
 import { type PlacementRun, MAX_ANSWERS, applyPlacement, startPlacement } from '../core/placement';
 import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
+import { type SyncDeps, type SyncOutcome, joinSync, startSync } from '../core/syncClient';
+import { SyncManager } from '../core/syncManager';
 import {
   DEFAULT_MODE,
   type Settings,
@@ -25,6 +27,7 @@ import { renderModeChooser } from './modeChooser';
 import { renderPlacementOffer, renderPlacementResult } from './placementScreens';
 import { modeById, registeredModes } from './modes';
 import type { PlayHost, PlayShell } from './playShell';
+import { renderJoinScreen, renderSyncCard } from './syncCard';
 import { renderThemePicker } from './themePicker';
 import { durabilityCard, homeBanners } from './pwa';
 import { getTheme } from '../core/themes';
@@ -34,7 +37,7 @@ import { renderMascot, setMood } from './world/mascots';
 import type { Medal } from './world/playChrome';
 import { setCalm, setWorldMode } from './world/world';
 
-type Screen = 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'debug' | 'theme' | 'offer' | 'placed';
+type Screen = 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'join' | 'debug' | 'theme' | 'offer' | 'placed';
 type ClefChoice = 'treble' | 'bass' | 'both';
 
 const OFFSET_KEY = 'nrp:debug:clockOffset';
@@ -53,6 +56,11 @@ export class App {
   private synth = new Synth();
   private session: Session<string> | null = null;
   private importCode = '';
+  /** Optional sync (#41): off unless the family turned it on on the Save screen. */
+  private readonly sync: SyncManager;
+  private readonly syncDeps: SyncDeps;
+  /** A sync code from a scanned link, waiting for the family to confirm joining it. */
+  private joinCode = '';
   /** A placement round in progress (or just finished, for its result screen), and the lane it places. */
   private placing: { run: PlacementRun; lane: string; applied: boolean } | null = null;
   private readonly debug: boolean;
@@ -67,13 +75,81 @@ export class App {
     document.addEventListener('keydown', (e) => this.onKey(e));
     document.addEventListener('pointerdown', () => this.synth.unlock(), { capture: true });
     void requestPersistence();
+    this.syncDeps = {
+      fetch: (input, init) => fetch(input, init),
+      now: () => this.now(),
+      getProfile: () => this.profile,
+      applyProfile: (p) => {
+        this.profile = p;
+        saveProfile(localStorage, p);
+      },
+      canApply: () => this.canSync(),
+    };
+    this.sync = new SyncManager({
+      store: localStorage,
+      deps: this.syncDeps,
+      canSync: () => this.canSync(),
+      onChanged: () => {
+        // Show new numbers on screens that list progress (not the Save screen: it may hold typing).
+        const screen = this.root.dataset.screen;
+        if (screen === 'home' || screen === 'map') this.go(screen);
+      },
+    });
+    window.addEventListener('online', () => this.sync.request('online'));
+    this.sync.request('start');
 
-    const linkedCode = codeFromHash(location.hash);
-    if (linkedCode) {
+    const linkedSync = syncCodeFromHash(location.hash);
+    const linkedCode = linkedSync ? null : codeFromHash(location.hash);
+    if (linkedSync) {
+      this.joinCode = linkedSync;
+      history.replaceState(null, '', location.pathname + location.search);
+      this.go(this.sync.code === linkedSync ? 'home' : 'join');
+    } else if (linkedCode) {
       this.importCode = linkedCode;
       history.replaceState(null, '', location.pathname + location.search);
       this.go('import');
     } else this.go('home');
+  }
+
+  /** Sync never swaps progress under a game, a placement round or a screen that is mid-decision. */
+  private canSync(): boolean {
+    return !['play', 'offer', 'placed', 'import', 'join'].includes(this.root.dataset.screen ?? '');
+  }
+
+  private syncMessage(outcome: SyncOutcome | { kind: 'started' }): string | null {
+    switch (outcome.kind) {
+      case 'started':
+      case 'synced':
+        return null;
+      case 'offline':
+        return 'Couldn’t reach the sync service. Check the internet connection and try again.';
+      case 'not_found':
+        return 'There is no progress saved under that code. Check the words and the number, and try again.';
+      case 'limited':
+        return 'That was too many tries in a short time. Wait a minute and try again.';
+      case 'unavailable':
+        return 'Sync isn’t available right now. Your progress is safe on this device. Try again later.';
+      default:
+        return 'Couldn’t sync just now. Your progress is safe on this device. Try again.';
+    }
+  }
+
+  /** Turn sync on with a new code. Returns a message for the family on failure. */
+  private async startSyncing(): Promise<string | null> {
+    const out = await startSync(this.syncDeps);
+    if (out.kind !== 'started') return this.syncMessage(out);
+    this.sync.enable(out.code);
+    return null;
+  }
+
+  /** Join a code that already exists: pull, merge, push, then remember it. Returns a message on failure. */
+  private async joinSyncing(code: string): Promise<string | null> {
+    const out = await joinSync(code, { ...this.syncDeps, canApply: () => true }); // the family asked for this, on a screen that is not a game
+    if (out.kind !== 'synced') return this.syncMessage(out);
+    this.sync.enable(code);
+    if (out.changed) this.toast('Joined! Your progress is combined.', 'unlock');
+    this.go('home');
+    return null;
   }
 
   private now(): number {
@@ -114,6 +190,9 @@ export class App {
     clear(this.root);
     this.root.dataset.screen = screen;
     setWorldMode(screen);
+    // A finished session is the moment to sync (debounced; never during a game). Leaving a game runs what waited.
+    if (screen === 'summary' || screen === 'placed') this.sync.request('session-end');
+    else if (this.canSync()) this.sync.resume();
     const render = {
       home: () => this.renderHome(),
       play: () => this.renderPlay(),
@@ -121,6 +200,7 @@ export class App {
       map: () => this.renderMap(),
       save: () => this.renderSave(),
       import: () => this.renderImport(),
+      join: () => this.renderJoin(),
       debug: () => this.renderDebug(),
       offer: () => this.renderOffer(),
       placed: () => this.renderPlaced(),
@@ -490,6 +570,13 @@ export class App {
       { class: 'screen save' },
       h('header', { class: 'topbar' }, this.backButton(), h('h1', { class: 'title' }, icon('save', 'title__icon'), 'Save / load')),
       durabilityCard(),
+      renderSyncCard({
+        manager: this.sync,
+        appUrl: `${location.origin}${location.pathname}`,
+        now: () => this.now(),
+        start: () => this.startSyncing(),
+        join: (code) => this.joinSyncing(code),
+      }),
       h(
         'section',
         { class: 'card' },
@@ -532,6 +619,15 @@ export class App {
         ),
       ),
     );
+  }
+
+  private renderJoin(): HTMLElement {
+    return renderJoinScreen({
+      code: this.joinCode,
+      switching: this.sync.code !== null && this.sync.code !== this.joinCode,
+      join: (code) => this.joinSyncing(code),
+      cancel: () => this.go('home'),
+    });
   }
 
   private renderImport(): HTMLElement {

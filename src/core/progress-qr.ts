@@ -8,6 +8,7 @@
 
 import qrcode from 'qrcode-generator';
 import { codeFromBase32, codeToBase32, newerFormatCode } from './codec';
+import { normalizeSyncCode } from './syncCode';
 
 /**
  * Link-fragment keys: `import` carries the base64url code, `import32` the base32 one. Any other
@@ -61,4 +62,37 @@ export function codeFromPasted(text: string): string {
   const t = text.trim();
   const at = t.indexOf('#');
   return (at >= 0 ? codeFromHash(t.slice(at)) : null) ?? t;
+}
+
+// ───────────────────────────── sync links ─────────────────────────────
+//
+// The QR code a device that has sync on shows holds only `<app url>#sync=<sync code>`: about 60
+// characters, a small QR code that scans from across a table. It carries no progress: the device that
+// scans it joins and pulls the progress from the server, which always has the newest. (A progress code
+// in the same QR would be old by the time it is scanned, and would make the picture many times
+// bigger.) The fragment never reaches a server, and the app removes it from the address bar as soon as
+// it has read it. The sync code is a secret: show the picture only to the people it is for.
+
+/** The sync code in a link fragment such as `#sync=plum-tiger-river-kite-42`, or null if there is none (or it isn't shaped like a code). */
+export function syncCodeFromHash(hash: string): string | null {
+  const m = /^#sync=(.+)$/i.exec(hash.trim());
+  if (!m) return null;
+  let value = m[1]!;
+  try {
+    value = decodeURIComponent(value);
+  } catch {
+    // Use it as it is; normalizing rejects what isn't a code.
+  }
+  return normalizeSyncCode(value);
+}
+
+/** The link a sync QR code opens. */
+export const syncLink = (appUrl: string, code: string): string => `${appUrl}#sync=${code}`;
+
+/** The QR code for joining sync on another device. */
+export function syncQr(appUrl: string, code: string): ReturnType<typeof qrcode> {
+  const qr = qrcode(0, 'L');
+  qr.addData(syncLink(appUrl, code), 'Byte');
+  qr.make();
+  return qr;
 }
