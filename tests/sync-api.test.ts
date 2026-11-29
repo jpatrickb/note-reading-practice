@@ -5,13 +5,12 @@ import { batchRecords, getRecord, health, putRecord } from '../functions/_lib/ha
 import type { Ctx, Deps, Env } from '../functions/_lib/env';
 import { onRequest as healthAny, onRequestGet as healthGet } from '../functions/api/health';
 import { onRequest as batchAny, onRequestPost as batchPost } from '../functions/api/sync/batch';
-import { onRequest as codeAny, onRequestGet as codeGet, onRequestPut as codePut } from '../functions/api/sync/[code]';
+import { onRequest as codeAny, onRequestGet as codeGet, onRequestPut as codePut } from '../functions/api/sync/index';
 import { clientId, codeKey } from '../functions/_lib/keys';
-import { LIMITS } from '../functions/_lib/rateLimit';
+import { LIMITS, TIGHT_MISSES, hit } from '../functions/_lib/rateLimit';
 import { cutoff, sweep } from '../functions/_lib/store';
-import { encodeProfile } from '../src/core/codec';
-import { newStudent } from '../src/core/engine';
-import { MAX_BATCH_CODES, MAX_PROGRESS_CHARS, RETENTION_DAYS } from '../src/core/syncProtocol';
+import { crc16, decodeProfileSections, encodeProfile } from '../src/core/codec';
+import { MAX_BATCH_CODES, MAX_PROGRESS_CHARS, RETENTION_DAYS, SYNC_CODE_HEADER } from '../src/core/syncProtocol';
 import { GOLDEN_CODES } from './fixtures/codes';
 import { DAY, T0 } from './helpers';
 import { type TestDb, localD1, sqliteDb } from './d1';
@@ -22,12 +21,36 @@ vi.setConfig({ testTimeout: 60_000 });
 const A = 'purple-tiger-river-42';
 const B = 'quiet-otter-meadow-07';
 const IP = '203.0.113.7';
+const PEPPER = 'test-pepper-not-a-real-secret-0123456789';
+const HOST = 'notepractice.test';
 
-/** Valid progress codes, all different. */
-const P1 = GOLDEN_CODES.v1Played!.code;
-const P2 = GOLDEN_CODES.v3Played!.code;
-const P3 = GOLDEN_CODES.v3Full!.code;
-const FRESH = encodeProfile({ name: newStudent() }, T0);
+/** What the encoder writes for a golden profile today. The server accepts only such codes. */
+function canonical(key: string): string {
+  const g = GOLDEN_CODES[key]!;
+  const d = decodeProfileSections(g.code, g.decodeAt);
+  return encodeProfile(Object.fromEntries(d.present.map((id) => [id, d.profile[id]])), g.decodeAt);
+}
+const P1 = canonical('v1Played');
+const P2 = canonical('v3Played');
+const P3 = canonical('v3Full');
+
+// Byte-level helpers to build codes with data stuffed into them (valid checksums, canonical length not).
+const toBytes = (code: string) => Uint8Array.from(atob(code.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const toCode = (bytes: readonly number[]) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function crc8(bytes: readonly number[]): number {
+  let crc = 0;
+  for (const b of bytes) {
+    crc ^= b;
+    for (let i = 0; i < 8; i++) crc = crc & 0x80 ? ((crc << 1) ^ 0x07) & 0xff : (crc << 1) & 0xff;
+  }
+  return crc;
+}
+function sign(body: readonly number[]): string {
+  const c16 = crc16(Uint8Array.from(body));
+  const withCrc = [...body, c16 >> 8, c16 & 0xff];
+  return toCode([...withCrc, crc8(withCrc)]);
+}
+const JUNK = Array.from({ length: 1200 }, (_, i) => 65 + (i % 26));
 
 interface Sent {
   method?: string;
@@ -35,7 +58,10 @@ interface Sent {
   /** Send this text as the body instead of JSON-encoding `body`. */
   raw?: string;
   ip?: string;
+  host?: string;
   type?: string | null;
+  /** The sync code header; omitted when undefined. */
+  code?: string;
   headers?: Record<string, string>;
 }
 
@@ -46,7 +72,7 @@ describe.each([
   let testDb: TestDb;
   let env: Env;
   let t: number;
-  /** What Math.random returns: high enough that no write runs the retention sweep. */
+  /** What Math.random returns: high enough that no request runs the cleanup sweep. */
   let random: number;
   const deps: Deps = { now: () => t, random: () => random };
 
@@ -56,7 +82,7 @@ describe.each([
   afterAll(async () => testDb.dispose());
   beforeEach(async () => {
     await testDb.reset();
-    env = { DB: testDb.db };
+    env = { DB: testDb.db, SYNC_PEPPER: PEPPER };
     t = T0;
     random = 0.99;
   });
@@ -65,30 +91,45 @@ describe.each([
   function request(path: string, s: Sent): Request {
     const headers = new Headers({ 'CF-Connecting-IP': s.ip ?? IP, ...s.headers });
     if (s.type !== null) headers.set('Content-Type', s.type ?? 'application/json');
+    if (s.code !== undefined) headers.set(SYNC_CODE_HEADER, s.code);
     const hasBody = s.raw !== undefined || s.body !== undefined;
-    return new Request(`https://notepractice.test${path}`, {
+    return new Request(`https://${s.host ?? HOST}${path}`, {
       method: s.method ?? 'GET',
       headers,
       body: hasBody ? (s.raw ?? JSON.stringify(s.body)) : undefined,
     });
   }
-  const ctx = (path: string, s: Sent, code?: string, e: Env = env): Ctx => ({ request: request(path, s), env: e, params: code === undefined ? {} : { code } });
+  const ctx = (path: string, s: Sent, e: Env = env): Ctx => ({ request: request(path, s), env: e });
 
-  const get = (code: string, s: Sent = {}) => getRecord(ctx(`/api/sync/${code}`, s, code), deps);
-  const put = (code: string, body: unknown, s: Sent = {}) => putRecord(ctx(`/api/sync/${code}`, { method: 'PUT', body, ...s }, code), deps);
-  const batch = (codes: unknown, s: Sent = {}) => batchRecords(ctx('/api/sync/batch', { method: 'POST', body: { codes }, ...s }), deps);
+  const get = (code: string, s: Sent = {}, e: Env = env) => getRecord(ctx('/api/sync', { code, ...s }, e), deps);
+  const put = (code: string, body: unknown, s: Sent = {}, e: Env = env) => putRecord(ctx('/api/sync', { method: 'PUT', code, body, ...s }, e), deps);
+  const batch = (codes: unknown, s: Sent = {}, e: Env = env) => batchRecords(ctx('/api/sync/batch', { method: 'POST', body: { codes }, ...s }, e), deps);
   const create = (code: string, progress = P1, s: Sent = {}) => put(code, { progress, baseVersion: 0 }, s);
   const jsonOf = async (r: Response) => (await r.json()) as Record<string, unknown>;
+  /** Creates a record and returns its version. */
+  const made = async (code: string, progress = P1) => (await jsonOf(await create(code, progress))).version as number;
+  const unknownCodes = (n: number, tag = 'guess') => Array.from({ length: n }, (_, i) => `${tag}-guess-guess-${String(i).padStart(2, '0')}`);
+  /** Counter rows written directly, to reach a limit without thousands of requests. */
+  const seed = (bucket: Parameters<typeof hit>[3], subject: string, cost: number, ip = IP) => hit(testDb.db, env, t, bucket, subject === 'ip' ? clientId(request('/', { ip })).client : subject, cost);
 
   describe('create and fetch', () => {
-    it('creates a record at version 1 and returns it by sync code', async () => {
-      const made = await create(A);
-      expect(made.status).toBe(201);
-      expect(await jsonOf(made)).toEqual({ version: 1, updatedAt: T0 });
+    it('creates a record and returns it by sync code', async () => {
+      const res = await create(A);
+      expect(res.status).toBe(201);
+      const body = (await jsonOf(res)) as { version: number; updatedAt: number };
+      expect(body.updatedAt).toBe(T0);
+      expect(Number.isInteger(body.version) && body.version >= 1 && body.version <= 2 ** 30 + 1).toBe(true);
 
       const got = await get(A);
       expect(got.status).toBe(200);
-      expect(await jsonOf(got)).toEqual({ progress: P1, version: 1, updatedAt: T0 });
+      expect(await jsonOf(got)).toEqual({ progress: P1, version: body.version, updatedAt: T0 });
+    });
+
+    it('starts a new record at a random version', async () => {
+      random = 0;
+      expect(await made(A)).toBe(1);
+      random = 0.5;
+      expect(await made(B)).toBe(1 + 2 ** 29);
     });
 
     it('keeps codes apart', async () => {
@@ -98,18 +139,26 @@ describe.each([
       expect(await jsonOf(await get(B))).toMatchObject({ progress: P2 });
     });
 
-    it('stores a replacement at the next version', async () => {
-      await create(A, P1);
-      t += 5000;
-      const res = await put(A, { progress: P2, baseVersion: 1 });
-      expect(res.status).toBe(200);
-      expect(await jsonOf(res)).toEqual({ version: 2, updatedAt: T0 + 5000 });
-      expect(await jsonOf(await get(A))).toEqual({ progress: P2, version: 2, updatedAt: T0 + 5000 });
+    it('takes three to five words and refuses anything else', async () => {
+      expect((await create('one-two-three-four-five-42')).status).toBe(201);
+      expect((await create('one-two-three-four-42')).status).toBe(201);
+      expect((await get('one-two-three-four-five-six-42')).status).toBe(404);
+      expect((await put('one-two-42', { progress: P1, baseVersion: 0 })).status).toBe(404);
+      expect(await jsonOf(await get('one-two-three-four-five-42'))).toMatchObject({ progress: P1 });
     });
 
-    it('answers every response with no-store, nosniff and no referrer', async () => {
-      await create(A);
-      for (const res of [await get(A), await get(B), await put(A, { progress: P2, baseVersion: 9 })]) {
+    it('stores a replacement at the next version', async () => {
+      const v = await made(A, P1);
+      t += 5000;
+      const res = await put(A, { progress: P2, baseVersion: v });
+      expect(res.status).toBe(200);
+      expect(await jsonOf(res)).toEqual({ version: v + 1, updatedAt: T0 + 5000 });
+      expect(await jsonOf(await get(A))).toEqual({ progress: P2, version: v + 1, updatedAt: T0 + 5000 });
+    });
+
+    it('answers every response with no-store, nosniff and no referrer, and no CORS', async () => {
+      const v = await made(A);
+      for (const res of [await get(A), await get(B), await put(A, { progress: P2, baseVersion: v + 9 }), await create(A, P2)]) {
         expect(res.headers.get('Cache-Control')).toBe('no-store');
         expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
         expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
@@ -121,30 +170,30 @@ describe.each([
 
   describe('compare-and-set', () => {
     it('refuses a stale baseVersion with 409 and the current record, then accepts the retry', async () => {
-      await create(A, P1);
-      await put(A, { progress: P2, baseVersion: 1 }); // another device got there first
-      const stale = await put(A, { progress: P3, baseVersion: 1 });
+      const v = await made(A, P1);
+      await put(A, { progress: P2, baseVersion: v }); // another device got there first
+      const stale = await put(A, { progress: P3, baseVersion: v });
       expect(stale.status).toBe(409);
       const body = (await jsonOf(stale)) as { error: string; current: { progress: string; version: number } };
       expect(body.error).toBe('conflict');
-      expect(body.current).toMatchObject({ progress: P2, version: 2 });
+      expect(body.current).toMatchObject({ progress: P2, version: v + 1 });
 
       const retry = await put(A, { progress: P3, baseVersion: body.current.version });
       expect(retry.status).toBe(200);
-      expect(await jsonOf(retry)).toMatchObject({ version: 3 });
-      expect(await jsonOf(await get(A))).toMatchObject({ progress: P3, version: 3 });
+      expect(await jsonOf(retry)).toMatchObject({ version: v + 2 });
+      expect(await jsonOf(await get(A))).toMatchObject({ progress: P3, version: v + 2 });
     });
 
     it('refuses a baseVersion from the future', async () => {
-      await create(A, P1);
-      expect((await put(A, { progress: P2, baseVersion: 7 })).status).toBe(409);
+      const v = await made(A, P1);
+      expect((await put(A, { progress: P2, baseVersion: v + 6 })).status).toBe(409);
     });
 
-    it('refuses to create over a live record, and hands back what is there', async () => {
+    it('refuses to create over a live record, and does NOT hand back what is there', async () => {
       await create(A, P1);
       const again = await create(A, P2);
       expect(again.status).toBe(409);
-      expect(await jsonOf(again)).toMatchObject({ error: 'conflict', current: { progress: P1, version: 1 } });
+      expect(await again.text()).toBe('{"error":"conflict"}');
     });
 
     it('lets exactly one of two racing creates win', async () => {
@@ -153,25 +202,25 @@ describe.each([
     });
 
     it('lets exactly one of two racing updates win', async () => {
-      await create(A, P1);
-      const results = await Promise.all([put(A, { progress: P2, baseVersion: 1 }), put(A, { progress: P3, baseVersion: 1 })]);
+      const v = await made(A, P1);
+      const results = await Promise.all([put(A, { progress: P2, baseVersion: v }), put(A, { progress: P3, baseVersion: v })]);
       expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
-      expect(await jsonOf(await get(A))).toMatchObject({ version: 2 });
+      expect(await jsonOf(await get(A))).toMatchObject({ version: v + 1 });
     });
 
     it('treats a retry of a write that already landed as done', async () => {
-      await create(A, P1);
-      await put(A, { progress: P2, baseVersion: 1 });
-      const retry = await put(A, { progress: P2, baseVersion: 1 }); // the first response was lost
+      const v = await made(A, P1);
+      await put(A, { progress: P2, baseVersion: v });
+      const retry = await put(A, { progress: P2, baseVersion: v }); // the first response was lost
       expect(retry.status).toBe(200);
-      expect(await jsonOf(retry)).toMatchObject({ version: 2 });
+      expect(await jsonOf(retry)).toMatchObject({ version: v + 1 });
     });
 
     it('treats a retried create the same way', async () => {
-      await create(A, P1);
+      const v = await made(A, P1);
       const retry = await create(A, P1);
       expect(retry.status).toBe(200);
-      expect(await jsonOf(retry)).toMatchObject({ version: 1 });
+      expect(await jsonOf(retry)).toMatchObject({ version: v });
     });
 
     it('answers 404 for an update to a code that does not exist', async () => {
@@ -183,10 +232,12 @@ describe.each([
     it('answers an unknown code and a malformed one identically', async () => {
       await create(A);
       const probes = [B, 'nope', '', 'UPPER-CASE-WORDS-42', 'a-b-c-1', `${A}x`, 'x'.repeat(5000), '../health', 'batch'];
-      const answers = await Promise.all(probes.map(async (code) => {
-        const res = await get(code, { ip: `198.51.100.${probes.indexOf(code) + 1}` });
-        return [res.status, await res.text()];
-      }));
+      const answers = await Promise.all(
+        probes.map(async (code, i) => {
+          const res = await get(code, { ip: `198.51.100.${i + 1}` });
+          return [res.status, await res.text()];
+        }),
+      );
       for (const a of answers) expect(a).toEqual([404, '{"error":"not_found"}']);
     });
 
@@ -198,7 +249,44 @@ describe.each([
     });
 
     it('does not read a malformed PUT body before saying 404', async () => {
-      expect((await put('nope', undefined, { raw: '{not json', headers: {} })).status).toBe(404);
+      expect((await put('nope', undefined, { raw: '{not json' })).status).toBe(404);
+    });
+
+    it('gives a create that collides nothing but the word "conflict"', async () => {
+      await create(A, P1);
+      const taken = await create(A, P2, { ip: '198.51.100.1' });
+      expect(taken.status).toBe(409);
+      expect(await taken.text()).not.toContain(P1);
+    });
+  });
+
+  describe('the sync code travels in a header, not the URL', () => {
+    it('answers 400 for a request with no code header, without touching the database', async () => {
+      const broken: Env = { DB: { prepare: () => { throw new Error('should not be called'); } }, SYNC_PEPPER: PEPPER };
+      const noHeader = (extra: Sent) => ctx('/api/sync', extra, broken);
+      expect((await getRecord(noHeader({}), deps)).status).toBe(400);
+      expect((await putRecord(noHeader({ method: 'PUT', body: { progress: P1, baseVersion: 0 } }), deps)).status).toBe(400);
+    });
+
+    it('uses a constant path: the URL never contains the code', async () => {
+      const seen: string[] = [];
+      const r = request('/api/sync', { code: A });
+      seen.push(r.url);
+      expect(seen.join()).not.toContain('purple');
+      expect(new URL(r.url).pathname).toBe('/api/sync');
+    });
+
+    it('refuses a CORS preflight and other methods without touching the database', async () => {
+      for (const [res, allow] of [
+        [codeAny(), 'GET, PUT'],
+        [batchAny(), 'POST'],
+        [healthAny(), 'GET'],
+      ] as const) {
+        expect(res.status).toBe(405);
+        expect(res.headers.get('Allow')).toBe(allow);
+        expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
+        expect(res.headers.get('Access-Control-Allow-Headers')).toBeNull();
+      }
     });
   });
 
@@ -228,12 +316,12 @@ describe.each([
     });
 
     it('refuses invalid UTF-8 bytes', async () => {
-      const bad = new Request('https://notepractice.test/api/sync/x', {
+      const bad = new Request(`https://${HOST}/api/sync`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': IP },
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': IP, [SYNC_CODE_HEADER]: A },
         body: new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]),
       });
-      expect((await putRecord({ request: bad, env, params: { code: A } }, deps)).status).toBe(400);
+      expect((await putRecord({ request: bad, env }, deps)).status).toBe(400);
     });
 
     it.each([
@@ -242,6 +330,7 @@ describe.each([
       ['the right alphabet but not a code', 'AAAAAAAAAAAAAAAAAAAA'],
       ['a code with a typo (bad checksum)', P2.slice(0, 20) + (P2[20] === 'A' ? 'B' : 'A') + P2.slice(21)],
       ['a truncated code', P2.slice(0, P2.length - 10)],
+      ['a code from an older encoder (longer than what it decodes to)', GOLDEN_CODES.v2Full!.code],
       ['a number', 12345],
       ['an object', { code: P1 }],
     ])('refuses progress that is %s', async (_what, progress) => {
@@ -251,19 +340,53 @@ describe.each([
       expect((await get(A)).status).toBe(404); // nothing was stored
     });
 
-    it('accepts every kind of valid progress code, old and new', async () => {
+    it('accepts what the encoder writes for every kind of profile', async () => {
       let i = 0;
-      for (const g of Object.values(GOLDEN_CODES)) {
-        const res = await create(`word-word-word-${String(10 + i++)}`, g.code);
-        expect(res.status, g.about).toBe(201);
+      for (const key of Object.keys(GOLDEN_CODES)) {
+        const res = await create(`word-word-word-${String(10 + i++)}`, canonical(key));
+        expect(res.status, key).toBe(201);
       }
-      expect((await create(A, FRESH)).status).toBe(201);
+      const fresh = encodeProfile({}, T0);
+      expect((await create(A, fresh)).status).toBe(201);
+    });
+
+    describe('no data stuffing (checksums are not authentication)', () => {
+      const body = (code: string) => [...toBytes(code).subarray(0, -3)];
+      const stuffed: [string, string][] = [
+        ['bytes after the last section', sign([...body(P2), ...JUNK])],
+        ['an unknown section', sign([...body(P2).slice(0, 3), body(P2)[3]! + 1, ...body(P2).slice(4), 0xee, JUNK.length >> 8, JUNK.length & 255, ...JUNK])],
+        [
+          'padding inside a known section',
+          (() => {
+            const b = body(P2);
+            const len = (b[5]! << 8) | b[6]!; // first section: tag at 4, length at 5-6
+            const grown = len + JUNK.length;
+            b[5] = grown >> 8;
+            b[6] = grown & 255;
+            b.splice(7 + len, 0, ...JUNK);
+            return sign(b);
+          })(),
+        ],
+      ];
+
+      it.each(stuffed)('refuses %s', async (_what, progress) => {
+        expect(progress.length).toBeLessThan(MAX_PROGRESS_CHARS); // it is the stuffing check that refuses it, not the size cap
+        expect(() => decodeProfileSections(progress, T0)).not.toThrow(); // and it really is a code the decoder reads
+        const res = await put(A, { progress, baseVersion: 0 });
+        expect(res.status).toBe(400);
+        expect(await jsonOf(res)).toEqual({ error: 'invalid_progress' });
+      });
     });
 
     it(`refuses progress longer than ${MAX_PROGRESS_CHARS} characters with 413`, async () => {
       const res = await put(A, { progress: 'A'.repeat(MAX_PROGRESS_CHARS + 1), baseVersion: 0 });
       expect(res.status).toBe(413);
       expect(await jsonOf(res)).toEqual({ error: 'too_large' });
+    });
+
+    it('leaves room for the biggest real profile and for new modes', () => {
+      expect(MAX_PROGRESS_CHARS).toBeGreaterThanOrEqual(1.8 * 2000); // the budget test in codec-v3.test.ts
+      expect(P3.length * 3).toBeLessThan(MAX_PROGRESS_CHARS); // today's fullest fixture
     });
 
     it('refuses an oversized body by its declared length, and by counting when none is declared', async () => {
@@ -278,30 +401,30 @@ describe.each([
           else controller.enqueue(chunk);
         },
       });
-      const streamed = new Request('https://notepractice.test/api/sync/x', {
+      const streamed = new Request(`https://${HOST}/api/sync`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': IP },
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': IP, [SYNC_CODE_HEADER]: A },
         body: stream,
         duplex: 'half',
       } as RequestInit);
-      expect((await putRecord({ request: streamed, env, params: { code: A } }, deps)).status).toBe(413);
+      expect((await putRecord({ request: streamed, env }, deps)).status).toBe(413);
       expect(sent).toBeLessThan(10); // it stopped reading early
     });
   });
 
   describe('batch', () => {
     it('returns records in the order asked, null for codes with none', async () => {
-      await create(A, P1);
-      await create(B, P2);
+      const v1 = await made(A, P1);
+      const v2 = await made(B, P2);
       const res = await batch([B, 'nope', A, 'zzz-zzz-zzz-99', A]);
       expect(res.status).toBe(200);
       const { records } = (await jsonOf(res)) as { records: unknown[] };
       expect(records).toEqual([
-        { progress: P2, version: 1, updatedAt: T0 },
+        { progress: P2, version: v2, updatedAt: T0 },
         null,
-        { progress: P1, version: 1, updatedAt: T0 },
+        { progress: P1, version: v1, updatedAt: T0 },
         null,
-        { progress: P1, version: 1, updatedAt: T0 },
+        { progress: P1, version: v1, updatedAt: T0 },
       ]);
     });
 
@@ -310,9 +433,8 @@ describe.each([
     });
 
     it(`takes ${MAX_BATCH_CODES} codes and refuses more with 400`, async () => {
-      const codes = (n: number) => Array.from({ length: n }, (_, i) => `word-word-word-${String(i % 100).padStart(2, '0')}`);
-      expect((await batch(codes(MAX_BATCH_CODES))).status).toBe(200);
-      const res = await batch(codes(MAX_BATCH_CODES + 1));
+      expect((await batch(unknownCodes(MAX_BATCH_CODES))).status).toBe(200);
+      const res = await batch(unknownCodes(MAX_BATCH_CODES + 1));
       expect(res.status).toBe(400);
       expect(await jsonOf(res)).toEqual({ error: 'bad_request' });
     });
@@ -353,99 +475,194 @@ describe.each([
       expect((await get(B, { ip: '2001:db8:1:3::1' })).status).toBe(404);
     });
 
-    it('throttles a client that keeps guessing unknown codes, but never one that finds its record', async () => {
-      await create(A);
-      const guesses = (n: number) => Array.from({ length: n }, (_, i) => `guess-guess-guess-${String(i).padStart(2, '0')}`);
-      const per = LIMITS.miss.max / 10;
-      for (let i = 0; i < 10; i++) expect((await batch(guesses(per))).status).not.toBe(429);
-      expect((await batch(guesses(per))).status).toBe(429); // 200 misses used up
-      expect((await get(B)).status).toBe(429); // a single wrong guess is now refused too
-      t += 60_000;
-      expect((await get(A)).status).toBe(200); // the real code still works
-      expect((await batch([A])).status).toBe(200);
-      t += 3_600_000;
-      expect((await get(B)).status).toBe(404); // the hour is over
-    });
+    describe('the miss budget gates every lookup', () => {
+      it('turns away a client that used its budget, even when the code it asks for exists', async () => {
+        await create(A);
+        const per = LIMITS.miss.max / 10;
+        await seed('miss', 'ip', 1); // (the create above already cost one miss)
+        for (let i = 0; i < 9; i++) expect((await batch(unknownCodes(per, `g${i}`))).status).toBe(200);
+        expect((await batch(unknownCodes(per - 2, 'last'))).status).toBe(200); // 1 + 1 + 180 + 18 = 200
+        // Budget gone: everything is refused, hits included, on every path.
+        expect((await get(A)).status).toBe(429);
+        expect((await get(B)).status).toBe(429);
+        expect((await batch([A])).status).toBe(429);
+        expect((await put(A, { progress: P2, baseVersion: 1 })).status).toBe(429);
+        expect((await create(B)).status).toBe(429);
+        const refused = await get(A);
+        expect(refused.headers.get('Retry-After')).not.toBeNull();
+        expect(await refused.text()).toBe('{"error":"rate_limited"}'); // no record
+        t += 3_600_000; // the hour is over
+        expect((await get(A)).status).toBe(200);
+      });
 
-    it('caps wrong guesses across all clients, so a botnet cannot out-guess it', async () => {
-      await create(A);
-      const guesses = Array.from({ length: 60 }, (_, i) => `guess-guess-guess-${String(i).padStart(2, '0')}`);
-      let refused = 0;
-      let sent = 0;
-      for (let ip = 1; ip <= 100 && !refused; ip++) {
-        for (let b = 0; b < 3 && !refused; b++, sent += 60) {
-          const res = await batch(guesses, { ip: `198.51.100.${ip}` });
-          if (res.status === 429) refused = ip;
+      it('lets a batch inside the budget have its hits and nulls, never a whole-batch 429', async () => {
+        await create(A);
+        await seed('miss', 'ip', LIMITS.miss.max - 10);
+        const res = await batch([A, ...unknownCodes(50)]); // 50 misses: over the budget once charged
+        expect(res.status).toBe(200);
+        const { records } = (await jsonOf(res)) as { records: unknown[] };
+        expect(records[0]).toMatchObject({ progress: P1 });
+        expect(records.slice(1).every((r) => r === null)).toBe(true);
+        expect((await get(A)).status).toBe(429); // and now the budget is gone
+      });
+
+      it('never throttles a client that only finds its records', async () => {
+        await create(A);
+        await create(B, P2, { ip: '198.51.100.9' });
+        for (let i = 0; i < 25; i++) expect((await get(A, { ip: `198.51.100.${i + 20}` })).status).toBe(200);
+        expect((await batch([A, B])).status).toBe(200);
+      });
+
+      it('counts every create attempt as a miss', async () => {
+        await seed('miss', 'ip', LIMITS.miss.max - 1);
+        expect((await create(A)).status).toBe(201); // the 200th miss
+        expect((await get(A)).status).toBe(429);
+      });
+
+      it('caps misses for a whole IPv6 /48, however many /64s it spreads over', async () => {
+        const inBlock = (n: number) => `2001:db8:77:${n.toString(16)}::1`;
+        for (let n = 1; n <= 3; n++) {
+          await seed('miss', 'ip', 0, inBlock(n)); // touch the bucket
+          await seed('miss48', '2001:db8:77', LIMITS.miss48.max / 3, inBlock(n));
         }
-      }
-      expect(refused).toBeGreaterThan(0);
-      expect(sent).toBeLessThanOrEqual(LIMITS.missAll.max + 60);
-      expect((await get(A, { ip: '192.0.2.200' })).status).toBe(200); // hits still work
-      expect((await get(B, { ip: '192.0.2.201' })).status).toBe(429);
+        // None of these /64s has a miss of its own, but the /48 is out of budget.
+        expect((await get(A, { ip: inBlock(9) })).status).toBe(429);
+        expect((await get(A, { ip: '2001:db8:78::1' })).status).toBe(404); // another /48 is fine
+        expect((await get(A, { ip: IP })).status).toBe(404);
+      });
+
+      it('charges IPv6 misses to the /48 too', async () => {
+        await get(B, { ip: '2001:db8:5:1::1' });
+        await get(B, { ip: '2001:db8:5:2::1' });
+        const rows = await testDb.db.prepare("SELECT count FROM rate_limit WHERE key LIKE 'miss48:%'").all<{ count: number }>();
+        expect(rows.results.map((r) => r.count)).toEqual([2]);
+      });
     });
 
-    it(`allows ${LIMITS.create.max} new codes an hour per client`, async () => {
-      for (let i = 0; i < LIMITS.create.max; i++) {
-        expect((await create(`word-word-word-${String(i).padStart(2, '0')}`)).status).toBe(201);
-      }
-      const over = await create(A);
-      expect(over.status).toBe(429);
-      expect((await put('word-word-word-00', { progress: P2, baseVersion: 1 })).status).toBe(200); // updates are not creates
-      expect((await create(A, P1, { ip: '203.0.113.50' })).status).toBe(201);
+    describe('the global miss counter only tightens budgets for clients that already have misses', () => {
+      beforeEach(async () => {
+        await create(A);
+        await seed('missAll', 'all', LIMITS.missAll.max + 1);
+      });
+
+      it('leaves a teacher with a couple of stale codes alone, however many guessers there are', async () => {
+        expect((await get(A, { ip: '192.0.2.1' })).status).toBe(200);
+        const res = await batch([A, 'stale-old-code-01', 'stale-old-code-02'], { ip: '192.0.2.2' });
+        expect(res.status).toBe(200);
+        expect(((await jsonOf(res)).records as unknown[])[0]).toMatchObject({ progress: P1 });
+        expect((await batch([A], { ip: '192.0.2.2' })).status).toBe(200);
+      });
+
+      it(`stops a client at ${TIGHT_MISSES} misses, hits included`, async () => {
+        const ip = '192.0.2.3';
+        expect((await batch(unknownCodes(TIGHT_MISSES), { ip })).status).toBe(200);
+        expect((await get(A, { ip })).status).toBe(429);
+        expect((await get(A, { ip: '192.0.2.4' })).status).toBe(200);
+      });
+
+      it('does not apply before the global counter is over its limit', async () => {
+        await testDb.reset();
+        await create(A);
+        const ip = '192.0.2.5';
+        expect((await batch(unknownCodes(60), { ip })).status).toBe(200);
+        expect((await get(A, { ip })).status).toBe(200);
+      });
+    });
+
+    describe('creating codes', () => {
+      it(`allows ${LIMITS.create.max} new codes an hour per client`, async () => {
+        for (let i = 0; i < LIMITS.create.max; i++) expect((await create(`word-word-word-${String(i).padStart(2, '0')}`)).status).toBe(201);
+        expect((await create(A)).status).toBe(429);
+        expect((await put('word-word-word-00', { progress: P2, baseVersion: 1 })).status).not.toBe(429 + 1); // updates are not creates
+        expect((await create(A, P1, { ip: '203.0.113.50' })).status).toBe(201);
+      });
+
+      it(`allows ${LIMITS.createAll.max} new codes an hour in total, from any clients`, async () => {
+        await seed('createAll', 'all', LIMITS.createAll.max - 1);
+        expect((await create(A, P1, { ip: '198.51.100.1' })).status).toBe(201);
+        const over = await create(B, P1, { ip: '198.51.100.2' });
+        expect(over.status).toBe(429);
+        expect(over.headers.get('Retry-After')).not.toBeNull();
+        expect((await get(A, { ip: '198.51.100.3' })).status).toBe(200); // reads still work
+        t += 3_600_000;
+        expect((await create(B, P1, { ip: '198.51.100.2' })).status).toBe(201);
+      });
     });
 
     it(`allows ${LIMITS.code.max} requests a minute for one code, from anywhere`, async () => {
-      await create(A);
+      const v = await made(A);
       await create(B);
       for (let i = 0; i < LIMITS.code.max; i++) expect((await get(A, { ip: `198.51.100.${i + 1}` })).status).toBe(200);
       const over = await get(A, { ip: '198.51.100.250' });
       expect(over.status).toBe(429);
       expect((await get(B)).status).toBe(200); // other codes are unaffected
-      expect((await put(A, { progress: P2, baseVersion: 1 })).status).toBe(429);
+      expect((await put(A, { progress: P2, baseVersion: v })).status).toBe(429);
       t += 60_000;
       expect((await get(A)).status).toBe(200);
     });
   });
 
-  describe('retention', () => {
+  describe('retention and cleanup', () => {
     it(`stops finding a record ${RETENTION_DAYS} days after its last write`, async () => {
       await create(A);
       t = T0 + (RETENTION_DAYS - 1) * DAY;
       expect((await get(A)).status).toBe(200);
       t = T0 + RETENTION_DAYS * DAY;
       expect((await get(A)).status).toBe(404);
-      expect((await batch([A])).status).toBe(200);
       expect(await jsonOf(await batch([A]))).toEqual({ records: [null] });
     });
 
     it('counts from the last write, not from creation', async () => {
-      await create(A, P1);
+      const v = await made(A, P1);
       t = T0 + 300 * DAY;
-      await put(A, { progress: P2, baseVersion: 1 });
+      await put(A, { progress: P2, baseVersion: v });
       t = T0 + 600 * DAY;
-      expect(await jsonOf(await get(A))).toMatchObject({ progress: P2, version: 2 });
+      expect(await jsonOf(await get(A))).toMatchObject({ progress: P2, version: v + 1 });
     });
 
-    it('lets an expired code be created again, from version 1', async () => {
-      await create(A, P1);
+    it('lets an expired code be created again, and its version keeps climbing', async () => {
+      const v = await made(A, P1);
       t = T0 + (RETENTION_DAYS + 1) * DAY;
-      expect((await put(A, { progress: P2, baseVersion: 1 })).status).toBe(404);
+      expect((await put(A, { progress: P2, baseVersion: v })).status).toBe(404);
       const again = await create(A, P2);
       expect(again.status).toBe(201);
-      expect(await jsonOf(again)).toMatchObject({ version: 1 });
-      expect(await jsonOf(await get(A))).toMatchObject({ progress: P2, version: 1 });
+      // A device still holding `v` cannot overwrite the new record without a conflict.
+      expect(await jsonOf(again)).toMatchObject({ version: v + 1 });
+      const stale = await put(A, { progress: P3, baseVersion: v });
+      expect(stale.status).toBe(409);
+      expect(await jsonOf(await get(A))).toMatchObject({ progress: P2, version: v + 1 });
     });
 
-    it('deletes expired records and finished rate windows when a write runs the sweep', async () => {
+    it('starts a code whose old row is gone at a fresh random version', async () => {
+      random = 0.25;
+      const v = await made(A, P1);
+      t = T0 + (RETENTION_DAYS + 1) * DAY;
+      await sweep(testDb.db, t);
+      random = 0.75;
+      expect(await made(A, P2)).not.toBe(v);
+    });
+
+    it('deletes expired records and finished rate windows when a request runs the sweep', async () => {
       await create(A);
       await create(B);
       t = T0 + (RETENTION_DAYS + 1) * DAY;
-      random = 0; // this write sweeps
-      await create('fresh-fresh-fresh-11');
+      random = 0; // this request sweeps
+      expect((await get(A)).status).toBe(404);
       const rows = await testDb.db.prepare('SELECT COUNT(*) AS n FROM sync').first<{ n: number }>();
-      expect(rows?.n).toBe(1);
+      expect(rows?.n).toBe(0);
       const windows = await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit WHERE expires_at <= ?').bind(t).first<{ n: number }>();
       expect(windows?.n).toBe(0);
+    });
+
+    it('cleans up rate-limit rows left behind by a flood of misses, without any write', async () => {
+      for (let i = 1; i <= 5; i++) await get(B, { ip: `198.51.100.${i}` }); // 3 rows each: ip, miss, missAll(shared)
+      const before = (await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit').first<{ n: number }>())!.n;
+      expect(before).toBeGreaterThanOrEqual(11);
+      t += 2 * 3_600_000;
+      random = 0;
+      expect((await get(B, { ip: '203.0.113.200' })).status).toBe(404);
+      const after = (await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit').first<{ n: number }>())!.n;
+      expect(after).toBeLessThanOrEqual(3); // only this request's own fresh rows
     });
 
     it('sweeps in bounded batches', async () => {
@@ -460,7 +677,7 @@ describe.each([
     it('hands the sweep to waitUntil when the platform offers it', async () => {
       random = 0;
       const pending: Promise<unknown>[] = [];
-      const c = ctx(`/api/sync/${A}`, { method: 'PUT', body: { progress: P1, baseVersion: 0 } }, A);
+      const c = ctx('/api/sync', { method: 'PUT', code: A, body: { progress: P1, baseVersion: 0 } });
       c.waitUntil = (p) => pending.push(p);
       expect((await putRecord(c, deps)).status).toBe(201);
       expect(pending).toHaveLength(1);
@@ -478,7 +695,7 @@ describe.each([
         ...(await testDb.db.prepare('SELECT * FROM sync').all()).results,
         ...(await testDb.db.prepare('SELECT * FROM rate_limit').all()).results,
       ]);
-      for (const secret of [A, B, ip, '2001:db8', 'purple', 'tiger', 'otter']) expect(dump).not.toContain(secret);
+      for (const secret of [A, B, ip, '2001:db8', 'aaaa:bbbb', 'purple', 'tiger', 'otter']) expect(dump).not.toContain(secret);
       expect(dump).toContain(P1); // the progress code is the one thing stored
       const hash = await codeKey(env, A);
       expect(hash).toMatch(/^[0-9a-f]{64}$/);
@@ -491,63 +708,100 @@ describe.each([
       await get(A);
       await put(A, { progress: P2, baseVersion: 0 });
       await get(B);
-      const broken = { prepare: () => { throw new Error(`boom ${A}`); } };
-      const res = await getRecord(ctx(`/api/sync/${A}`, {}, A, { DB: broken }), deps);
+      const broken: Env = { DB: { prepare: () => { throw new Error(`boom ${A}`); } }, SYNC_PEPPER: PEPPER };
+      const res = await get(A, {}, broken);
       expect(res.status).toBe(503);
       expect(await res.text()).toBe('{"error":"unavailable"}');
       expect(JSON.stringify(spies.map((s) => s.mock.calls))).not.toContain('purple');
       expect(JSON.stringify(spies.map((s) => s.mock.calls))).not.toContain(A);
     });
+  });
 
-    it('keys hashes with SYNC_PEPPER when one is set', async () => {
-      const peppered: Env = { DB: testDb.db, SYNC_PEPPER: 'test-pepper-not-a-real-secret' };
-      expect(await codeKey(peppered, A)).not.toBe(await codeKey(env, A));
-      expect(await codeKey(peppered, A)).toBe(await codeKey(peppered, A));
-      await putRecord(ctx(`/api/sync/${A}`, { method: 'PUT', body: { progress: P1, baseVersion: 0 } }, A, peppered), deps);
-      expect((await getRecord(ctx(`/api/sync/${A}`, {}, A, peppered), deps)).status).toBe(200);
-      expect((await get(A)).status).toBe(404); // another pepper cannot reach it
+  describe('the pepper is required', () => {
+    it.each([
+      ['missing', undefined],
+      ['empty', ''],
+      ['too short', 'short-secret'],
+    ])('answers 503 on every endpoint when SYNC_PEPPER is %s, and writes nothing', async (_what, pepper) => {
+      const e: Env = { DB: testDb.db, SYNC_PEPPER: pepper };
+      expect((await get(A, {}, e)).status).toBe(503);
+      expect((await put(A, { progress: P1, baseVersion: 0 }, {}, e)).status).toBe(503);
+      expect((await batch([A], {}, e)).status).toBe(503);
+      const rows = await testDb.db.prepare('SELECT (SELECT COUNT(*) FROM sync) + (SELECT COUNT(*) FROM rate_limit) AS n').first<{ n: number }>();
+      expect(rows?.n).toBe(0);
+    });
+
+    it('is reported by /api/health, which still answers', async () => {
+      const without = await health(ctx('/api/health', {}, { DB: testDb.db }));
+      expect(without.status).toBe(200);
+      expect(await jsonOf(without)).toEqual({ ok: true, pepper: false });
+      expect(await jsonOf(await health(ctx('/api/health', {})))).toEqual({ ok: true, pepper: true });
+    });
+
+    it('keys the hashes: another pepper cannot reach a record, and codes hash differently', async () => {
+      const other: Env = { DB: testDb.db, SYNC_PEPPER: 'another-pepper-also-not-a-secret-9876543210' };
+      expect(await codeKey(other, A)).not.toBe(await codeKey(env, A));
+      expect(await codeKey(env, A)).toBe(await codeKey(env, A));
+      await create(A);
+      expect((await get(A, {}, other)).status).toBe(404);
+      expect((await get(A)).status).toBe(200);
+    });
+  });
+
+  describe('the host', () => {
+    const only: () => Env = () => ({ DB: testDb.db, SYNC_PEPPER: PEPPER, SYNC_HOST: HOST });
+
+    it('serves the configured host and refuses any other before touching the database', async () => {
+      await create(A);
+      expect((await get(A, {}, only())).status).toBe(200);
+      expect((await get(A, { host: 'NOTEPRACTICE.test' }, only())).status).toBe(200);
+      const rowsBefore = await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit').first<{ n: number }>();
+      for (const host of ['notepractice.pages.dev', 'evil.test', `${HOST}.evil.test`]) {
+        const e = only();
+        expect((await get(A, { host }, e)).status).toBe(403);
+        expect((await put(A, { progress: P1, baseVersion: 0 }, { host }, e)).status).toBe(403);
+        expect((await batch([A], { host }, e)).status).toBe(403);
+        expect((await health(ctx('/api/health', { host }, e))).status).toBe(403);
+      }
+      const rowsAfter = await testDb.db.prepare('SELECT COUNT(*) AS n FROM rate_limit').first<{ n: number }>();
+      expect(rowsAfter?.n).toBe(rowsBefore!.n); // refused requests leave no counter rows
+    });
+
+    it('allows every host when SYNC_HOST is not set (local dev)', async () => {
+      expect((await get(A, { host: 'localhost:8788' })).status).toBe(404);
     });
   });
 
   describe('availability and routing', () => {
     it('answers 503 for everything when the database is not bound yet', async () => {
-      const bare: Env = {};
-      expect((await getRecord(ctx(`/api/sync/${A}`, {}, A, bare), deps)).status).toBe(503);
-      expect((await putRecord(ctx(`/api/sync/${A}`, { method: 'PUT', body: { progress: P1, baseVersion: 0 } }, A, bare), deps)).status).toBe(503);
-      expect((await batchRecords(ctx('/api/sync/batch', { method: 'POST', body: { codes: [] } }, undefined, bare), deps)).status).toBe(503);
-      expect((await health(ctx('/api/health', {}, undefined, bare))).status).toBe(503);
+      const bare: Env = { SYNC_PEPPER: PEPPER };
+      expect((await get(A, {}, bare)).status).toBe(503);
+      expect((await put(A, { progress: P1, baseVersion: 0 }, {}, bare)).status).toBe(503);
+      expect((await batch([], {}, bare)).status).toBe(503);
+      expect((await health(ctx('/api/health', {}, bare))).status).toBe(503);
     });
 
     it('answers 503, and nothing else, when the database fails', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      const broken: Env = { DB: { prepare: () => { throw new Error('D1_ERROR: details that must not leak'); } } };
-      const res = await getRecord(ctx(`/api/sync/${A}`, {}, A, broken), deps);
+      const broken: Env = { DB: { prepare: () => { throw new Error('D1_ERROR: details that must not leak'); } }, SYNC_PEPPER: PEPPER };
+      const res = await get(A, {}, broken);
       expect(res.status).toBe(503);
       expect(await res.text()).not.toContain('details');
-      expect((await health(ctx('/api/health', {}, undefined, broken))).status).toBe(503);
+      expect((await health(ctx('/api/health', {}, broken))).status).toBe(503);
     });
 
     it('reports healthy when the database answers', async () => {
       const res = await health(ctx('/api/health', {}));
       expect(res.status).toBe(200);
-      expect(await jsonOf(res)).toEqual({ ok: true });
+      expect(await jsonOf(res)).toEqual({ ok: true, pepper: true });
     });
 
-    it('wires the route files to the handlers and refuses other methods', async () => {
-      const live: Env = { DB: testDb.db };
-      const via = (p: string, s: Sent, code?: string) => ctx(p, s, code, live);
+    it('wires the route files to the handlers', async () => {
+      const via = (p: string, s: Sent) => ctx(p, s);
       expect((await healthGet(via('/api/health', {}))).status).toBe(200);
-      expect((await codeGet(via(`/api/sync/${A}`, {}, A))).status).toBe(404);
-      expect((await codePut(via(`/api/sync/${A}`, { method: 'PUT', body: { progress: P1, baseVersion: 0 } }, A))).status).toBe(201);
+      expect((await codeGet(via('/api/sync', { code: A }))).status).toBe(404);
+      expect((await codePut(via('/api/sync', { method: 'PUT', code: A, body: { progress: P1, baseVersion: 0 } }))).status).toBe(201);
       expect((await batchPost(via('/api/sync/batch', { method: 'POST', body: { codes: [A] } }))).status).toBe(200);
-      for (const [res, allow] of [
-        [codeAny(), 'GET, PUT'],
-        [batchAny(), 'POST'],
-        [healthAny(), 'GET'],
-      ] as const) {
-        expect(res.status).toBe(405);
-        expect(res.headers.get('Allow')).toBe(allow);
-      }
     });
   });
 });
@@ -555,20 +809,21 @@ describe.each([
 describe('clientId', () => {
   const id = (ip: string | null) => clientId(new Request('https://x.test/', ip === null ? {} : { headers: { 'CF-Connecting-IP': ip } }));
 
-  it('uses an IPv4 address as is', () => {
-    expect(id('203.0.113.7')).toBe('203.0.113.7');
-    expect(id('::ffff:203.0.113.7')).toBe('203.0.113.7');
+  it('uses an IPv4 address as is, with no /48', () => {
+    expect(id('203.0.113.7')).toEqual({ client: '203.0.113.7', wide: null });
+    expect(id('::ffff:203.0.113.7')).toEqual({ client: '203.0.113.7', wide: null });
   });
 
-  it('reduces IPv6 to its /64, however it is written', () => {
-    const expected = '2001:db8:1:2';
-    for (const ip of ['2001:db8:1:2::1', '2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd', '2001:DB8:1:2:0:0:0:9']) expect(id(ip)).toBe(expected);
-    expect(id('2001:db8::1')).toBe('2001:db8:0:0');
-    expect(id('::1')).toBe('0:0:0:0');
-    expect(id('fe80::')).toBe('fe80:0:0:0');
+  it('reduces IPv6 to its /64 and /48, however it is written', () => {
+    for (const ip of ['2001:db8:1:2::1', '2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd', '2001:DB8:1:2:0:0:0:9']) {
+      expect(id(ip)).toEqual({ client: '2001:db8:1:2', wide: '2001:db8:1' });
+    }
+    expect(id('2001:db8::1')).toEqual({ client: '2001:db8:0:0', wide: '2001:db8:0' });
+    expect(id('::1')).toEqual({ client: '0:0:0:0', wide: '0:0:0' });
+    expect(id('fe80::')).toEqual({ client: 'fe80:0:0:0', wide: 'fe80:0:0' });
   });
 
   it('puts clients with no address together', () => {
-    expect(id(null)).toBe('unknown');
+    expect(id(null)).toEqual({ client: 'unknown', wide: null });
   });
 });

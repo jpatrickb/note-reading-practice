@@ -1,22 +1,34 @@
 // The sync API's wire format, shared by the Pages Functions (functions/api/**) and the client
 // (#41). Pure: no I/O. Design: docs/design.md §6.
 //
-//   GET  /api/sync/<code>   → 200 SyncRecord | 404
-//   PUT  /api/sync/<code>   { progress, baseVersion } → 201/200 PutResponse | 409 ConflictResponse
+//   GET  /api/sync          → 200 SyncRecord | 404            (sync code in the X-Sync-Code header)
+//   PUT  /api/sync          { progress, baseVersion } → 201/200 PutResponse | 409 | 404  (same header)
 //   POST /api/sync/batch    { codes } → 200 { records: (SyncRecord | null)[] } (same order as `codes`)
-//   GET  /api/health        → 200 { ok: true }
+//   GET  /api/health        → 200 { ok: true, pepper: boolean }
 //
-// The only stored payload is a progress code (the v3 string from codec.ts). The sync code is the
-// only credential: anyone who has it can read and replace that one record, so it is a secret.
+// The only stored payload is a progress code (the v3 string codec.ts writes). The sync code is the
+// only credential: anyone who has it can read and replace that one record, so it is a secret. It
+// travels in a header (or, for the teacher page, a POST body), never in a URL: URLs are what
+// Cloudflare's logs, WAF events and tail tools record. The custom header also means a cross-site
+// page cannot make a browser call this API (it would need a preflight, which is never answered).
+
+/** The request header that carries the sync code on GET and PUT /api/sync. */
+export const SYNC_CODE_HEADER = 'X-Sync-Code';
 
 /**
- * A sync code: three lowercase words and two digits, e.g. `purple-tiger-river-42`. The word list
- * lives with the client; the server checks only the shape, so a list change never needs a deploy.
+ * A sync code: three to five lowercase words and two digits, e.g. `purple-tiger-river-42`. Today's
+ * client makes three words; the server already takes up to five, so lengthening codes later (more
+ * entropy) needs no server deploy. The word list lives with the client: the server checks only the
+ * shape.
  */
-export const SYNC_CODE_PATTERN = /^[a-z]{2,12}-[a-z]{2,12}-[a-z]{2,12}-[0-9]{2}$/;
+export const SYNC_CODE_PATTERN = /^[a-z]{2,12}(?:-[a-z]{2,12}){2,4}-[0-9]{2}$/;
 
-/** Longest progress code accepted (the code budget is 1,800 characters, D166; this leaves 4x headroom). */
-export const MAX_PROGRESS_CHARS = 8192;
+/**
+ * Longest progress code accepted. A fully played profile fits the 2,000-character code budget
+ * (D166 and the budget test in tests/codec-v3.test.ts), so this is 1.8x that: room for new modes,
+ * and little room to stuff anything else into a record.
+ */
+export const MAX_PROGRESS_CHARS = 3600;
 
 /** Most sync codes one batch request may ask about (the teacher page). */
 export const MAX_BATCH_CODES = 60;
@@ -24,7 +36,7 @@ export const MAX_BATCH_CODES = 60;
 /** Records not written to for this long are gone (decision #11); a read of one stops finding it. */
 export const RETENTION_DAYS = 400;
 
-/** What a stored record looks like to a client. `version` starts at 1 and goes up by 1 on every write. */
+/** What a stored record looks like to a client. `version` is opaque: it goes up by 1 on every write, and a new record starts at a random number. */
 export interface SyncRecord {
   progress: string;
   version: number;
@@ -38,16 +50,19 @@ export interface PutRequest {
   baseVersion: number;
 }
 
-/** PUT success: 201 when it created the record, 200 when it replaced one. */
+/** PUT success: 201 when it created the record, 200 when it replaced one (or the same write was retried). */
 export interface PutResponse {
   version: number;
   updatedAt: number;
 }
 
-/** PUT with a stale `baseVersion`: pull this, merge, and PUT again with `current.version`. */
+/**
+ * PUT with a stale `baseVersion`: pull this, merge, and PUT again with `current.version`. A create
+ * (`baseVersion: 0`) that finds the code taken gets no `current`: GET it first.
+ */
 export interface ConflictResponse {
   error: 'conflict';
-  current: SyncRecord;
+  current?: SyncRecord;
 }
 
 export interface BatchRequest {
@@ -72,6 +87,7 @@ export type SyncErrorCode =
   | 'unsupported_media_type'
   | 'method_not_allowed'
   | 'rate_limited'
+  | 'forbidden'
   | 'unavailable';
 
 export interface ErrorResponse {
@@ -79,7 +95,7 @@ export interface ErrorResponse {
 }
 
 export function isSyncCode(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 64 && SYNC_CODE_PATTERN.test(value);
+  return typeof value === 'string' && value.length <= 80 && SYNC_CODE_PATTERN.test(value);
 }
 
 /** Cheap shape check for a progress code: a base64url string of a sane length. The server also decodes it. */

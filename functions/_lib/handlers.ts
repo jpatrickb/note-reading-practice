@@ -1,16 +1,20 @@
 // The sync API (see src/core/syncProtocol.ts for the wire format and docs/design.md §6 for the
-// threat model). Route files in functions/api/** are one-line wrappers around these.
+// design). Route files in functions/api/** are one-line wrappers around these.
 //
 // Rules every handler follows:
-//   - The sync code is a bearer secret: never logged, never in an error body, and looked up only by
-//     its keyed hash. Unknown and malformed codes get the same 404 after the same work.
-//   - Nothing but the progress code, a version and a timestamp is stored.
+//   - The sync code is a bearer secret: sent in a header (never the URL), never logged, never in an
+//     error body, and looked up only by its keyed hash. Unknown and malformed codes get the same
+//     404 after the same work.
+//   - Nothing but the progress code, a version and a timestamp is stored, and the progress code
+//     must be exactly what this build's encoder writes (no stuffing).
+//   - Before any lookup the client's miss budget is checked: out of budget means 429 for everything.
 //   - Failures from storage become a bare 503; details never reach the client or the logs.
 
-import { decodeProfileSections } from '../../src/core/codec.ts';
+import { decodeProfileSections, encodeProfile } from '../../src/core/codec.ts';
 import {
   MAX_BATCH_CODES,
   MAX_PROGRESS_CHARS,
+  SYNC_CODE_HEADER,
   isProgressShape,
   isSyncCode,
   type BatchResponse,
@@ -20,43 +24,59 @@ import {
 } from '../../src/core/syncProtocol.ts';
 import type { Ctx, D1Like, Deps, Env } from './env.ts';
 import { fail, json, readJson } from './http.ts';
-import { clientId, codeKey } from './keys.ts';
-import { hit } from './rateLimit.ts';
+import { type Client, clientId, codeKey, hasPepper } from './keys.ts';
+import { chargeMisses, hit, missBudget } from './rateLimit.ts';
 import * as store from './store.ts';
 
-/** A progress code is at most 8,192 characters; with the JSON around it this is a generous cap on the body. */
+/** A progress code is at most 3,600 characters; with the JSON around it this is a generous cap on the body. */
 const MAX_PUT_BYTES = MAX_PROGRESS_CHARS + 512;
-/** 60 codes of at most 64 characters each, plus JSON. */
+/** 60 codes of at most 80 characters each, plus JSON. */
 const MAX_BATCH_BYTES = 8 * 1024;
-/** Roughly one write in this many also runs the retention sweep (Pages Functions have no cron). */
+/** Roughly one request in this many also runs the cleanup sweep (Pages Functions have no cron). */
 const SWEEP_ODDS = 1 / 50;
+/** How much longer than its canonical re-encoding a progress code may be (base64 padding, nothing more). */
+const CANONICAL_SLACK = 16;
 
 const limited = (seconds: number): Response => fail('rate_limited', { 'Retry-After': String(seconds) });
 
-type Run = (db: D1Like, env: Env, client: string) => Promise<Response>;
+type Run = (db: D1Like, env: Env, who: Client) => Promise<Response>;
 
-/** Everything shared: the binding exists, the client is under its request limit, storage errors become 503. */
+/** The request is for the host this API serves (always true when SYNC_HOST is unset). */
+function rightHost(ctx: Ctx): boolean {
+  const host = ctx.env.SYNC_HOST;
+  return !host || new URL(ctx.request.url).host.toLowerCase() === host.toLowerCase();
+}
+
+/**
+ * Everything shared: the host is right, the pepper and database binding exist, the client is under
+ * its request limit and its miss budget, and storage errors become 503. Cleanup runs after.
+ */
 async function guarded(ctx: Ctx, deps: Deps, run: Run): Promise<Response> {
+  if (!rightHost(ctx)) return fail('forbidden');
   const db = ctx.env.DB;
-  if (!db) return fail('unavailable');
+  if (!db || !hasPepper(ctx.env)) return fail('unavailable');
   try {
-    const client = clientId(ctx.request);
-    const wait = await hit(db, ctx.env, deps.now(), 'ip', client);
+    const who = clientId(ctx.request);
+    const wait = await hit(db, ctx.env, deps.now(), 'ip', who.client);
     if (wait !== null) return limited(wait);
-    return await run(db, ctx.env, client);
+    const budget = await missBudget(db, ctx.env, deps.now(), who);
+    if (budget !== null) return limited(budget);
+    const response = await run(db, ctx.env, who);
+    await sweepSometimes(ctx, deps, db);
+    return response;
   } catch {
     console.error('sync: storage error'); // deliberately nothing more: no codes, no details
     return fail('unavailable');
   }
 }
 
-/** Counts `cost` lookups of unknown codes against this client and everyone; 429 when over, else 404. */
-async function missed(db: D1Like, env: Env, deps: Deps, client: string, cost = 1): Promise<Response> {
-  const mine = await hit(db, env, deps.now(), 'miss', client, cost);
-  const all = mine === null ? await hit(db, env, deps.now(), 'missAll', 'all', cost) : mine;
-  return all === null ? fail('not_found') : limited(all);
+/** A lookup found nothing: count it against the client's miss budget and answer 404. */
+async function missed(db: D1Like, env: Env, deps: Deps, who: Client, cost = 1): Promise<Response> {
+  await chargeMisses(db, env, deps.now(), who, cost);
+  return fail('not_found');
 }
 
+/** Expired records and finished rate-limit windows are deleted on about 1 request in 50. */
 function sweepSometimes(ctx: Ctx, deps: Deps, db: D1Like): Promise<void> | undefined {
   if (deps.random() >= SWEEP_ODDS) return undefined;
   const sweep = store.sweep(db, deps.now()).catch(() => undefined);
@@ -67,26 +87,29 @@ function sweepSometimes(ctx: Ctx, deps: Deps, db: D1Like): Promise<void> | undef
   return sweep;
 }
 
-const codeParam = (ctx: Ctx): string => (typeof ctx.params.code === 'string' ? ctx.params.code : '');
+/** The sync code header, or null when the request has none (it is then not from our client). */
+const codeHeader = (ctx: Ctx): string | null => ctx.request.headers.get(SYNC_CODE_HEADER);
 
 export function getRecord(ctx: Ctx, deps: Deps): Promise<Response> {
-  return guarded(ctx, deps, async (db, env, client) => {
-    const code = codeParam(ctx);
+  const code = codeHeader(ctx);
+  if (code === null) return Promise.resolve(fail('bad_request'));
+  return guarded(ctx, deps, async (db, env, who) => {
     // A malformed code takes the same path as an unknown one: same lookup, same 404.
     const record = await store.find(db, await codeKey(env, code), deps.now());
-    if (!record || !isSyncCode(code)) return missed(db, env, deps, client);
+    if (!record || !isSyncCode(code)) return missed(db, env, deps, who);
     const wait = await hit(db, env, deps.now(), 'code', code);
     return wait === null ? json(record) : limited(wait);
   });
 }
 
 export function putRecord(ctx: Ctx, deps: Deps): Promise<Response> {
-  return guarded(ctx, deps, async (db, env, client) => {
-    const code = codeParam(ctx);
+  const code = codeHeader(ctx);
+  if (code === null) return Promise.resolve(fail('bad_request'));
+  return guarded(ctx, deps, async (db, env, who) => {
     const hash = await codeKey(env, code);
     if (!isSyncCode(code)) {
       await store.find(db, hash, deps.now()); // keep the work (and so the timing) the same as for an unknown code
-      return missed(db, env, deps, client);
+      return missed(db, env, deps, who);
     }
 
     const body = await readJson(ctx.request, MAX_PUT_BYTES);
@@ -95,41 +118,44 @@ export function putRecord(ctx: Ctx, deps: Deps): Promise<Response> {
     if (parsed instanceof Response) return parsed;
     const { progress, baseVersion } = parsed;
 
-    if (baseVersion === 0) {
-      const wait = await hit(db, env, deps.now(), 'create', client);
-      if (wait !== null) return limited(wait);
-      const made = await store.create(db, hash, progress, deps.now());
-      if (made) {
-        await sweepSometimes(ctx, deps, db);
-        return json(made satisfies PutResponse, 201);
-      }
-      return conflict(db, hash, progress, deps);
-    }
+    if (baseVersion === 0) return createRecord(db, env, deps, who, hash, progress);
 
     const existing = await store.find(db, hash, deps.now());
-    if (!existing) return missed(db, env, deps, client);
+    if (!existing) return missed(db, env, deps, who);
     const wait = await hit(db, env, deps.now(), 'code', code);
     if (wait !== null) return limited(wait);
     const updated = await store.update(db, hash, progress, baseVersion, deps.now());
-    if (updated) {
-      await sweepSometimes(ctx, deps, db);
-      return json(updated satisfies PutResponse);
-    }
-    return conflict(db, hash, progress, deps);
+    if (updated) return json(updated satisfies PutResponse);
+    // Not at the version the client built on: hand the record over so the client can merge. The
+    // caller has already proven it holds the code (the lookup above found it).
+    const current = await store.find(db, hash, deps.now());
+    if (!current) return fail('not_found'); // it expired between the write and now
+    if (current.progress === progress) return json({ version: current.version, updatedAt: current.updatedAt } satisfies PutResponse);
+    return json({ error: 'conflict', current } satisfies ConflictResponse, 409);
   });
 }
 
-/** The stored record is not at the version the client built on: hand it over so the client can merge. */
-async function conflict(db: D1Like, hash: string, progress: string, deps: Deps): Promise<Response> {
+/**
+ * A create is a guess at a free code, so it is limited (per client and overall) and counts toward
+ * the client's miss budget whether or not it wins. A create that finds the code taken says only
+ * "conflict": it must never hand a stranger the record (GET it, with the code, instead).
+ */
+async function createRecord(db: D1Like, env: Env, deps: Deps, who: Client, hash: string, progress: string): Promise<Response> {
+  const mine = await hit(db, env, deps.now(), 'create', who.client);
+  if (mine !== null) return limited(mine);
+  const all = await hit(db, env, deps.now(), 'createAll', 'all');
+  if (all !== null) return limited(all);
+  await chargeMisses(db, env, deps.now(), who);
+  const made = await store.create(db, hash, progress, deps.now(), 1 + Math.floor(deps.random() * 2 ** 30));
+  if (made) return json(made satisfies PutResponse, 201);
   const current = await store.find(db, hash, deps.now());
-  if (!current) return fail('not_found'); // it expired between the write and now
-  // A retried PUT whose first attempt landed (the response was lost) is already done.
-  if (current.progress === progress) return json({ version: current.version, updatedAt: current.updatedAt } satisfies PutResponse);
-  return json({ error: 'conflict', current } satisfies ConflictResponse, 409);
+  // A retried create whose first attempt landed (the response was lost) is already done.
+  if (current && current.progress === progress) return json({ version: current.version, updatedAt: current.updatedAt } satisfies PutResponse);
+  return json({ error: 'conflict' } satisfies ConflictResponse, 409);
 }
 
 export function batchRecords(ctx: Ctx, deps: Deps): Promise<Response> {
-  return guarded(ctx, deps, async (db, env, client) => {
+  return guarded(ctx, deps, async (db, env, who) => {
     const body = await readJson(ctx.request, MAX_BATCH_BYTES);
     if (!body.ok) return body.response;
     const codes = isObject(body.value) && Object.keys(body.value).join() === 'codes' ? body.value.codes : null;
@@ -139,19 +165,19 @@ export function batchRecords(ctx: Ctx, deps: Deps): Promise<Response> {
     const hashes = await Promise.all((codes as string[]).map((c) => codeKey(env, c)));
     const found = await store.findMany(db, [...new Set(hashes)], deps.now());
     const records = hashes.map((h, i): SyncRecord | null => (isSyncCode(codes[i]) ? (found.get(h) ?? null) : null));
+    // The client was within its budget when it asked, so it gets its hits and nulls; the misses are
+    // charged and the next request is refused if they used the budget up.
     const misses = new Set(hashes.filter((_, i) => !records[i])).size;
-    if (misses > 0) {
-      const over = await missed(db, env, deps, client, misses);
-      if (over.status !== 404) return over;
-    }
+    if (misses > 0) await chargeMisses(db, env, deps.now(), who, misses);
     return json({ records } satisfies BatchResponse);
   });
 }
 
 export async function health(ctx: Ctx): Promise<Response> {
+  if (!rightHost(ctx)) return fail('forbidden');
   try {
     const row = await ctx.env.DB?.prepare('SELECT 1 AS ok').first<{ ok: number }>();
-    return row?.ok === 1 ? json({ ok: true }) : fail('unavailable');
+    return row?.ok === 1 ? json({ ok: true, pepper: hasPepper(ctx.env) }) : fail('unavailable');
   } catch {
     return fail('unavailable');
   }
@@ -163,7 +189,24 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** `{ progress, baseVersion }` and nothing else, where progress is a progress code this build can decode. */
+/**
+ * Is this exactly what the encoder writes for some profile? Decoding must work, every section must
+ * be one this build knows, and the code may not be longer than re-encoding what it decodes to.
+ * The checksums are not authentication: without this, "valid progress" could carry kilobytes of
+ * arbitrary data in an unknown section or after the records.
+ */
+function isCanonicalProgress(progress: string, now: number): boolean {
+  try {
+    const decoded = decodeProfileSections(progress, now);
+    if (decoded.unreadable > 0) return false;
+    const canonical = encodeProfile(Object.fromEntries(decoded.present.map((id) => [id, decoded.profile[id]])), now);
+    return progress.length <= canonical.length + CANONICAL_SLACK;
+  } catch {
+    return false;
+  }
+}
+
+/** `{ progress, baseVersion }` and nothing else, where progress is a canonical progress code. */
 function parsePut(value: unknown, now: number): { progress: string; baseVersion: number } | Response {
   if (!isObject(value) || Object.keys(value).sort().join() !== 'baseVersion,progress') return fail('bad_request');
   const { progress, baseVersion } = value;
@@ -171,11 +214,6 @@ function parsePut(value: unknown, now: number): { progress: string; baseVersion:
     return fail('bad_request');
   }
   if (typeof progress === 'string' && progress.length > MAX_PROGRESS_CHARS) return fail('too_large');
-  if (!isProgressShape(progress)) return fail('invalid_progress');
-  try {
-    decodeProfileSections(progress, now);
-  } catch {
-    return fail('invalid_progress');
-  }
+  if (!isProgressShape(progress) || !isCanonicalProgress(progress, now)) return fail('invalid_progress');
   return { progress, baseVersion };
 }

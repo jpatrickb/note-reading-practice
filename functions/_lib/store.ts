@@ -38,17 +38,27 @@ export async function findMany(db: D1Like, hashes: string[], now: number): Promi
 }
 
 /**
- * Creates the record at version 1, or takes over an expired one. Null when a live record already
- * holds that code (atomic: two devices racing to create the same code cannot both win).
+ * Creates the record, or takes over an expired one. Null when a live record already holds that
+ * code (atomic: two devices racing to create the same code cannot both win).
+ *
+ * A new record starts at `startVersion` (a random number, so a device holding a version from a
+ * record that was since deleted cannot line up with the new one by accident); an expired row that
+ * is still there carries on from its old version + 1.
  */
-export async function create(db: D1Like, hash: string, progress: string, now: number): Promise<{ version: number; updatedAt: number } | null> {
+export async function create(
+  db: D1Like,
+  hash: string,
+  progress: string,
+  now: number,
+  startVersion: number,
+): Promise<{ version: number; updatedAt: number } | null> {
   const row = await db
     .prepare(
-      'INSERT INTO sync (code_hash, progress, version, updated_at) VALUES (?, ?, 1, ?) ' +
-        'ON CONFLICT(code_hash) DO UPDATE SET progress = excluded.progress, version = 1, updated_at = excluded.updated_at ' +
+      'INSERT INTO sync (code_hash, progress, version, updated_at) VALUES (?, ?, ?, ?) ' +
+        'ON CONFLICT(code_hash) DO UPDATE SET progress = excluded.progress, version = sync.version + 1, updated_at = excluded.updated_at ' +
         'WHERE sync.updated_at <= ? RETURNING version, updated_at',
     )
-    .bind(hash, progress, now, cutoff(now))
+    .bind(hash, progress, startVersion, now, cutoff(now))
     .first<Row>();
   return row ? { version: row.version, updatedAt: row.updated_at } : null;
 }

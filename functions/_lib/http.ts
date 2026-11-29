@@ -11,6 +11,7 @@ const STATUS: Record<SyncErrorCode, number> = {
   unsupported_media_type: 415,
   method_not_allowed: 405,
   rate_limited: 429,
+  forbidden: 403,
   unavailable: 503,
 };
 

@@ -7,12 +7,20 @@ describe('isSyncCode', () => {
     for (const code of ['purple-tiger-river-42', 'ox-ox-ox-00', 'strawberry-butterfly-mountain-99']) expect(isSyncCode(code)).toBe(true);
   });
 
+  it('also accepts four and five words, so codes can get longer without a server change', () => {
+    expect(isSyncCode('purple-tiger-river-lamp-42')).toBe(true);
+    expect(isSyncCode('purple-tiger-river-lamp-cloud-42')).toBe(true);
+    expect(isSyncCode('strawberry-butterfly-mountain-strawberry-butterfly-99')).toBe(true);
+    expect(isSyncCode('purple-tiger-river-lamp-cloud-moon-42')).toBe(false); // six words
+  });
+
   it.each([
     '',
     'purple-tiger-river',
     'purple-tiger-river-4',
     'purple-tiger-river-420',
     'purple-tiger-42',
+    'purple-42',
     'Purple-tiger-river-42',
     'purple tiger river 42',
     'purple-tiger-river-42\n',
@@ -33,6 +41,7 @@ describe('isSyncCode', () => {
 describe('isProgressShape', () => {
   it('accepts real progress codes', () => {
     for (const g of Object.values(GOLDEN_CODES)) expect(isProgressShape(g.code)).toBe(true);
+    expect(MAX_PROGRESS_CHARS).toBe(3600);
   });
 
   it('rejects empty, oversized, off-alphabet and non-string values', () => {

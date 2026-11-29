@@ -153,12 +153,14 @@ The optional sync API lives in `functions/api/**` (handlers and SQL in `function
 
 ```bash
 npm run api:migrate  # create the local D1 tables (.wrangler/, git-ignored) from migrations/
-npm run api:dev      # build, migrate, serve the app and /api/* on http://localhost:8788
+npm run api:dev      # build, migrate, serve the app and /api/* on http://localhost:8788 (with a throwaway SYNC_PEPPER)
 npm test             # tests/sync-api.test.ts runs the handlers on in-memory SQLite and on a real local D1
 ```
 
 A new migration is a new numbered file in `migrations/` (never edit an applied one). The sync code is a
-bearer secret: never log it, never put it in an error body, never store it unhashed.
+bearer secret: it travels in the `X-Sync-Code` header (never a URL), is never logged, never put in an error
+body, and never stored unhashed. The API answers 503 until the `SYNC_PEPPER` secret (32+ characters) is set; set
+`SYNC_HOST` to the custom domain in production so `*.pages.dev` is refused.
 
 ## Local testing is light; CI is heavy
 
