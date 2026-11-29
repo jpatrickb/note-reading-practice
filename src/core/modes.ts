@@ -12,6 +12,7 @@ import { findEngine } from './findAll';
 import { catcherEngine } from './noteCatcher';
 import { wordEngine } from './wordDecoder';
 import { stepSkipEngine } from './stepSkip';
+import { echoEngine } from './echo';
 
 export interface CoreMode {
   /** Key of this mode's learner model in a profile. */
@@ -30,6 +31,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'k2s', tag: 6, engine: keyToStaffEngine },
   { id: 'words', tag: 7, engine: wordEngine },
   { id: 'steps', tag: 8, engine: stepSkipEngine },
+  { id: 'echo', tag: 10, engine: echoEngine },
   { id: 'melody', tag: 12, engine: melodyEngine },
 ];
 
