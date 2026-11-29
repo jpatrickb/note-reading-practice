@@ -114,3 +114,28 @@ test('theme cards are big enough to tap', async ({ page }) => {
     expect(box.height).toBeGreaterThanOrEqual(44);
   }
 });
+
+test('the saved theme is painted before the bundle loads', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop-chromium', 'desktop-chromium only');
+  await page.addInitScript(() => {
+    localStorage.setItem('nrp:v1:settings', JSON.stringify({ theme: 'space' }));
+    document.addEventListener('readystatechange', () => {
+      if (document.readyState !== 'interactive') return;
+      // 'interactive' fires before deferred module scripts run, so the bundle has applied nothing yet.
+      const w = window as unknown as {
+        firstBg: string;
+        firstMeta: string | null;
+      };
+      w.firstBg = getComputedStyle(document.documentElement).backgroundColor;
+      w.firstMeta = document.querySelector('meta[name="theme-color"]')?.getAttribute('content') ?? null;
+    });
+  });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'space');
+  const first = await page.evaluate(() => {
+    const w = window as unknown as { firstBg: string; firstMeta: string };
+    return { firstBg: w.firstBg, firstMeta: w.firstMeta };
+  });
+  expect(first.firstBg).toBe('rgb(15, 18, 38)');
+  expect(first.firstMeta).toBe('#0f1226');
+});

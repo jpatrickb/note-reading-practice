@@ -15,6 +15,24 @@ import { codeFromBase32, codeToBase32, newerFormatCode } from './codec';
  */
 const IMPORT_HASH = /^#(import[a-z0-9]*)=([A-Za-z0-9_-]+)$/i;
 
+/**
+ * What a Save-screen QR code may hold and still scan easily iPad-to-iPad. Set from a real two-iPad
+ * camera test (2026-11-25): codes up to 2,200 chars / QR v32 all scanned; 2,000 / v31 keeps a margin
+ * for kids, dim screens and older iPads. Bigger codes get the text code only (no size limit).
+ */
+export const CODE_BUDGET = 2000;
+/** Largest QR version (1..40, level L) the Save screen shows. */
+export const QR_VERSION_BUDGET = 31;
+/** QR version (1..40) of a code with this many modules per side. */
+export const qrVersion = (modules: number): number => (modules - 17) / 4;
+
+/** The QR code if this progress code is small enough to scan reliably, else null (show the text code only). */
+export function scannableQr(appUrl: string, code: string, maxChars = CODE_BUDGET): ReturnType<typeof qrcode> | null {
+  if (code.length > maxChars) return null;
+  const qr = progressQr(appUrl, code);
+  return qrVersion(qr.getModuleCount()) <= QR_VERSION_BUDGET ? qr : null;
+}
+
 /** The QR code for `appUrl` (origin and path, no fragment) opening with this progress code. */
 export function progressQr(appUrl: string, code: string): ReturnType<typeof qrcode> {
   const qr = qrcode(0, 'L');

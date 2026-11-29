@@ -32,7 +32,7 @@ const NAME_IT_GOLDEN = [
   'name:bass:F#3', 'name:bass:Bb2', 'name:bass:C#3', 'name:bass:Eb3', 'name:bass:G#2', 'name:bass:Ab3',
 ];
 
-/** Letter Math: index 0..125 (18 rungs of 7). */
+/** Letter Math: index 0..125 (18 rungs of 7), then 10 enharmonic items. */
 const LETTER_MATH_GOLDEN = [
   'lm:after:C', 'lm:after:E', 'lm:after:A', 'lm:after:G', 'lm:after:D', 'lm:after:F', 'lm:after:B',
   'lm:before:D', 'lm:before:G', 'lm:before:B', 'lm:before:A', 'lm:before:E', 'lm:before:F', 'lm:before:C',
@@ -52,6 +52,8 @@ const LETTER_MATH_GOLDEN = [
   'lm:down6:C', 'lm:down6:G', 'lm:down6:D', 'lm:down6:A', 'lm:down6:E', 'lm:down6:B', 'lm:down6:F',
   'lm:up7:C', 'lm:up7:G', 'lm:up7:D', 'lm:up7:A', 'lm:up7:E', 'lm:up7:B', 'lm:up7:F',
   'lm:down7:C', 'lm:down7:G', 'lm:down7:D', 'lm:down7:A', 'lm:down7:E', 'lm:down7:B', 'lm:down7:F',
+  // enharmonics (#35), indices 126..135
+  'lm:enh:F#', 'lm:enh:Bb', 'lm:enh:C#', 'lm:enh:Eb', 'lm:enh:G#', 'lm:enh:Ab', 'lm:enh:Gb', 'lm:enh:A#', 'lm:enh:Db', 'lm:enh:D#',
 ];
 
 /** Word Decoder: index 0..32 (21 treble words, then 12 bass words). */

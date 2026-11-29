@@ -32,6 +32,26 @@ jobs:
           # Everything except docs and infra counts as app code (including workflows and config).
           if grep -qvE '^(docs/|infra/|LICENSE$|.*\.md$)' <<<"$files"; then echo app=true >> "$GITHUB_OUTPUT"; else echo app=false >> "$GITHUB_OUTPUT"; fi
           if grep -qE '^(infra/|\.github/workflows/)' <<<"$files"; then echo infra=true >> "$GITHUB_OUTPUT"; else echo infra=false >> "$GITHUB_OUTPUT"; fi
+      # D1 migrations are forward-only: deploys apply each file once, in name order, so an applied
+      # file must never change. Fix mistakes with a new, higher-numbered migration.
+      - name: D1 migrations are append-only
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          rewritten=$(git diff --name-status --diff-filter=MDRT "$BASE"...HEAD -- migrations)
+          if [ -n "$rewritten" ]; then
+            echo "::error::Existing migrations must not be modified, renamed or deleted:"
+            echo "$rewritten"
+            exit 1
+          fi
+          if [ -d migrations ]; then
+            bad=$(find migrations -regextype posix-extended -type f ! -regex 'migrations/[0-9]{4}_[a-z0-9_]+\.sql')
+            if [ -n "$bad" ]; then
+              echo "::error::Migrations must be named NNNN_description.sql (lowercase, digits, underscores):"
+              echo "$bad"
+              exit 1
+            fi
+          fi
 
   test:
     needs: changes
