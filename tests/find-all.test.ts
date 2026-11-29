@@ -30,7 +30,7 @@ const WHOLE = ['find:C', 'find:F', 'find:E', 'find:B', 'find:D', 'find:G', 'find
 const NEAR = ['find:2oct:C', 'find:2oct:F', 'find:2oct:E', 'find:2oct:B', 'find:2oct:D', 'find:2oct:G', 'find:2oct:A'];
 // The whole-keyboard items shipped first; the gentle stage was appended after them.
 // Sharps and flats (#36) were appended after them.
-const GOLDEN = [...WHOLE, ...NEAR, 'find:2oct:F#', 'find:2oct:Bb', 'find:F#', 'find:Bb'];
+const GOLDEN = [...WHOLE, ...NEAR, ...['F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'].map((n) => `find:2oct:${n}`), ...['F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'].map((n) => `find:${n}`)];
 
 describe('the Find All item set', () => {
   it('has one item per letter in a pinned order; the first three answers differ; the answer space is 7', () => {
@@ -40,7 +40,7 @@ describe('the Find All item set', () => {
       const first = FIND_ALL.groups[lane]!.slice(0, 3).map((i) => findEngine.answerOf(i.id));
       expect(new Set(first).size, lane).toBe(3);
     }
-    expect(new Set(FIND_ALL.items.map((i) => findEngine.answerOf(i.id))).size).toBe(9); // seven letters, F# and Bb
+    expect(new Set(FIND_ALL.items.map((i) => findEngine.answerOf(i.id))).size).toBe(13); // seven letters and six sharps/flats
   });
 
   it('targets are every white key with the letter on the C2 to C6 keyboard, low to high', () => {
@@ -300,7 +300,7 @@ describe('the Find All registration', () => {
     expect(findAllMode.group).toBe('keys');
     expect(findAllMode.blurb.split(' ').length).toBeLessThanOrEqual(8);
     const map = renderFindMap(findEngine.newStudent(), T0);
-    expect(map.querySelectorAll('[data-item]')).toHaveLength(18);
+    expect(map.querySelectorAll('[data-item]')).toHaveLength(26);
     expect(findAllMode.groups([], undefined)).toEqual(['near']);
     expect(findAllMode.itemLabel('find:G')).toBe('G keys');
     expect(findAllMode.itemLabel('find:2oct:G')).toBe('G keys near middle C');

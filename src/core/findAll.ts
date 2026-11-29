@@ -27,11 +27,8 @@ export interface FindItem {
   span: Span;
 }
 
-/**
- * Sharps and flats: F♯ and B♭ (one sharp, one flat, the ones the issue names) in each stage, in Name It's order.
- * Why only two per stage: the progress code has a size budget (2,000 characters) and each item costs about 11.
- */
-const ACCIDENTALS: readonly string[] = ['F#', 'Bb'];
+/** Sharps and flats in each stage: Name It's six, alternating, a different letter each time (F♯ B♭ C♯ E♭ G♯ A♭). */
+const ACCIDENTALS: readonly string[] = ['F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'];
 const accItem = (span: Span, name: string): FindItem => {
   const n = parseNote(`${name}4`);
   return { id: span === 'near' ? `find:2oct:${name}` : `find:${name}`, letter: n.letter, acc: n.acc, span };

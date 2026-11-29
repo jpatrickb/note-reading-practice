@@ -53,13 +53,13 @@ const naturalIds = (clef: string) => NOTE_CATCHER.groups[clef]!.filter((i) => !i
 // ───────────────────────── Note Catcher: the core ─────────────────────────
 
 describe('Note Catcher: sharps and flats after the naturals', () => {
-  it('appends four per clef, sharps and flats alternating, different letters, after every natural', () => {
+  it('appends six per clef, sharps and flats alternating, different letters, after every natural', () => {
     for (const clef of ['treble', 'bass']) {
       const lane = NOTE_CATCHER.groups[clef]!;
       const acc = lane.filter((i) => i.note.acc);
-      expect(acc.map((i) => i.note.acc)).toEqual([1, -1, 1, -1]);
-      expect(new Set(acc.map((i) => i.note.letter)).size).toBe(4);
-      expect(lane.slice(-4)).toEqual(acc); // all after the naturals
+      expect(acc.map((i) => i.note.acc)).toEqual([1, -1, 1, -1, 1, -1]);
+      expect(new Set(acc.map((i) => i.note.letter)).size).toBe(6);
+      expect(lane.slice(-6)).toEqual(acc); // all after the naturals
     }
   });
 
@@ -172,10 +172,10 @@ describe('Note Catcher: why a key was wrong, kindly', () => {
 // ───────────────────────── Find All: the core ─────────────────────────
 
 describe('Find All: sharps and flats', () => {
-  it('appends F♯ and B♭ to each stage after the seven letters', () => {
+  it('appends six sharps and flats to each stage after the seven letters', () => {
     for (const lane of ['near', 'keys']) {
       const items = FIND_ALL.groups[lane]!;
-      expect(items.slice(-2).map((i) => nameOf(i))).toEqual(['F♯', 'B♭']);
+      expect(items.slice(-6).map((i) => nameOf(i))).toEqual(['F♯', 'B♭', 'C♯', 'E♭', 'G♯', 'A♭']);
       expect(items.slice(0, 7).every((i) => !i.acc)).toBe(true);
     }
   });

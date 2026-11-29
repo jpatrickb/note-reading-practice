@@ -39,20 +39,19 @@ const GOLDEN = [
   'catch:bass:A2', 'catch:bass:C4', 'catch:bass:B3', 'catch:bass:F2', 'catch:bass:E2',
   'catch:bass:D4', 'catch:bass:E4', 'catch:bass:C2', 'catch:bass:D2',
   // sharps and flats (#36)
-  'catch:treble:F#4', 'catch:treble:Bb4', 'catch:treble:C#5', 'catch:treble:Eb5',
-  'catch:bass:F#3', 'catch:bass:Bb2', 'catch:bass:C#3', 'catch:bass:Eb3',
+  'catch:treble:F#4', 'catch:treble:Bb4', 'catch:treble:C#5', 'catch:treble:Eb5', 'catch:treble:G#4', 'catch:treble:Ab5',
+  'catch:bass:F#3', 'catch:bass:Bb2', 'catch:bass:C#3', 'catch:bass:Eb3', 'catch:bass:G#2', 'catch:bass:Ab3',
 ];
 
 describe('the Note Catcher item set', () => {
-  it('has the same notes as Name It, in the same teaching order, with its own ids, except middle C and only the first four sharps and flats', () => {
+  it('has the same notes as Name It, in the same teaching order, with its own ids, except middle C', () => {
     expect(NOTE_CATCHER.items.map((i) => i.id)).toEqual(GOLDEN);
     expect(CANONICAL_ORDER).toEqual(GOLDEN);
     for (const clef of ['treble', 'bass'] as const) {
       const lane = NOTE_CATCHER.groups[clef]!.map((i) => noteId(i.note));
-      const nameIt = NAME_IT.groups[clef]!.map((i) => noteId(i.note)).filter((n) => n !== MIDDLE_C);
-      expect(lane).toEqual(nameIt.filter((n) => !n.includes('#') && !n.includes('b', 1)).concat(nameIt.filter((n) => n.includes('#') || n.includes('b', 1)).slice(0, 4)));
+      expect(lane).toEqual(NAME_IT.groups[clef]!.map((i) => noteId(i.note)).filter((n) => n !== MIDDLE_C));
       // Naturals first, then the accidentals: the owner's order (#10).
-      expect(lane.slice(0, -4).every((n) => !/[#b]/.test(n.slice(1)))).toBe(true);
+      expect(lane.slice(0, -6).every((n) => !/[#b]/.test(n.slice(1)))).toBe(true);
     }
   });
 
