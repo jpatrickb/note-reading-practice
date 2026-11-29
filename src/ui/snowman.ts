@@ -285,8 +285,9 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       if (it.lane === 'hear') {
         const qs = patternQualities(it.pattern!);
         cards.forEach((c, i) => {
+          // The big word stays what the kid said (with its mark); the small line is what the chord really was.
           c.querySelector('.snow-chord__note')!.textContent = `${roots[i]} ${qs[i]}`;
-          c.querySelector('.snow-chord__say')!.textContent = QUALITY_WORD[qs[i] === 'major' ? 'M' : 'm'];
+          if (hearPicks.length < HEAR_LENGTH) c.querySelector('.snow-chord__say')!.textContent = QUALITY_WORD[qs[i] === 'major' ? 'M' : 'm'];
         });
         return;
       }
@@ -339,7 +340,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
     cardClass: 'staff-card lm-card snow-card',
     promptEl,
     input: (onAnswer) => (input = snowInput(onAnswer, revealHost, synth)),
-    newBadge: '✨ New snowman! Know how to stack it? If not, tap ?',
+    newBadge: '✨ New one! Know it? If not, tap ?',
     correctMs: 1400,
     mastered: (state) => {
       const c = medalCounts(state);
@@ -434,9 +435,7 @@ function qualityFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | nu
       ? `${isNew ? "Here's a new one! " : ''}You spelled ${said}. Those keys sound right, but the names must follow the letters ${root}-${right[0]![0]}-${right[1]![0]}. ${rightWords}`
       : `${isNew ? "Here's a new one! " : ''}You spelled ${said}. ${rightWords}`;
   }
-  const minor = quality === 'minor';
-  const middle = minor ? `Minor: take ${spaced([root, ...upperNames(root, 'major')])} and lower the middle note one key.` : `Major: the middle note is the one that is a bit higher than minor's.`;
-  return h('div', { class: `hint hint--${o}` }, h('p', { class: 'hint__lead' }, lead), h('p', {}, '🧭 ', MIDDLE_HINT), h('p', {}, '⛄ ', middle));
+  return h('div', { class: `hint hint--${o}` }, h('p', { class: 'hint__lead' }, lead), h('p', {}, '🧭 ', MIDDLE_HINT));
 }
 /** Hear it: which chords were which, and what to listen for. */
 function hearFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null, isNew: boolean): HTMLElement {
@@ -452,7 +451,6 @@ function hearFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null,
     { class: `hint hint--${o}` },
     h('p', { class: 'hint__lead' }, lead),
     h('p', {}, '🧭 Tap a chord to hear it again. Listen to the middle note: minor is one key lower, so it sounds darker.'),
-    h('p', {}, '⛄ ', MIDDLE_HINT),
   );
 }
 
