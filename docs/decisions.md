@@ -756,9 +756,10 @@ named on the keyboard. Then the target plays. Rounds mix all eight distances (st
 up and down), and the first five open items mix distances across different reference letters. Placement is off,
 because ear skill can't be shown at sight. There is no up-or-down rung: two answers are below the 5-answer floor.
 With sound off the question can't be answered, and the screen says so. Black keys, 4ths and 6ths, and wider
-references are appended rungs after #36.
+references are appended rungs after #36. The merged fix holds the reference-aware guesser to 0 silver per run
+(it was 4.40 before the fix; `tests/echo-guess.test.ts`).
 *Why:* the reference is what makes relative pitch fair (D3). Sound is the content, so muting must not leave a
-question silently unanswerable.
+question silently unanswerable. A guesser who reads the reference and the first few feedbacks must not earn.
 *Source:* #111, #106.
 
 **D182. Melody Boss core: tune format, phrase grading and gating.**
@@ -819,12 +820,13 @@ changing the HMAC key would orphan every record. `SYNC_HOST` is set from Terrafo
 other Host, so `*.pages.dev` can't be used to get around the zone's WAF rules.
 *Source:* #113.
 
-**D190. Sync: the edge rate limit is managed from production state and is off until the token allows it.** The
-`/api/*` rule (60 requests per 10 seconds per IP) is one zone ruleset. It is managed only from production state,
-because staging and production share the zone. It is off by default (`ENABLE_API_WAF` unset). Turning it on needs
-the API token to have Zone WAF Edit, which is a human step tracked in a human-only issue.
+**D190. Sync: the edge rate limit is enabled and is applied at the first production deploy.** The owner added
+the Zone WAF Edit permission to the API token and set `ENABLE_API_WAF=true` (2026-11-29, #112). The `/api/*` rule
+(60 requests per 10 seconds per IP) is one zone ruleset. It is managed only from production state, because
+staging and production share the zone. It is created and verified on the first production deploy (the v0.1.0
+release, #37). PR #107 (pending) lowers it to 20 requests per 10 seconds.
 *Why:* a zone has one ruleset per phase, so only one state may own it. The rule runs before any Function writes to D1.
-*Source:* #113.
+*Source:* #113, #112, #37, #107.
 
 **D191. Sync: retention runs as a scheduled job, and URLs stay out of logs.** Records untouched for 400 days are
 deleted by a scheduled GitHub Actions job (`retention.yml`, daily against both databases, and on demand). The app

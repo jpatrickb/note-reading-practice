@@ -36,8 +36,8 @@ Remaining:
 ## Phase 2: Sync & teacher page
 
 Done: sync infrastructure (#105, #113): one D1 database per environment, migrations in deploy, the
-pepper, 400-day retention, and the `/api/*` rate-limit rule. The rule is off until the API token has the
-Zone WAF permission (a human task).
+pepper, 400-day retention, and the `/api/*` rate-limit rule (enabled 2026-11-29, #112; applied at the first
+production deploy, #37).
 
 Remaining:
 

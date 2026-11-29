@@ -19,8 +19,6 @@
   characters and sounds.
 - ~~**Accidental input UI:**~~ **Resolved** (D172): the mode picks the pad (spelling) or the 12-key keyboard
   (pitch) per item; enharmonic questions use the pad (D183).
-- **Echo guessers:** PR #111's review measured a reference-aware guesser at 4.23 silver per run, against the
-  0.05 bar in D174. Confirm the merged guardrail covers it and that it passes, or add a fix.
 - **Find All 60-session gap:** informed guesser at about 0.12 silver per run (Name It 0.04); tracked in #115 (D176).
 - **Audio on iPhone:** the ring/silent switch mutes Web Audio. Is the HTML-audio unlock trick needed?
   (iPads mostly lack the switch.)
