@@ -647,3 +647,188 @@ played, and v1 codes always decode.
 **D167. Phase 2: sync goes ahead after the Phase 1 modes (issue #11).** With sync, the QR will carry only a short sync code. The planner's design (Pages Functions + D1) stands, and it needs D1 → Edit on the Cloudflare token.
 
 **D168. Silver rule: corrupted `best` values clamp to the 0–2 range (3 → 2), so a kid never loses a gold key to corrupted data.**
+
+### 2026-11-29: Catch-up from merged PRs #89–#117
+
+Recorded by the docs scribe from each merged PR's "Proposed decisions" and its review follow-ups, dated by
+merge (2026-11-26 to 2026-11-29). Note: PR texts cite the answer-space rule as "D63". In this log D63 is the
+first-try break rule. The answer-space rule is D104, refined by D174 below.
+
+**D169. Progress codes: QR only when it fits; the text code always works.** The save screen shows a QR code
+only when the code is at most 2,000 characters (QR version 31). The text code is always shown and always works.
+The size is a display threshold, not a merge gate, so a new mode can't be blocked by it. Supersedes D166's
+1,800-character / v29 budget and turns D82's size limit into a display threshold.
+*Why:* the owner's two-iPad test read codes up to 2,200 characters (v32), but a fixed budget gated every new mode,
+and a text code has no size limit. About 40 characters of headroom was left after #97, so watch the size as modes grow.
+*Source:* #94 (2,000 / v31), #104 (display threshold), #97.
+
+**D170. Note Catcher uses one keyboard, C2 to C6, for both clefs; middle C is the anchor.** The clef changes
+only the staff. Middle C is always marked on the keyboard and is never a Note Catcher question. Each question
+starts with middle C centered (an instant jump). After a miss the keyboard scrolls to show the tapped key and
+the right key together. A touch press scores on release, and only if it was a tap (no travel, no scroll).
+Only middle C is named to screen readers during a question. Supersedes D154 and D156, and amends D152.
+*Why:* a kid holds one picture of the piano, and switching keyboards by clef hid that. A start position tied to
+the answer, or a name on any other key, would reveal the answer. A swipe must scroll and never answer (D10).
+*Source:* #90.
+
+**D171. C4 is retired from the keyboard modes that name it.** In Note Catcher and Key to Staff, C4 keeps its
+id in `CANONICAL_ORDER` and in `ItemSet.retired` forever. It is never asked and never counts toward unlocking.
+Find All is the exception: middle C stays a target there and must still be tapped. Name It and Place It still test C4.
+*Why:* a permanent "Middle C" label on a possible answer gives it away. Progress codes index by canonical order,
+so these ids can never be removed or reordered.
+*Source:* #90, #94, #92.
+
+**D172. The mode chooses the accidental input style, per item.** A mode decides whether an accidental is
+answered on the spelling pad (letter plus ♯/♭) or on the 12-key keyboard (pitch), item by item (`styleFor`).
+Name It uses pad, pad, keys, keys. A kid's Letters | Keys switch exists only where a mode opts in (`kidChoice`).
+A forced style never overwrites the kid's saved preference. The style travels in the answer token (`pad:Db`,
+`keys:C#`), so grading stays a pure function of (item, answer). On the pad, an enharmonic spelling is wrong.
+*Why:* with a free choice, a kid picks the one-tap keyboard every time and never learns spelling or the
+enharmonic rule. A token lets the confusion record tell a spelling error from a key error.
+*Source:* #91, #97, #106.
+
+**D173. Black keys are answers only on sharp and flat questions.** A black-key tap on a natural question is
+always a no-score tip. Black keys are answers only on sharp or flat questions, and only there do they get the
+wide 44px hit area (`bigBlackHit`), because wide areas steal taps from neighbouring white keys. Note Catcher and
+Find All grade by key (pitch), not by spelling. Supersedes D155.
+*Why:* a tap on a natural question carries no information (the staff says white), and slips are likely, so it
+must never cost a kid. On sharp and flat questions the spelling matters, so the black key is the answer there.
+*Source:* #106 (the merged rule; the review's blocking item was a scored natural-question tap), #91.
+
+**D174. Answer-space rule: guessers that use what the kid sees must stay near Name It's rate.** Guardrails model
+the *effective* answer space, not only the buttons on screen. An informed guesser (uniform over the distinct
+answers of the items open so far) and any context-aware guesser (one who uses the lit key, the shown root or the
+first note) must earn at most 0.05 silver per run over 10 sessions, and at most Name It plus 0.05 over 60 sessions.
+Modes open with at least 5 distinct answers from the first question, where possible. Rates are asserted over many
+seeds, never one. This refines D104. Snowman's spell cases have a 0.06 ceiling (see D179).
+*Why:* the first open items decide how much a guesser can earn. A guesser who uses the screen answers from a smaller set.
+*Source:* #108 (revised after review), #110, #111, #114.
+
+**D175. Letter Math is exempt from the informed-guesser bar; the owner chose its pacing.** The owner kept Letter Math
+as it is (#25, 2026-11-29). Its informed-guesser ceiling is asserted rather than met: 0.25 silver per run at 10
+sessions and 0.65 at 60, so it cannot quietly get worse. Opening with 4 answers would fix the rate but delay the
+slow learner's skip-down mastery to about 61 sessions. D62 (no transfer across rungs) stands.
+*Why:* the owner judged the pacing cost too high. Early-rung guessing stays only mildly profitable, and "?" is still the better choice.
+*Source:* #25 (owner comment 2026-11-29), #114, #93.
+
+**D176. Find All's 60-session informed-guesser gap is tracked, not exempt.** The 60-session check is marked
+`it.fails`: about 0.12 silver per run against Name It's 0.04. It stays open in #115 until a fix or a new decision closes it.
+*Why:* unlike Letter Math, nothing has been decided yet, so the gap must stay visible in the suite.
+*Source:* #114, #115.
+
+**D177. Find All opens in two stages on the shared keyboard.** Stage 1 is C3 to B4: two keys per letter, one in
+each octave. Stage 2 opens only when all seven stage-1 letters are silver. The first wrong tap ends the question
+and reveals the targets, with no adjacent-key retry. A "?" after some finds scores as "?", with no partial credit.
+Middle C stays a target.
+*Why:* the on-ramp is mastered before the wider questions. A "not that one, try again" on near misses would leak
+target positions to a guesser. This matches Word Decoder's no-undo rule (D158).
+*Source:* #92.
+
+**D178. Snowman Chords: the answer is the two letters above the root.** Spell and build share one key space. The
+answer for G is "BD", not the three-letter spelling. The root is given in every question, so the keys stay
+distinct across all seven triads. There are two lanes: spell (letters) and build (stacking on the staff). Roots
+sit at treble C4 to B4 and bass G2 to F3, so each snowman fits with at most one ledger line and the offered range
+is the same for every question. Placement is off, because the answers depend on the root shown. Progress code tag 9 is appended.
+*Why:* the real choice is about 49 spellings and about 50 placements, and the guardrails model that. Building trains
+the stacking, and spelling trains the letters. A changing range would leak the answer.
+*Source:* #110.
+
+**D179. Snowman opens 5 items per lane, with an honest-learner recall floor of 0.69.** The five distinct opening
+snowmen keep a guesser near the D174 rate. The honest learner's mean recall is 0.693 with five openers (measured),
+which is the floor. Honest silver is the same at 4 and 5 open; unlocks differ only because fewer items stay closed.
+Snowman's spell-plus-treble and spell-plus-bass informed-guesser cases have a 10-session ceiling of 0.06. Every
+other case keeps 0.05. Measured 0.053 at 150 seeds, within noise of the bar (Name It is 0.034). The guardrail
+case takes an optional `itemAnswers` list, because the variety bound assumed chance repeats over the whole space.
+*Why:* guessing protection takes priority over the honest learner's mean recall, which moves by about 0.007.
+*Source:* #110.
+
+**D180. Step or Skip: interval-number answers, sound after the answer, and the by-ear lane deferred.** Answers are
+interval numbers. The two notes play only after the answer, so the sound of a 2nd or a 5th is not a hint before
+it. The answer pad shows all of its buttons from the first question. The mode opens five items with five different
+answers (`initialUnlock: 5`). This supersedes the earlier "every button from the first question" wording of the
+same PR. The by-ear lane is deferred to #109 until it can be made non-guessable.
+*Why:* hiding buttons would shrink the guessable space to 2 or 3 answers, which breaks D174. Sound after the answer
+keeps D3 and D4 (every answer sounds) without giving the answer away first.
+*Source:* #108, #109.
+
+**D181. Echo: relative pitch on the shared keyboard.** The reference note always plays first, and it is shown and
+named on the keyboard. Then the target plays. Rounds mix all eight distances (steps, skips, fifths and octaves,
+up and down), and the first five open items mix distances across different reference letters. Placement is off,
+because ear skill can't be shown at sight. There is no up-or-down rung: two answers are below the 5-answer floor.
+With sound off the question can't be answered, and the screen says so. Black keys, 4ths and 6ths, and wider
+references are appended rungs after #36.
+*Why:* the reference is what makes relative pitch fair (D3). Sound is the content, so muting must not leave a
+question silently unanswerable.
+*Source:* #111, #106.
+
+**D182. Melody Boss core: tune format, phrase grading and gating.**
+- **Tune format:** one clef, a melody with optional chords, and a `credit` with license `original` or
+  `public-domain`. Awkward spellings (E♯, B♯, F♭, C♭, double accidentals) are rejected. An optional `key=` is spelling-checked.
+- **Grading:** a phrase's answer is the whole note sequence, graded through `submission()`. One slip is allowed
+  per 6 notes: `allowedMisses(n) = floor(n / 6)`, so 0 for 3 to 5 notes and 1 for 6 to 8. A slip still shows the
+  right note in feedback, and the reward is still earned. More wrong keys than the allowance make the phrase wrong.
+  A "?" makes it "I don't know".
+- **Gating:** phrases open only when every pitch is silver in Name It (same clef, naturals), and the mode needs 5 silver notes.
+  Five phrases open per clef at the start.
+- **Registry:** no registry tag until #49.
+
+*Why:* at 97% per-note accuracy an 8-note phrase is right only 78% of the time, so all-or-nothing stalled honest
+kids. A guesser still needs all but one note, which stays hopeless. Reading evidence lives in Name It, so no phrase can ask for an unearned note.
+*Source:* #116 (update after review).
+
+**D183. Letter Math enharmonics: answered on the pad, rare spellings deferred.** An enharmonic question (another
+name for C♯) is answered on the spelling pad only, because the keyboard grades by pitch. E♯, F♭, B♯, C♭ and double
+accidentals wait for a later rung. That rung sits at the end of the Letter Math lane, after its earlier rungs.
+*Why:* the keyboard can't ask for a different name, and the rare spellings would blur "every black key has two names".
+*Source:* #101 (closes #35).
+
+**D184. Name It sharps and flats open after the naturals.** A clef's sharps and flats open only when all of that
+clef's naturals are silver. Placement and Word Decoder see naturals only. Both use the input style from D172.
+*Why:* sharps and flats are taught once naturals are solid, and they aren't letters for words.
+*Source:* #97 (closes #34).
+
+**D185. Placement is offered in Place It, Note Catcher and Key to Staff only.** Find All is not offered placement,
+because several taps per question would leak. Word Decoder is not offered it either, because its lane opens only
+after Name It silver. Placement "?" and wrong answers on notes the kid hasn't met are not recorded as plays, so
+the first session still introduces them.
+*Why:* the placement round is a start, not a way to skip the introduction. Recording unmet notes removed it at random.
+*Source:* #96, #98 (#84, #95).
+
+**D186. Key to Staff: the clef comes from the lane the kid chose.** Items are (clef, note) pairs from Place It's
+notes, minus C4. "Both" lets a kid meet the whole keyboard. Keys are announced by position only during a question,
+with the lit key marked "lit up". Hints anchor only to guide notes the kid has already met.
+*Why:* the kid never has to pick a clef, which matches the one-keyboard model (D170), and a key name would give the letter away.
+*Source:* #94.
+
+**D187. Word Decoder: nearby notes first, and wider leaps as gold grows (amends D161).** Notes are still silver-only
+and in any octave. A word starts within 3 steps of the middle line. Each path is drawn at random among the
+near-best paths, those whose biggest jump is within 1 step of the smallest possible. The leap allowance grows
+with the clef's gold share: each later note has a `goldShare × 0.5` chance of a bigger leap (up to an octave).
+*Why:* huge jumps between consecutive notes were the owner's complaint. Random choice among near-best paths keeps
+the picture changing, so memorized pictures don't score. Gold share measures reading maturity with no new stored data.
+*Source:* #89.
+
+**D188. Sync: one D1 database per environment, and forward-only migrations run in deploy.** Staging and production
+each have their own D1 database. Migrations are forward-only (expand, then contract), applied before the new code
+ships. A failed or re-run deploy can't corrupt the schema, and the previous deploy keeps working during the rollout.
+*Source:* #105.
+
+**D189. Sync: the pepper is generated by Terraform and never rotated.** `SYNC_PEPPER` comes from a Terraform
+`random_password` and lives in the private R2 state, so no person handles it. It is never rotated, because
+changing the HMAC key would orphan every record. `SYNC_HOST` is set from Terraform, and the Functions refuse any
+other Host, so `*.pages.dev` can't be used to get around the zone's WAF rules.
+*Source:* #113.
+
+**D190. Sync: the edge rate limit is managed from production state and is off until the token allows it.** The
+`/api/*` rule (60 requests per 10 seconds per IP) is one zone ruleset. It is managed only from production state,
+because staging and production share the zone. It is off by default (`ENABLE_API_WAF` unset). Turning it on needs
+the API token to have Zone WAF Edit, which is a human step tracked in a human-only issue.
+*Why:* a zone has one ruleset per phase, so only one state may own it. The rule runs before any Function writes to D1.
+*Source:* #113.
+
+**D191. Sync: retention runs as a scheduled job, and URLs stay out of logs.** Records untouched for 400 days are
+deleted by a scheduled GitHub Actions job (`retention.yml`, daily against both databases, and on demand). The app
+doesn't do it, so it needs no extra token scope or Worker and doesn't depend on traffic. Each run also deletes
+expired rate-limit rows. Sync codes are in `/api/sync/<code>` paths, so WAF and Security events and Logpush must
+never capture URLs.
+*Source:* #105, #113.

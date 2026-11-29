@@ -19,20 +19,27 @@ iPad (served over a tunnel during early work).
 
 ## Phase 1: Core game (in progress)
 
-Done 2026-11-24: Letter Math; Word Decoder; generic multi-mode engine; 6 themes; installable offline PWA; CI/CD +
+Done 2026-11-24: Letter Math; generic multi-mode engine; 6 themes; installable offline PWA; CI/CD +
 Terraform (staging live).
 
-Done 2026-11-26: Place It; Note Catcher; Word Decoder; placement round; mode registry; per-mode import.
+Done 2026-11-26 to 2026-11-29: Word Decoder; Place It; Note Catcher; placement round (#73, #83, #96, #98);
+mode registry; per-mode import; fast pacing (#55); ledger lines (#71); Find All (#92); Key to Staff (#94);
+accidentals in Name It (#97) and the accidental input (#91); enharmonics in Letter Math (#101); black keys
+in Note Catcher and Find All (#106); QR fallback for progress codes (#104); informed-guesser guardrail for
+every core mode (#114).
 
 Remaining:
 
-- Find All (#28)
-- Key to Staff (#29)
-- Ledger lines, then accidentals and enharmonics
-- ~~Placement / fast track~~ done: fast pacing (#55), placement round (#73, #83)
 - First production release (`release/0.1.0`)
+- Find All 60-session informed-guesser gap (#115)
 
 ## Phase 2: Sync & teacher page
+
+Done: sync infrastructure (#105, #113): one D1 database per environment, migrations in deploy, the
+pepper, 400-day retention, and the `/api/*` rate-limit rule. The rule is off until the API token has the
+Zone WAF permission (a human task).
+
+Remaining:
 
 - Anonymous sync codes on a Cloudflare Worker (KV/D1, free tier)
 - Teacher page showing students' progress
@@ -40,6 +47,13 @@ Remaining:
 
 ## Phase 3: Theory & musicianship
 
-- Step or Skip, Snowman Chords, Echo (relative pitch), Melody Boss
+Done: Step or Skip (#108); Snowman Chords (#110); Echo (relative pitch, #111); Melody Boss core: tune
+format, phrase grading and gating (#116).
+
+Remaining:
+
+- Step or Skip by-ear lane, without making it guessable (#109)
+- Melody Boss UI and registry (#49)
+- Echo: black keys, 4ths and 6ths as appended rungs
 - Unlockable songs, compose sandbox
 - Key signatures, phrases

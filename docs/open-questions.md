@@ -17,15 +17,17 @@
 - **Devices:** survey students' families about iPad vs laptop and acoustic vs digital piano.
 - **Theme lane:** how many themes, who designs them, and whether themes are pure skins or also change
   characters and sounds.
-- **Accidental input UI:** letter + ♯/♭ buttons, or a 12-key layout? How to ask enharmonic questions
-  fairly.
+- ~~**Accidental input UI:**~~ **Resolved** (D172): the mode picks the pad (spelling) or the 12-key keyboard
+  (pitch) per item; enharmonic questions use the pad (D183).
+- **Echo guessers:** PR #111's review measured a reference-aware guesser at 4.23 silver per run, against the
+  0.05 bar in D174. Confirm the merged guardrail covers it and that it passes, or add a fix.
+- **Find All 60-session gap:** informed guesser at about 0.12 silver per run (Name It 0.04); tracked in #115 (D176).
 - **Audio on iPhone:** the ring/silent switch mutes Web Audio. Is the HTML-audio unlock trick needed?
   (iPads mostly lack the switch.)
 
 - ~~**Letter Math pacing (important)**~~ **Resolved by #55** (D60–D66): kids who know the material clear
   next-letter in session 1 and reach intervals within a few sessions.
-- **Letter Math 2nds/3rds:** these repeat next-letter/skip answers under interval names (28 items). Keep
-  them to teach the names, or drop them?
+- ~~**Letter Math 2nds/3rds:**~~ **Resolved by the owner** (2026-11-29, #25): keep them as they are (D175).
 - **Space theme:** the selected segment on home (mode/clef) is only subtly different from unselected.
   Add a contrast rule for selected vs. unselected controls.
 - **Faster first paint:** a small inline script in `index.html` could apply the theme before the bundle
