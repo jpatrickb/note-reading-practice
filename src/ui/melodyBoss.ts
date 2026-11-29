@@ -257,6 +257,7 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
     renderPrompt: (id) => {
       stop(); // the previous tune's playback must not run over the new phrase
       const item = melodyItem(id);
+      promptEl.dataset.item = id;
       const { events, beats, bars } = staffOf(item);
       const mount = mountStaffSequence(events, item.clef, { beats, bars, cursor: 0 }, 'The tune to play, scrolls sideways');
       clear(staffEl);
