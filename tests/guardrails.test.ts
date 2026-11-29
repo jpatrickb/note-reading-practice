@@ -17,6 +17,7 @@ import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
 import { WORD_MODE, setNameItSource } from '../src/core/wordDecoder';
 import { WORD_LISTS } from '../src/core/words';
+import { STEP_ANSWERS, STEP_SKIP_MODE } from '../src/core/stepSkip';
 import { MOVES, MOVE_MODE } from './fixtures/moves';
 import { T0 } from './helpers';
 import { type Policy, honestLearner, knower, masher, randomGuesser, sandbagger, simulate } from './sim';
@@ -84,6 +85,9 @@ const CASES: Case[] = [
   // The answer space is the seven letters plus the six sharps/flats it asks.
   { name: 'Find All (stage 1, two octaves)', mode: FIND_ALL_MODE, groups: ['near'], space: [...LETTERS, 'F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'], luckySilver: 0 },
   { name: 'Find All (both stages)', mode: FIND_ALL_MODE, groups: ['near', 'keys'], space: [...LETTERS, 'F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'], luckySilver: 0 },
+  // Interval numbers 2nd-8th: seven answers, all on screen from the first question (D63, #44). A 3-answer
+  // step/skip/leap pad was the easy-to-game design this replaces.
+  { name: 'Step or Skip', mode: STEP_SKIP_MODE, groups: ['treble', 'bass'], space: STEP_ANSWERS, luckySilver: 0 },
   { name: 'a mode with three answers', mode: MOVE_MODE, groups: ['a', 'b'], space: MOVES, luckySilver: 1 },
 ];
 const SEEDS = [1, 2, 3, 4, 5];
