@@ -37,7 +37,7 @@ interface Case {
   luckySilver: number;
   /**
    * Optional: how many different answers early questions realistically choose among, when that is far fewer than the
-   * pad offers (Key Signatures: 21 pad answers, about 6 askable ones at first). The "repeats are rare" check compares
+   * pad offers (Key Signatures: 21 pad answers, 9 askable ones at first). The "repeats are rare" check compares
    * with chance over THIS many answers. Default: `space.length`.
    */
   variedSpace?: number;
@@ -80,7 +80,7 @@ const CASES: Case[] = [
   { name: 'Place It', mode: PLACE_IT_MODE, groups: ['treble', 'bass'], space: placeAnswerSpace('treble'), luckySilver: 0 },
   { name: 'Key to Staff', mode: KEY_TO_STAFF_MODE, groups: ['treble', 'bass'], space: keyAnswerSpace('treble'), luckySilver: 0 },
   // The pad offers 7 letters x natural/sharp/flat (the sharp and flat keys are always on, so they hint at nothing).
-  { name: 'Key Signatures', mode: KEY_SIG_MODE, groups: ['treble', 'bass'], space: keySigAnswerSpace(), luckySilver: 0, variedSpace: 7 },
+  { name: 'Key Signatures', mode: KEY_SIG_MODE, groups: ['treble', 'bass'], space: keySigAnswerSpace(), luckySilver: 0, variedSpace: 9 },
   // Naturals phase: black keys are tips there, so the answers a kid chooses among are the white keys (29 scrolled, 21 iPad, 7 phone).
   { name: 'Note Catcher', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_WHITE_KEYS, luckySilver: 0 },
   { name: 'Note Catcher (visible window, phone)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_PHONE_VIEW.whites, luckySilver: 0 },

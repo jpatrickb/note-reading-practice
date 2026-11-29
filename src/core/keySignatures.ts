@@ -140,9 +140,9 @@ export interface KeySigItem {
 }
 
 /**
- * Teaching order of the 'name' rung: by number of accidentals, but sharps and flats ALTERNATE and the first five
- * (open from the start) all have different answers, so neither one button nor "sharps or flats?" can carry early
- * play. C (no accidentals) is the fifth, an easy, different early win. 5 and 6 accidentals come last.
+ * Teaching order of the 'name' rung: by number of accidentals, with sharps and flats ALTERNATING (all nine are open from
+ * the start, see initialUnlock, and all have different answers, so no one button carries early play). C (no accidentals)
+ * is an easy, different early win. 5 and 6 accidentals come last.
  */
 const NAME_ORDER = ['G', 'F', 'D', 'Bb', 'C', 'A', 'Eb', 'E', 'Ab'] as const;
 const NAME_ORDER_LATE = ['B', 'Db', 'F#', 'Gb'] as const;
@@ -223,9 +223,11 @@ export const KEY_SIGNATURES = defineItemSet<KeySigItem, string>({
   order: CANONICAL_ORDER,
   groupOf: (i) => i.clef,
   answerOf: keySigAnswer,
-  // Five open from the start (not the usual three), all with different answers: the pad offers 21 names, and
-  // with fewer answers open an informed guesser (one who learns which few answers come up) wins too often.
-  initialUnlock: 5,
+  // All nine easy keys open from the start (not the usual three), each with a different answer. A kid can see the
+  // KIND of signature (sharps, flats or none), so a guesser who reads only that picks among the open keys of that kind:
+  // with five open that is 2 keys (G or D, F or B♭) and earned 1.2 medals per 10 sessions; with nine it is 4 and earns
+  // 0.06, at Name It's rate. (Seven: 0.27.) Counting the accidentals still decides which one, which is the skill.
+  initialUnlock: 9,
   // Naming a key and applying it to a note are different skills; items within a rung transfer a little.
   skillOf: (i) => `${i.clef}:${i.rung}`,
 });
