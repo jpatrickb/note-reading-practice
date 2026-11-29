@@ -2,7 +2,7 @@
 // named on the keyboard), then a second note; the kid finds the second note relative to the first.
 // Never a note from sound alone: every question starts with its reference.
 //
-// Items are (rung, reference letter). A rung is a distance in WHITE KEYS from the reference (a step,
+// Items are (rung, reference letter), taught in rounds that mix all eight distances (see RUNGS). A rung is a distance in WHITE KEYS from the reference (a step,
 // a skip, a fifth, an octave), up or down. The reference is always in octave 4, so every target stays
 // on the shared C2–C6 keyboard. The answer is the target key's note id, the same kind of answer as
 // Note Catcher, so there are 29 keys to choose from (and several rungs share none of their answers).
@@ -42,32 +42,24 @@ export const RUNG_STEPS: Record<EchoRung, number> = {
 };
 
 /**
- * The ladder, easiest first, with the reference letters in the order they are taught. Each rung lists
- * all five references; the first three (open from the start) have different answers.
+ * Teaching order, in ROUNDS: each round asks all 8 offsets (steps, skips, leaps, octaves, up and down),
+ * each from a different reference letter, and later rounds rotate the references. The first five open
+ * at once (step up, step down, skip up, skip down, fifth up), so the offset alone never gives the
+ * answer: with a lit reference a kid still has to hear which of several distances it was. A single open
+ * offset would be answerable with no ear at all.
  */
-export const LADDER: { rung: EchoRung; starts: string }[] = [
-  { rung: 'stepUp', starts: 'CGFDA' }, // answers D4 A4 G4 E4 B4
-  { rung: 'stepDown', starts: 'GAFDC' }, // answers F4 G4 E4 C4 B3
-  { rung: 'skipUp', starts: 'CAGFD' }, // answers E4 C5 B4 A4 F4
-  { rung: 'skipDown', starts: 'AGDCF' }, // answers F4 E4 B3 A3 D4
-  { rung: 'fifthUp', starts: 'CGFDA' },
-  { rung: 'fifthDown', starts: 'GCADF' },
-  { rung: 'octaveUp', starts: 'CAGFD' },
-  { rung: 'octaveDown', starts: 'GFCAD' },
-];
+export const RUNGS = Object.keys(RUNG_STEPS) as EchoRung[];
+export const REFERENCES = 'CGFDA';
 
 const REFERENCE_OCTAVE = 4;
 
 /** The CANONICAL order (progress-code order). APPEND-ONLY; pinned by tests/canonical-order.test.ts. */
 export const CANONICAL_ORDER: readonly string[] = [
-  'echo:stepUp:C', 'echo:stepUp:G', 'echo:stepUp:F', 'echo:stepUp:D', 'echo:stepUp:A',
-  'echo:stepDown:G', 'echo:stepDown:A', 'echo:stepDown:F', 'echo:stepDown:D', 'echo:stepDown:C',
-  'echo:skipUp:C', 'echo:skipUp:A', 'echo:skipUp:G', 'echo:skipUp:F', 'echo:skipUp:D',
-  'echo:skipDown:A', 'echo:skipDown:G', 'echo:skipDown:D', 'echo:skipDown:C', 'echo:skipDown:F',
-  'echo:fifthUp:C', 'echo:fifthUp:G', 'echo:fifthUp:F', 'echo:fifthUp:D', 'echo:fifthUp:A',
-  'echo:fifthDown:G', 'echo:fifthDown:C', 'echo:fifthDown:A', 'echo:fifthDown:D', 'echo:fifthDown:F',
-  'echo:octaveUp:C', 'echo:octaveUp:A', 'echo:octaveUp:G', 'echo:octaveUp:F', 'echo:octaveUp:D',
-  'echo:octaveDown:G', 'echo:octaveDown:F', 'echo:octaveDown:C', 'echo:octaveDown:A', 'echo:octaveDown:D',
+  'echo:stepUp:C', 'echo:stepDown:G', 'echo:skipUp:F', 'echo:skipDown:D', 'echo:fifthUp:A', 'echo:fifthDown:C', 'echo:octaveUp:G', 'echo:octaveDown:F',
+  'echo:stepUp:G', 'echo:stepDown:F', 'echo:skipUp:D', 'echo:skipDown:A', 'echo:fifthUp:C', 'echo:fifthDown:G', 'echo:octaveUp:F', 'echo:octaveDown:D',
+  'echo:stepUp:F', 'echo:stepDown:D', 'echo:skipUp:A', 'echo:skipDown:C', 'echo:fifthUp:G', 'echo:fifthDown:F', 'echo:octaveUp:D', 'echo:octaveDown:A',
+  'echo:stepUp:D', 'echo:stepDown:A', 'echo:skipUp:C', 'echo:skipDown:G', 'echo:fifthUp:F', 'echo:fifthDown:D', 'echo:octaveUp:A', 'echo:octaveDown:C',
+  'echo:stepUp:A', 'echo:stepDown:C', 'echo:skipUp:G', 'echo:skipDown:F', 'echo:fifthUp:D', 'echo:fifthDown:A', 'echo:octaveUp:C', 'echo:octaveDown:G',
 ];
 
 function makeItem(rung: EchoRung, letter: string): EchoItem {
@@ -77,15 +69,15 @@ function makeItem(rung: EchoRung, letter: string): EchoItem {
 
 export const ECHO = defineItemSet<EchoItem, string>({
   id: 'echo',
-  // One lane, taught rung by rung: steps, then skips, then bigger jumps.
-  groups: { echo: LADDER.flatMap(({ rung, starts }) => [...starts].map((l) => makeItem(rung, l))) },
+  // One lane, taught in rounds of all eight offsets (see RUNGS).
+  groups: { echo: CANONICAL_ORDER.map((id) => makeItem(id.split(':')[1] as EchoRung, id.split(':')[2]!)) },
+  initialUnlock: 5,
   order: CANONICAL_ORDER,
   groupOf: () => 'echo',
   // The exact key, octave included: 'D4'.
   answerOf: (i) => noteId(i.target),
   // Items of a rung are one skill across references: hearing "a step up" from C helps from G.
   skillOf: (i) => i.rung,
-  pacing: { firstTryRun: 1 },
 });
 
 export const echoEngine = createEngine(ECHO);

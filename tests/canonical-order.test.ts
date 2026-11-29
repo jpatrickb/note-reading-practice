@@ -91,16 +91,13 @@ const KEY_TO_STAFF_GOLDEN = [
   'k2s:bass:A2', 'k2s:bass:C4', 'k2s:bass:B3', 'k2s:bass:F2',
 ];
 
-/** Echo: index 0..39 (8 rungs of 5 references; append new ones at the end). */
+/** Echo: index 0..39 (5 rounds of 8 offsets; append new ones at the end). */
 const ECHO_GOLDEN = [
-  'echo:stepUp:C', 'echo:stepUp:G', 'echo:stepUp:F', 'echo:stepUp:D', 'echo:stepUp:A',
-  'echo:stepDown:G', 'echo:stepDown:A', 'echo:stepDown:F', 'echo:stepDown:D', 'echo:stepDown:C',
-  'echo:skipUp:C', 'echo:skipUp:A', 'echo:skipUp:G', 'echo:skipUp:F', 'echo:skipUp:D',
-  'echo:skipDown:A', 'echo:skipDown:G', 'echo:skipDown:D', 'echo:skipDown:C', 'echo:skipDown:F',
-  'echo:fifthUp:C', 'echo:fifthUp:G', 'echo:fifthUp:F', 'echo:fifthUp:D', 'echo:fifthUp:A',
-  'echo:fifthDown:G', 'echo:fifthDown:C', 'echo:fifthDown:A', 'echo:fifthDown:D', 'echo:fifthDown:F',
-  'echo:octaveUp:C', 'echo:octaveUp:A', 'echo:octaveUp:G', 'echo:octaveUp:F', 'echo:octaveUp:D',
-  'echo:octaveDown:G', 'echo:octaveDown:F', 'echo:octaveDown:C', 'echo:octaveDown:A', 'echo:octaveDown:D',
+  'echo:stepUp:C', 'echo:stepDown:G', 'echo:skipUp:F', 'echo:skipDown:D', 'echo:fifthUp:A', 'echo:fifthDown:C', 'echo:octaveUp:G', 'echo:octaveDown:F',
+  'echo:stepUp:G', 'echo:stepDown:F', 'echo:skipUp:D', 'echo:skipDown:A', 'echo:fifthUp:C', 'echo:fifthDown:G', 'echo:octaveUp:F', 'echo:octaveDown:D',
+  'echo:stepUp:F', 'echo:stepDown:D', 'echo:skipUp:A', 'echo:skipDown:C', 'echo:fifthUp:G', 'echo:fifthDown:F', 'echo:octaveUp:D', 'echo:octaveDown:A',
+  'echo:stepUp:D', 'echo:stepDown:A', 'echo:skipUp:C', 'echo:skipDown:G', 'echo:fifthUp:F', 'echo:fifthDown:D', 'echo:octaveUp:A', 'echo:octaveDown:C',
+  'echo:stepUp:A', 'echo:stepDown:C', 'echo:skipUp:G', 'echo:skipDown:F', 'echo:fifthUp:D', 'echo:fifthDown:A', 'echo:octaveUp:C', 'echo:octaveDown:G',
 ];
 
 describe('canonical item order is pinned', () => {

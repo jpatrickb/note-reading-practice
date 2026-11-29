@@ -18,6 +18,8 @@ import { type PlayHost, PlayShell } from './playShell';
 import './letterMath.css';
 import './echo.css';
 
+/** Beats the tapped key rings alone before the pair replays after an answer. */
+const TAPPED_KEY_LEAD_BEATS = 1.2;
 const MIDDLE_C_MIDI = midi(parseNote('C4'));
 
 /** What the kid reads when the sound is off. */
@@ -189,7 +191,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     },
     // The pair plays with the question (reference first), and again with the answer after the tapped
     // key has rung: a right answer, a miss and "?" all hear it (D4). Nothing here depends on the answer.
-    play: (_id, when) => playPair(when === 'ask' ? 0 : input?.given() ? 1.2 : 0),
+    play: (_id, when) => playPair(when === 'ask' ? 0 : input?.given() ? TAPPED_KEY_LEAD_BEATS : 0),
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = echoItem(itemId);
       const found = `The second note was ${foundWords(item)}: the ${item.target.letter} key.`;
