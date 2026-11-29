@@ -10,6 +10,7 @@ import { placeEngine } from './placeIt';
 import { findEngine } from './findAll';
 import { catcherEngine } from './noteCatcher';
 import { wordEngine } from './wordDecoder';
+import { stepSkipEngine } from './stepSkip';
 import { keySigEngine } from './keySignatures';
 
 export interface CoreMode {
@@ -28,6 +29,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'find', tag: 5, engine: findEngine },
   { id: 'k2s', tag: 6, engine: keyToStaffEngine },
   { id: 'words', tag: 7, engine: wordEngine },
+  { id: 'steps', tag: 8, engine: stepSkipEngine },
   { id: 'keysig', tag: 11, engine: keySigEngine },
 ];
 

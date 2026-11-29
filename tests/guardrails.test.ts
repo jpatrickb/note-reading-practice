@@ -18,6 +18,7 @@ import { ITEMS } from '../src/core/items';
 import { KEY_SIG_MODE, keySigAnswerSpace } from '../src/core/keySignatures';
 import { WORD_MODE, setNameItSource } from '../src/core/wordDecoder';
 import { WORD_LISTS } from '../src/core/words';
+import { STEP_ANSWERS, STEP_SKIP_MODE } from '../src/core/stepSkip';
 import { MOVES, MOVE_MODE } from './fixtures/moves';
 import { T0 } from './helpers';
 import { type Policy, honestLearner, knower, masher, randomGuesser, sandbagger, simulate } from './sim';
@@ -34,6 +35,12 @@ interface Case {
    * a 3-answer mode earned 1 silver in 2 of 5 runs. (Nothing ever unlocks or reaches gold.)
    */
   luckySilver: number;
+  /**
+   * Optional: how many different answers early questions realistically choose among, when that is far fewer than the
+   * pad offers (Key Signatures: 21 pad answers, about 6 askable ones at first). The "repeats are rare" check compares
+   * with chance over THIS many answers. Default: `space.length`.
+   */
+  variedSpace?: number;
 }
 
 /**
@@ -73,7 +80,7 @@ const CASES: Case[] = [
   { name: 'Place It', mode: PLACE_IT_MODE, groups: ['treble', 'bass'], space: placeAnswerSpace('treble'), luckySilver: 0 },
   { name: 'Key to Staff', mode: KEY_TO_STAFF_MODE, groups: ['treble', 'bass'], space: keyAnswerSpace('treble'), luckySilver: 0 },
   // The pad offers 7 letters x natural/sharp/flat (the sharp and flat keys are always on, so they hint at nothing).
-  { name: 'Key Signatures', mode: KEY_SIG_MODE, groups: ['treble', 'bass'], space: keySigAnswerSpace(), luckySilver: 0 },
+  { name: 'Key Signatures', mode: KEY_SIG_MODE, groups: ['treble', 'bass'], space: keySigAnswerSpace(), luckySilver: 0, variedSpace: 7 },
   // Naturals phase: black keys are tips there, so the answers a kid chooses among are the white keys (29 scrolled, 21 iPad, 7 phone).
   { name: 'Note Catcher', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_WHITE_KEYS, luckySilver: 0 },
   { name: 'Note Catcher (visible window, phone)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_PHONE_VIEW.whites, luckySilver: 0 },
@@ -87,6 +94,9 @@ const CASES: Case[] = [
   // The answer space is the seven letters plus the six sharps/flats it asks.
   { name: 'Find All (stage 1, two octaves)', mode: FIND_ALL_MODE, groups: ['near'], space: [...LETTERS, 'F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'], luckySilver: 0 },
   { name: 'Find All (both stages)', mode: FIND_ALL_MODE, groups: ['near', 'keys'], space: [...LETTERS, 'F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'], luckySilver: 0 },
+  // Interval numbers 2nd-8th: seven answers, all on screen from the first question (D63, #44). A 3-answer
+  // step/skip/leap pad was the easy-to-game design this replaces.
+  { name: 'Step or Skip', mode: STEP_SKIP_MODE, groups: ['treble', 'bass'], space: STEP_ANSWERS, luckySilver: 0 },
   { name: 'a mode with three answers', mode: MOVE_MODE, groups: ['a', 'b'], space: MOVES, luckySilver: 1 },
 ];
 const SEEDS = [1, 2, 3, 4, 5];
@@ -114,7 +124,7 @@ describe('every shipped mode is under the guardrails', () => {
   });
 });
 
-describe.each(CASES)('guardrails: $name', ({ mode, groups, space, luckySilver }) => {
+describe.each(CASES)('guardrails: $name', ({ mode, groups, space, luckySilver, variedSpace }) => {
   const run = (policy: Policy<string>, sessions: number, seed: number) =>
     simulate({ mode, groups, policy, sessions, seed });
 
@@ -190,7 +200,7 @@ describe.each(CASES)('guardrails: $name', ({ mode, groups, space, luckySilver })
       const answers = r.picks.map((id) => mode.engine.answerOf(id));
       const repeats = answers.filter((a, i) => i > 0 && a === answers[i - 1]).length;
       // By chance alone a repeat would come up 1 time in `space.length`.
-      expect(repeats / answers.length, `seed ${seed}`).toBeLessThan(0.6 / space.length);
+      expect(repeats / answers.length, `seed ${seed}`).toBeLessThan(0.6 / (variedSpace ?? space.length));
     }
   });
 
