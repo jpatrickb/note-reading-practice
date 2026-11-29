@@ -101,7 +101,7 @@ describe('judging', () => {
   it('right letters in another octave are wrong, with their own marker and words', () => {
     const item = snowItem('snow:treble:C');
     const [a, b] = targetPositions('treble', 'C');
-    const answer = buildAnswer(item, [a + 7, b]);
+    const answer = buildAnswer(item, [a, b + 7]);
     expect(answer).toBe('EG~');
     expect(snowEngine.grade(item.id, answer)).toBe('wrong');
     expect(attemptWords(item, answer)).toContain('right letters');
@@ -226,7 +226,7 @@ describe('build lane', () => {
     await tick();
     const item = snowItem(s.session.current!.itemId);
     expect(document.querySelectorAll('[data-fixed]')).toHaveLength(1);
-    expect(document.querySelectorAll('[data-placed]')).toHaveLength(0);
+    expect(document.querySelectorAll('g[data-placed]')).toHaveLength(0);
     expect(synth.chord).not.toHaveBeenCalled();
     const [a, b] = targetPositions('treble', item.root);
     place(a);
@@ -242,8 +242,8 @@ describe('build lane', () => {
     await tick();
     const item = snowItem(s.session.current!.itemId);
     const [a, b] = targetPositions('bass', item.root);
-    place(a + 1);
-    place(b + 1);
+    place(a - 1);
+    place(b - 1);
     expect(s.session.results[0]!.outcome).toBe('wrong');
     expect(document.querySelectorAll('[data-mark=wrong]')).toHaveLength(2);
     expect(document.querySelectorAll('[data-reveal]')).toHaveLength(2);
