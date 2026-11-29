@@ -15,7 +15,8 @@ import {
   keySigMistake,
   keySigPrompt,
   shown,
-  soundingMidi,
+  soundingMidis,
+  sharpsOrFlats,
   tonicTriad,
   keyTitle,
 } from '../core/keySignatures';
@@ -23,6 +24,7 @@ import { coreMode } from '../core/modes';
 import { type AnswerName, type Clef } from '../core/music';
 import { GLYPHS } from '../render/glyphs';
 import { renderKeyStaff } from '../render/keySignature';
+import { renderStaffSequence } from '../render/staffSequence';
 import { type AccidentalAnswer, accidentalPad, parseAnswerToken } from './accidentalInput';
 import { clear, h } from './dom';
 import type { AnswerInput } from './letterPad';
@@ -33,43 +35,135 @@ import './keySignatures.css';
 
 const frequencyOf = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
+const SLOTS = 3;
+
+/** 'F# C G#' as kids read it: F♯ C G♯. */
+const showAll = (names: string) => names.split(' ').map(shown).join(' ');
+
+export interface KeySigInput extends AnswerInput<string> {
+  /** The names entered so far (after an answer: the whole attempt), for the reveal staff. */
+  given(): string[];
+}
+
 /**
- * The pad, with ♯/♭ always on. Answers are bare names ('G', 'Bb'): the engine compares them with the item's spelled
- * answer. Never the 12-key keyboard: a key has no spelling, and "which key is six sharps" is exactly the spelling.
+ * The pad, with ♯/♭ always on, plus three slots for the notes-in-a-key questions. A name question answers on the first
+ * letter; a spelling question fills the slots left to right (tap a filled slot to clear from there, Backspace removes
+ * the last) and answers when the third is in. Answers are bare names ('G', 'Bb') joined by spaces ('F# C G#'): the engine
+ * compares them with the item's spelled answer. Never the 12-key keyboard: a key has no spelling.
  */
-export function keySigInput(onAnswer: (answer: string | null) => void, target: (id: string) => string): AnswerInput<string> {
-  const bare = (t: AccidentalAnswer | null) => (t === null ? null : parseAnswerToken(t)!.name);
+export function keySigInput(onAnswer: (answer: string | null) => void): KeySigInput {
+  let need = 1;
+  let picked: string[] = [];
+  let open = true;
+  let wrong: boolean[] = [];
+
+  const slots = Array.from({ length: SLOTS }, (_, i) => h('button', { class: 'ks-slot', type: 'button', onClick: () => open && clearFrom(i) }, '?'));
+  const slotRow = h('div', { class: 'ks-slots', role: 'group', 'aria-label': 'Your notes, in order', hidden: true }, ...slots);
   const pad = accidentalPad({
     label: 'Key names',
     accidentals: () => true,
-    target: (id) => target(id) as AnswerName,
-    onAnswer: (t) => onAnswer(bare(t)),
+    target: (id) => keySigAnswer(keySigItem(id)) as AnswerName,
+    onAnswer: (t) => (t === null ? onAnswer(null) : void take(parseAnswerToken(t)!.name)),
   });
+  const el = h('div', { class: 'ks-input' }, slotRow, pad.el);
+
+  const draw = () => {
+    slots.forEach((s, i) => {
+      s.hidden = i >= need;
+      const name = picked[i];
+      s.textContent = name ? shown(name) : '?';
+      s.classList.toggle('is-filled', !!name);
+      s.classList.toggle('is-wrong', !!wrong[i]);
+      s.setAttribute('aria-label', name ? `Note ${i + 1}, ${shown(name)}. Tap to clear.` : `Note ${i + 1}, empty`);
+    });
+    slotRow.hidden = need === 1;
+  };
+  function clearFrom(i: number) {
+    picked = picked.slice(0, i);
+    draw();
+  }
+  /** One more name; answers when it is the last. */
+  function take(name: string): void {
+    if (!open || picked.length >= need) return;
+    picked.push(name);
+    draw();
+    if (picked.length === need) onAnswer(picked.join(' '));
+  }
+
   return {
-    ...pad,
-    markWrong: (id, answer) => pad.markWrong(id, `pad:${answer}` as AccidentalAnswer),
+    el,
+    given: () => picked,
+    ask(id) {
+      need = keySigItem(id).rung === 'inKey' ? SLOTS : 1;
+      picked = [];
+      wrong = [];
+      draw();
+      pad.ask?.(id);
+    },
+    setEnabled(next) {
+      open = next;
+      pad.setEnabled(next);
+      slots.forEach((s) => (s.disabled = !next));
+      if (next) {
+        wrong = [];
+        draw();
+      }
+    },
+    markRight: (id) => (keySigItem(id).rung === 'name' ? pad.markRight(id) : slotRow),
+    markWrong(id, answer) {
+      if (keySigItem(id).rung === 'name') return pad.markWrong(id, `pad:${answer}` as AccidentalAnswer);
+      const want = keySigAnswer(keySigItem(id)).split(' ');
+      picked = answer.split(' ');
+      wrong = picked.map((n, i) => n !== want[i]);
+      draw();
+      return slotRow;
+    },
     fromKey(e) {
       const r = pad.fromKey(e);
-      return r === undefined || r === 'handled' ? r : { answer: bare(r.answer) };
+      if (r === undefined) {
+        if (e.key === 'Backspace' && open && picked.length) return clearFrom(picked.length - 1), 'handled';
+        return undefined;
+      }
+      if (r === 'handled') return r;
+      if (r.answer === null) return { answer: null };
+      // `take` answers by itself when the last note goes in, so the shell must not submit this key a second time.
+      take(parseAnswerToken(r.answer)!.name);
+      return 'handled';
     },
+    dispose: () => pad.dispose?.(),
   };
 }
 
 export function keySignaturesPlay(host: PlayHost<string>, synth: Synth): PlayShell<string> {
   const promptEl = h('div', { class: 'ks-question', 'data-testid': 'ks-question' });
-  const draw = (item: KeySigItem, opts: { state?: 'correct' | 'wrong' | 'reveal'; label?: string } = {}) => {
+  let input: KeySigInput | null = null;
+  const draw = (item: KeySigItem, reveal: 'correct' | 'wrong' | 'reveal' | null = null) => {
     clear(promptEl);
     promptEl.dataset.item = item.id;
-    promptEl.append(h('p', { class: 'ks-prompt' }, keySigPrompt(item)), h('div', { class: 'staff-host' }, renderKeyStaff(item.key.count, item.clef, { note: item.note, ...opts })));
+    const answer = reveal ? keySigAnswer(item) : '';
+    let staff: SVGSVGElement;
+    if (item.rung === 'name') {
+      staff = renderKeyStaff(item.key.count, item.clef, { state: reveal ?? 'idle', label: reveal ? shown(answer) : undefined });
+    } else {
+      const want = answer ? answer.split(' ') : [];
+      const got = input?.given() ?? [];
+      staff = renderStaffSequence(item.notes!, item.clef, {
+        keySignature: item.key.count,
+        states: reveal ? want.map((w, i) => (reveal === 'reveal' ? 'reveal' : got[i] === w ? 'right' : 'wrong')) : undefined,
+        labels: reveal ? want.map(shown) : undefined,
+      });
+      staff.setAttribute('aria-label', `${item.clef} clef, key signature with ${sharpsOrFlats(item.key.count)}, and 3 notes`);
+    }
+    promptEl.append(h('p', { class: 'ks-prompt' }, keySigPrompt(item)), h('div', { class: 'staff-host ks-staff' }, staff));
   };
   return new PlayShell<string>(host, {
     unit: 'skills',
     screenClass: 'key-signatures',
     cardClass: 'staff-card ks-card',
     promptEl,
-    input: (onAnswer) => keySigInput(onAnswer, (id) => host.session.mode.engine.answerOf(id)),
+    input: (onAnswer) => (input = keySigInput(onAnswer)),
     newBadge: '✨ New question! Know it? If not, tap ?',
-    answerLabel: shown,
+    answerLabel: showAll,
     correctMs: 1000,
     mastered: (state) => {
       const c = medalCounts(state);
@@ -79,13 +173,13 @@ export function keySignaturesPlay(host: PlayHost<string>, synth: Synth): PlayShe
     // Only now does the name appear: the key beside its signature, or the note as it sounds in the key.
     reveal: (id, outcome) => {
       const item = keySigItem(id);
-      draw(item, { state: outcome === 'correct' ? 'correct' : outcome === 'wrong' ? 'wrong' : 'reveal', label: shown(keySigAnswer(item)) });
+      draw(item, outcome === 'correct' ? 'correct' : outcome === 'wrong' ? 'wrong' : 'reveal');
     },
     /** Relative pitch: after the answer, the key's tonic chord (the note itself for an 'inKey' question). Nothing sounds on ask. */
     play: (id, when) => {
       if (when === 'ask') return;
       const item = keySigItem(id);
-      if (item.rung === 'inKey') return synth.note(frequencyOf(soundingMidi(item)), 0, 1.2);
+      if (item.rung === 'inKey') return soundingMidis(item).forEach((m, i) => synth.note(frequencyOf(m), i * 0.55, 0.9));
       const [r, t, f] = tonicTriad(item.key);
       [r, t, f].forEach((m, i) => synth.note(frequencyOf(m), i * 0.3, 0.7));
       synth.chord([r, t, f], 1.0, 1.4);
@@ -95,14 +189,14 @@ export function keySignaturesPlay(host: PlayHost<string>, synth: Synth): PlayShe
       const hint = keySigHint(item);
       const target = keySigAnswer(item);
       const answerIs =
-        item.rung === 'name' ? `This is ${keyTitle(item.key)}.` : `This note is ${shown(target)}${item.key.count === 0 ? '' : ` in ${keyTitle(item.key)}`}.`;
+        item.rung === 'name' ? `This is ${keyTitle(item.key)}.` : `In ${keyTitle(item.key)} these notes are ${showAll(target)}.`;
       const kind = keySigMistake(item, answer);
       const lead = kind
         ? `${kind} ${answerIs}`
         : isNew
           ? `Here's a new one! ${answerIs}`
           : outcome === 'wrong'
-            ? `Not ${shown(answer!)}. ${answerIs}`
+            ? `Not ${showAll(answer!)}. ${answerIs}`
             : `${answerIs} Thanks for being honest!`;
       return h(
         'div',
@@ -189,7 +283,7 @@ export function renderKeySigMap(state: StudentState, now: number, lanes?: readon
                 title: lvl === 'locked' ? 'Coming soon' : label,
                 style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
               },
-              lvl === 'locked' ? '' : shown(keySigAnswer(item)),
+              lvl === 'locked' ? '' : shown(item.key.name),
             );
           }),
         ),
@@ -204,7 +298,7 @@ export function renderKeySigMap(state: StudentState, now: number, lanes?: readon
       return [
         clefs.length > 1 && h('h3', { class: 'map-head' }, clef === 'treble' ? 'Treble clef' : 'Bass clef'),
         row('Name the key', items.filter((i) => i.rung === 'name')),
-        row('Notes in a key', items.filter((i) => i.rung === 'inKey')),
+        row('Spell notes in a key', items.filter((i) => i.rung === 'inKey')),
       ];
     }),
   );

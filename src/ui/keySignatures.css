@@ -1,6 +1,6 @@
 /* Key Signatures. Theme variables only (see styles.css :root); the map reuses Letter Math's squares. */
 .ks-card {
-  min-height: 34dvh;
+  min-height: 0; /* give up space first: the pad must stay in view after a wrong answer */
   padding-top: 36px; /* the top strip is the "new" badge's */
 }
 .ks-question {
@@ -10,6 +10,48 @@
   margin: 0 0 4px;
   font-size: clamp(1.3rem, 4vw, 2rem);
   font-weight: 700;
+}
+/* A shorter staff than the default 42dvh, so the card, the hint and the pad fit a 1280x720 screen without scrolling. */
+.ks-staff .staff {
+  max-height: 32dvh;
+}
+.key-signatures .hint p {
+  margin: 2px 0;
+}
+
+/* The three note slots of a spelling question, above the pad. */
+.ks-input {
+  width: 100%;
+}
+.ks-slots {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.ks-slots[hidden],
+.ks-slot[hidden] {
+  display: none;
+}
+.ks-slot {
+  min-width: 64px;
+  min-height: 52px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 3px solid var(--primary);
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-size: 1.5rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ks-slot:not(.is-filled) {
+  border-style: dashed;
+  color: var(--muted);
+}
+.ks-slot.is-wrong {
+  border-color: var(--wrong);
 }
 /* Many more squares than Letter Math's 7 per row: wrap them. */
 .ks-cells {

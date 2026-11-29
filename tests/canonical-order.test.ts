@@ -110,15 +110,13 @@ const ECHO_GOLDEN = [
   'echo:stepUp:A', 'echo:stepDown:C', 'echo:skipUp:G', 'echo:skipDown:F', 'echo:fifthUp:D', 'echo:fifthDown:A', 'echo:octaveUp:C', 'echo:octaveDown:G',
 ];
 
-/** Key Signatures: index 0..57 (per clef: 9 keys, 16 notes in a key, then the four keys with 5 and 6 accidentals). */
+/** Key Signatures: index 0..41 (per clef: 9 keys, 8 three-note spellings, then the four keys with 5 and 6 accidentals). */
 const KEY_SIGNATURES_GOLDEN = [
   'ks:treble:G', 'ks:treble:F', 'ks:treble:D', 'ks:treble:Bb', 'ks:treble:C', 'ks:treble:A', 'ks:treble:Eb', 'ks:treble:E', 'ks:treble:Ab',
-  'ks:treble:G:F', 'ks:treble:G:C', 'ks:treble:F:B', 'ks:treble:F:A', 'ks:treble:D:C', 'ks:treble:D:B', 'ks:treble:Bb:E', 'ks:treble:Bb:G',
-  'ks:treble:A:G', 'ks:treble:A:E', 'ks:treble:Eb:A', 'ks:treble:Eb:F', 'ks:treble:E:D', 'ks:treble:E:A', 'ks:treble:Ab:D', 'ks:treble:Ab:G',
+  'ks:treble:in:G', 'ks:treble:in:F', 'ks:treble:in:D', 'ks:treble:in:Bb', 'ks:treble:in:A', 'ks:treble:in:Eb', 'ks:treble:in:E', 'ks:treble:in:Ab',
   'ks:treble:B', 'ks:treble:Db', 'ks:treble:F#', 'ks:treble:Gb',
   'ks:bass:G', 'ks:bass:F', 'ks:bass:D', 'ks:bass:Bb', 'ks:bass:C', 'ks:bass:A', 'ks:bass:Eb', 'ks:bass:E', 'ks:bass:Ab',
-  'ks:bass:G:F', 'ks:bass:G:C', 'ks:bass:F:B', 'ks:bass:F:A', 'ks:bass:D:C', 'ks:bass:D:B', 'ks:bass:Bb:E', 'ks:bass:Bb:G',
-  'ks:bass:A:G', 'ks:bass:A:E', 'ks:bass:Eb:A', 'ks:bass:Eb:F', 'ks:bass:E:D', 'ks:bass:E:A', 'ks:bass:Ab:D', 'ks:bass:Ab:G',
+  'ks:bass:in:G', 'ks:bass:in:F', 'ks:bass:in:D', 'ks:bass:in:Bb', 'ks:bass:in:A', 'ks:bass:in:Eb', 'ks:bass:in:E', 'ks:bass:in:Ab',
   'ks:bass:B', 'ks:bass:Db', 'ks:bass:F#', 'ks:bass:Gb',
 ];
 

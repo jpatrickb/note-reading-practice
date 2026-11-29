@@ -135,8 +135,8 @@ export interface KeySigItem {
   clef: Clef;
   rung: KeyRung;
   key: MajorKey;
-  /** 'inKey' only: the note shown (written with no accidental of its own). */
-  note?: Note;
+  /** 'inKey' only: the three notes shown, in order (each written with no accidental of its own). */
+  notes?: Note[];
 }
 
 /**
@@ -148,45 +148,51 @@ const NAME_ORDER = ['G', 'F', 'D', 'Bb', 'C', 'A', 'Eb', 'E', 'Ab'] as const;
 const NAME_ORDER_LATE = ['B', 'Db', 'F#', 'Gb'] as const;
 
 /**
- * The 'inKey' rung: a signature and ONE note written with no accidental; name the note as it sounds in this key.
- * Per key, one note the signature ALTERS and one it leaves alone, so "add the signature's accidental" is not
- * a rule that works: you must check whether this letter is in the signature. Notes sit inside the staff (no ledger
- * lines), and some are an octave away from the accidental's own line, because a signature applies to every octave.
+ * The 'inKey' rung: a signature and THREE notes written with no accidental; spell all three, in order, as they sound in
+ * this key ("F♯ C G♯"). One wrong note is a wrong answer. Why three: a kid who can read a note's letter (Name It's skill)
+ * has two answers for ONE note (the letter, or the letter with the signature's accidental): a coin flip. Three
+ * notes in a row are 1 in 8 for that guesser. Every item mixes notes the signature ALTERS with notes it leaves alone (at
+ * least one of each, never all the same kind), so "add the signature's accidental to everything" fails. Notes sit inside
+ * the staff (no ledger lines), and some are an octave away from the accidental's own line: a signature covers every octave.
+ * An asterisk marks a note the key alters (only for reading this table; the code works it out from the signature).
  */
-const IN_KEY: Record<Clef, readonly (readonly [key: string, altered: string, left: string])[]> = {
+const IN_KEY: Record<Clef, readonly (readonly [key: string, notes: string])[]> = {
   treble: [
-    ['G', 'F5', 'C5'],
-    ['F', 'B4', 'A4'],
-    ['D', 'C5', 'B4'],
-    ['Bb', 'E5', 'G4'],
-    ['A', 'G4', 'E5'],
-    ['Eb', 'A4', 'F4'],
-    ['E', 'D5', 'A4'],
-    ['Ab', 'D5', 'G4'],
+    ['G', 'B4 F5 D5'],
+    ['F', 'D5 B4 G4'],
+    ['D', 'E5 C5 F4'],
+    ['Bb', 'G4 E5 C5'],
+    ['A', 'F5 B4 G4'],
+    ['Eb', 'A4 F4 B4'],
+    ['E', 'D5 G4 B4'],
+    ['Ab', 'E4 C5 D5'],
   ],
   bass: [
-    ['G', 'F3', 'C3'],
-    ['F', 'B2', 'A2'],
-    ['D', 'C3', 'B2'],
-    ['Bb', 'E3', 'G3'],
-    ['A', 'G3', 'E3'],
-    ['Eb', 'A2', 'F3'],
-    ['E', 'D3', 'A2'],
-    ['Ab', 'D3', 'G2'],
+    ['G', 'B2 F3 D3'],
+    ['F', 'D3 B2 G2'],
+    ['D', 'E3 C3 F3'],
+    ['Bb', 'G3 E3 C3'],
+    ['A', 'F3 B2 G2'],
+    ['Eb', 'A2 F3 B2'],
+    ['E', 'D3 G3 B2'],
+    ['Ab', 'E3 C3 D3'],
   ],
 };
 
 const nameItem = (clef: Clef, key: string): KeySigItem => ({ id: `ks:${clef}:${key}`, clef, rung: 'name', key: keyOf(key) });
-const inKeyItem = (clef: Clef, key: string, noteId: string): KeySigItem => {
-  const note = parseNote(noteId);
-  return { id: `ks:${clef}:${key}:${note.letter}`, clef, rung: 'inKey', key: keyOf(key), note };
-};
+const inKeyItem = (clef: Clef, key: string, notes: string): KeySigItem => ({
+  id: `ks:${clef}:in:${key}`,
+  clef,
+  rung: 'inKey',
+  key: keyOf(key),
+  notes: notes.split(' ').map(parseNote),
+});
 
-/** A clef's teaching lane: the nine easy keys, then reading notes in them, then the keys with 5 and 6 accidentals. */
+/** A clef's teaching lane: the nine easy keys, then spelling notes in them, then the keys with 5 and 6 accidentals. */
 function lane(clef: Clef): KeySigItem[] {
   return [
     ...NAME_ORDER.map((k) => nameItem(clef, k)),
-    ...IN_KEY[clef].flatMap(([key, altered, left]) => [inKeyItem(clef, key, altered), inKeyItem(clef, key, left)]),
+    ...IN_KEY[clef].map(([key, notes]) => inKeyItem(clef, key, notes)),
     ...NAME_ORDER_LATE.map((k) => nameItem(clef, k)),
   ];
 }
@@ -198,23 +204,25 @@ function lane(clef: Clef): KeySigItem[] {
 export const CANONICAL_ORDER: readonly string[] = [
   // treble: name rung
   'ks:treble:G', 'ks:treble:F', 'ks:treble:D', 'ks:treble:Bb', 'ks:treble:C', 'ks:treble:A', 'ks:treble:Eb', 'ks:treble:E', 'ks:treble:Ab',
-  // treble: in the key
-  'ks:treble:G:F', 'ks:treble:G:C', 'ks:treble:F:B', 'ks:treble:F:A', 'ks:treble:D:C', 'ks:treble:D:B', 'ks:treble:Bb:E', 'ks:treble:Bb:G',
-  'ks:treble:A:G', 'ks:treble:A:E', 'ks:treble:Eb:A', 'ks:treble:Eb:F', 'ks:treble:E:D', 'ks:treble:E:A', 'ks:treble:Ab:D', 'ks:treble:Ab:G',
+  // treble: three notes in the key
+  'ks:treble:in:G', 'ks:treble:in:F', 'ks:treble:in:D', 'ks:treble:in:Bb', 'ks:treble:in:A', 'ks:treble:in:Eb', 'ks:treble:in:E', 'ks:treble:in:Ab',
   // treble: five and six accidentals
   'ks:treble:B', 'ks:treble:Db', 'ks:treble:F#', 'ks:treble:Gb',
   // bass
   'ks:bass:G', 'ks:bass:F', 'ks:bass:D', 'ks:bass:Bb', 'ks:bass:C', 'ks:bass:A', 'ks:bass:Eb', 'ks:bass:E', 'ks:bass:Ab',
-  'ks:bass:G:F', 'ks:bass:G:C', 'ks:bass:F:B', 'ks:bass:F:A', 'ks:bass:D:C', 'ks:bass:D:B', 'ks:bass:Bb:E', 'ks:bass:Bb:G',
-  'ks:bass:A:G', 'ks:bass:A:E', 'ks:bass:Eb:A', 'ks:bass:Eb:F', 'ks:bass:E:D', 'ks:bass:E:A', 'ks:bass:Ab:D', 'ks:bass:Ab:G',
+  'ks:bass:in:G', 'ks:bass:in:F', 'ks:bass:in:D', 'ks:bass:in:Bb', 'ks:bass:in:A', 'ks:bass:in:Eb', 'ks:bass:in:E', 'ks:bass:in:Ab',
   'ks:bass:B', 'ks:bass:Db', 'ks:bass:F#', 'ks:bass:Gb',
 ];
 
-/** The answer: the key's name ('name'), or the shown note's letter with the signature applied ('inKey'): 'F#'. */
-export function keySigAnswer(item: KeySigItem): AnswerName {
-  if (item.rung === 'name') return item.key.name;
-  const n = item.note!;
-  return answerName(written(n.letter, n.octave, accidentalFor(item.key.count, n.letter)));
+/** One shown note with the signature applied, as an answer name: F with one sharp is 'F#'. */
+export const noteAnswer = (item: KeySigItem, n: Note): AnswerName => answerName(written(n.letter, n.octave, accidentalFor(item.key.count, n.letter)));
+
+/** The names of an 'inKey' item's notes, in order: ['F#', 'C', 'G#']. */
+export const inKeyAnswers = (item: KeySigItem): AnswerName[] => item.notes!.map((n) => noteAnswer(item, n));
+
+/** The answer: the key's name ('name'), or the three notes as they sound in the key, space-separated ('inKey'): 'F# C G#'. */
+export function keySigAnswer(item: KeySigItem): string {
+  return item.rung === 'name' ? item.key.name : inKeyAnswers(item).join(' ');
 }
 
 export const KEY_SIGNATURES = defineItemSet<KeySigItem, string>({
@@ -239,27 +247,30 @@ export const isKeySigItemId = (id: string) => id.startsWith('ks:');
 export const keySigItem = (id: string): KeySigItem => KEY_SIGNATURES.get(id);
 
 /**
- * Every answer the pad offers: the seven letters, each natural, ♯ or ♭ (the ♯/♭ keys are always on, so their
- * mere presence never hints that an answer has an accidental).
+ * What a kid can answer with. A name question takes one of the 21 names the pad builds (the seven letters, each natural, ♯
+ * or ♭; the ♯/♭ keys are always on, so their presence hints at nothing). A note-spelling question takes three of them in
+ * order: 9,261 strings, far too many to enumerate, so this lists the 21 names plus every real spelling answer.
  */
-export function keySigAnswerSpace(): AnswerName[] {
-  return (['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const).flatMap((l) => [l, `${l}#`, `${l}b`] as AnswerName[]);
+export function keySigAnswerSpace(): string[] {
+  const names = (['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const).flatMap((l) => [l, `${l}#`, `${l}b`]);
+  const spellings = KEY_SIGNATURES.items.filter((i) => i.rung === 'inKey').map(keySigAnswer);
+  return [...names, ...new Set(spellings)];
 }
 
 // ───────────────────────── wording ─────────────────────────
 
-/** Short name for toasts and the summary: "G major", "F in G major". */
+/** Short name for toasts and the summary: "G major", "notes in G major". */
 export function keySigLabel(id: string): string {
   const item = keySigItem(id);
   const clef = item.clef === 'treble' ? 'treble clef' : 'bass clef';
-  return item.rung === 'name' ? `${keyTitle(item.key)} (${clef})` : `${item.note!.letter} in ${keyTitle(item.key)} (${clef})`;
+  return item.rung === 'name' ? `${keyTitle(item.key)} (${clef})` : `notes in ${keyTitle(item.key)} (${clef})`;
 }
 
 export const sharpsOrFlats = (count: number): string =>
   count === 0 ? 'no sharps or flats' : `${Math.abs(count)} ${count > 0 ? 'sharp' : 'flat'}${Math.abs(count) === 1 ? '' : 's'}`;
 
 /** The question, no clues in it. */
-export const keySigPrompt = (item: KeySigItem) => (item.rung === 'name' ? 'Which major key is this?' : 'Name this note, in this key.');
+export const keySigPrompt = (item: KeySigItem) => (item.rung === 'name' ? 'Which major key is this?' : 'Spell these notes, in this key.');
 
 /** The same key under another spelling? (F♯ for G♭.) */
 const sameKey = (a: string, b: string) => {
@@ -268,22 +279,31 @@ const sameKey = (a: string, b: string) => {
   return !!pa && !!pb && midi({ letter: pa.letter, octave: 4, acc: pa.acc }) % 12 === midi({ letter: pb.letter, octave: 4, acc: pb.acc }) % 12;
 };
 
-/** The kind sentence after a wrong answer (or null): the same key under another name, or an unneeded/missing accidental. */
+/** The kind sentence after a wrong answer (or null): the same key under another name, or a missing/unneeded accidental. */
 export function keySigMistake(item: KeySigItem, answer: string | null): string | null {
   if (answer === null) return null;
   const target = keySigAnswer(item);
   if (answer === target) return null;
-  const given = parseAnswerName(answer);
-  const t = parseAnswerName(target)!;
-  if (given && sameKey(answer, target)) {
-    return item.rung === 'name'
+  if (item.rung === 'name') {
+    return parseAnswerName(answer) && sameKey(answer, target)
       ? `${shown(answer)} and ${shown(target)} are the same piano key. This signature has ${sharpsOrFlats(item.key.count)}, so we call it ${shown(target)}.`
-      : `${shown(answer)} and ${shown(target)} are the same piano key. In ${keyTitle(item.key)} this note is spelled ${shown(target)}.`;
+      : null;
   }
-  if (item.rung === 'inKey' && given && given.letter === t.letter) {
+  // The first note that is wrong, named kindly (the right letter with the wrong accidental is the common slip).
+  const want = inKeyAnswers(item);
+  const got = answer.split(' ');
+  const i = want.findIndex((w, k) => got[k] !== w);
+  const given = parseAnswerName(got[i] ?? '');
+  const t = parseAnswerName(want[i]!)!;
+  const which = `Note ${i + 1}`;
+  if (!given) return null;
+  if (sameKey(got[i]!, want[i]!) && given.letter !== t.letter) {
+    return `${which}: ${shown(got[i]!)} and ${shown(want[i]!)} are the same piano key. In ${keyTitle(item.key)} this one is spelled ${shown(want[i]!)}.`;
+  }
+  if (given.letter === t.letter) {
     return t.acc === 0
-      ? `The signature does not change ${t.letter}, so it stays ${t.letter}.`
-      : `Right letter! The signature puts a ${t.acc > 0 ? 'sharp' : 'flat'} on every ${t.letter}, in every octave.`;
+      ? `${which}: the signature does not change ${t.letter}, so it stays ${t.letter}.`
+      : `${which}: the signature puts a ${t.acc > 0 ? 'sharp' : 'flat'} on every ${t.letter}, in every octave, so it is ${shown(want[i]!)}.`;
   }
   return null;
 }
@@ -299,14 +319,16 @@ export function keySigHint(item: KeySigItem): KeyHint {
   const altered = alteredLetters(count);
   const names = altered.map((l) => `${l}${count > 0 ? '♯' : '♭'}`);
   if (item.rung === 'inKey') {
-    const n = item.note!;
-    const acc = accidentalFor(count, n.letter);
+    const walk = item.notes!.map((n) => {
+      const out = noteAnswer(item, n);
+      return accidentalFor(count, n.letter) === 0 ? `${n.letter} stays ${n.letter}` : `${n.letter} becomes ${shown(out)}`;
+    });
     return {
       lines: [
         count === 0
           ? 'C major has no sharps or flats, so every note keeps its plain name.'
           : `${key} has ${sharpsOrFlats(count)}: ${names.join(' ')}. Every ${altered.join(', ')} is ${count > 0 ? 'sharp' : 'flat'}, in every octave.`,
-        acc === 0 ? `${n.letter} is not in the list, so it stays ${n.letter}.` : `${n.letter} is in the list, so this note is ${shown(keySigAnswer(item))}.`,
+        `Your notes: ${walk.join(', ')}.`,
       ],
     };
   }
@@ -338,8 +360,5 @@ export function tonicTriad(key: MajorKey): [number, number, number] {
   return [root, root + 4, root + 7];
 }
 
-/** The pitch (MIDI) the item's answer sounds at: the shown note with the signature applied. */
-export function soundingMidi(item: KeySigItem): number {
-  const n = item.note!;
-  return midi(written(n.letter, n.octave, accidentalFor(item.key.count, n.letter)));
-}
+/** The pitches (MIDI) an 'inKey' item's answer sounds at, in order: the shown notes with the signature applied. */
+export const soundingMidis = (item: KeySigItem): number[] => item.notes!.map((n) => midi(written(n.letter, n.octave, accidentalFor(item.key.count, n.letter))));

@@ -23,16 +23,17 @@ import {
   shown,
   signatureNotes,
   signaturePositions,
-  soundingMidi,
+  soundingMidis,
   tonicTriad,
 } from '../src/core/keySignatures';
-import { type Clef, noteId, parseAnswerName, midi } from '../src/core/music';
+import { type Clef, noteId, parseAnswerName, parseNote, staffPosition, midi } from '../src/core/music';
 import { renderStaffSequence } from '../src/render/staffSequence';
 import { KEY_SIG_X, keySignatureWidth, renderKeyStaff } from '../src/render/keySignature';
 import { GLYPHS } from '../src/render/glyphs';
 import { yOf } from '../src/render/staff';
 import { T0 } from './helpers';
-import { type Policy, simulate } from './sim';
+import { NAME_IT_MODE } from '../src/core/session';
+import { type Policy, honestLearner, simulate } from './sim';
 
 // ───────────────────────── geometry ─────────────────────────
 
@@ -122,11 +123,11 @@ describe('the major keys', () => {
 describe('items', () => {
   const lane = (clef: Clef) => KEY_SIGNATURES.groups[clef]!;
 
-  it('each clef lane asks 13 keys (including C, no accidentals) and 16 notes in a key', () => {
+  it('each clef lane asks 13 keys (including C, no accidentals) and 8 three-note spellings', () => {
     for (const clef of ['treble', 'bass'] as const) {
       const items = lane(clef);
       expect(items.filter((i) => i.rung === 'name').map((i) => i.key.name)).toEqual(['G', 'F', 'D', 'Bb', 'C', 'A', 'Eb', 'E', 'Ab', 'B', 'Db', 'F#', 'Gb']);
-      expect(items.filter((i) => i.rung === 'inKey')).toHaveLength(16);
+      expect(items.filter((i) => i.rung === 'inKey')).toHaveLength(8);
     }
   });
 
@@ -140,62 +141,68 @@ describe('items', () => {
     }
   });
 
-  it('a name answer is the key; an inKey answer is the note with the signature applied (F in G major is F♯)', () => {
+  it('a name answer is the key; an inKey answer is the three notes with the signature applied, in order', () => {
     expect(keySigAnswer(keySigItem('ks:treble:G'))).toBe('G');
-    expect(keySigAnswer(keySigItem('ks:treble:G:F'))).toBe('F#');
-    expect(keySigAnswer(keySigItem('ks:treble:G:C'))).toBe('C'); // not in the signature
-    expect(keySigAnswer(keySigItem('ks:treble:F:B'))).toBe('Bb');
-    expect(keySigAnswer(keySigItem('ks:bass:Ab:D'))).toBe('Db');
-    expect(keySigAnswer(keySigItem('ks:bass:E:D'))).toBe('D#');
+    expect(keySigAnswer(keySigItem('ks:treble:in:G'))).toBe('B F# D'); // F is the only note G major alters
+    expect(keySigAnswer(keySigItem('ks:treble:in:F'))).toBe('D Bb G');
+    expect(keySigAnswer(keySigItem('ks:bass:in:Ab'))).toBe('Eb C Db');
+    expect(keySigAnswer(keySigItem('ks:bass:in:E'))).toBe('D# G# B');
+    expect(keySigAnswer(keySigItem('ks:treble:in:A'))).toBe('F# B G#');
     expect(keySigAnswer(keySigItem('ks:treble:F#'))).toBe('F#');
     expect(keySigAnswer(keySigItem('ks:treble:Gb'))).toBe('Gb');
   });
 
-  it('every key has one note its signature changes and one it leaves alone, so "add the accidental" is not a rule', () => {
-    for (const key of ['G', 'F', 'D', 'Bb', 'A', 'Eb', 'E', 'Ab']) {
-      for (const clef of ['treble', 'bass'] as const) {
-        const items = lane(clef).filter((i) => i.rung === 'inKey' && i.key.name === key);
-        expect(items.map((i) => accidentalFor(i.key.count, i.note!.letter) !== 0).sort()).toEqual([false, true]);
+  it('every spelling mixes notes the signature changes with notes it leaves alone, never all of one kind', () => {
+    for (const clef of ['treble', 'bass'] as const) {
+      for (const i of lane(clef).filter((x) => x.rung === 'inKey')) {
+        expect(i.notes).toHaveLength(3);
+        const altered = i.notes!.map((n) => accidentalFor(i.key.count, n.letter) !== 0);
+        expect(altered.some(Boolean) && altered.some((a) => !a), i.id).toBe(true);
+        expect(new Set(i.notes!.map((n) => n.letter)).size, `${i.id} letters`).toBe(3);
       }
     }
+  });
+
+  it('a spelling has 8 possible answers for a guesser who reads the letters and the signature kind (1 in 8), not 2', () => {
+    const i = keySigItem('ks:treble:in:G');
+    expect(2 ** i.notes!.length).toBe(8);
   });
 
   it('shows notes with no accidental of their own, inside the staff with no ledger lines', () => {
     for (const clef of ['treble', 'bass'] as const) {
       for (const i of lane(clef).filter((x) => x.rung === 'inKey')) {
-        expect(i.note!.acc, i.id).toBeUndefined();
-        const svg = renderKeyStaff(i.key.count, clef, { note: i.note });
+        const svg = renderStaffSequence(i.notes!, clef, { keySignature: i.key.count });
         expect(svg.querySelectorAll('.staff__ledger'), i.id).toHaveLength(0);
-        const pos = svg.querySelector('path.staff__note')!.getAttribute('transform')!;
-        const y = Number(/translate\(([-\d.]+) ([-\d.]+)\)/.exec(pos)![2]);
-        expect(y, i.id).toBeGreaterThanOrEqual(yOf(8));
-        expect(y, i.id).toBeLessThanOrEqual(yOf(0));
+        for (const n of i.notes!) {
+          expect(n.acc, i.id).toBeUndefined();
+          const p = staffPosition(n, clef);
+          expect(p >= 0 && p <= 8, `${i.id} ${noteId(n)}`).toBe(true);
+        }
+        expect(svg.querySelectorAll('.staff-seq__group path.staff__note'), i.id).toHaveLength(3);
       }
     }
   });
 
   it('ids are unique, labelled kindly, and the pad space holds every answer', () => {
     const space = new Set(keySigAnswerSpace());
-    expect(space.size).toBe(21);
     for (const i of KEY_SIGNATURES.items) {
       expect(space.has(keySigAnswer(i)), i.id).toBe(true);
       expect(keySigLabel(i.id)).toMatch(/major/);
     }
     expect(keySigLabel('ks:treble:G')).toBe('G major (treble clef)');
-    expect(keySigLabel('ks:bass:G:F')).toBe('F in G major (bass clef)');
+    expect(keySigLabel('ks:bass:in:G')).toBe('notes in G major (bass clef)');
   });
 
   it('does not put the answer in the prompt', () => {
     expect(keySigPrompt(keySigItem('ks:treble:G'))).toBe('Which major key is this?');
-    expect(keySigPrompt(keySigItem('ks:treble:G:F'))).not.toMatch(/G|sharp|F/);
+    expect(keySigPrompt(keySigItem('ks:treble:in:G'))).not.toMatch(/G|sharp|F/);
   });
 
-  it('plays the tonic triad (relative pitch) and the note as it sounds in the key', () => {
+  it('plays the tonic triad (relative pitch) and the notes as they sound in the key', () => {
     expect(tonicTriad(keyOf('G'))).toEqual([67, 71, 74]);
     expect(tonicTriad(keyOf('Bb'))).toEqual([70, 74, 77]);
     expect(tonicTriad(keyOf('C'))).toEqual([60, 64, 67]);
-    expect(soundingMidi(keySigItem('ks:treble:G:F'))).toBe(78); // F♯5
-    expect(soundingMidi(keySigItem('ks:treble:G:C'))).toBe(72);
+    expect(soundingMidis(keySigItem('ks:treble:in:G'))).toEqual([71, 78, 74]); // B4 F♯5 D5
   });
 });
 
@@ -221,11 +228,10 @@ describe('feedback', () => {
 
   it('C major: no sharps or flats', () => expect(keySigHint(item('ks:bass:C')).lines.join(' ')).toContain('C major'));
 
-  it('an inKey hint lists the changed letters and says why this note is or is not', () => {
-    const f = keySigHint(item('ks:treble:G:F')).lines.join(' ');
-    expect(f).toContain('F is in the list');
-    expect(f).toContain('F♯');
-    expect(keySigHint(item('ks:treble:G:C')).lines.join(' ')).toContain('C is not in the list, so it stays C');
+  it('an inKey hint lists the changed letters and walks through each note', () => {
+    const f = keySigHint(item('ks:treble:in:G')).lines.join(' ');
+    expect(f).toContain('Every F is sharp');
+    expect(f).toContain('B stays B, F becomes F♯, D stays D');
   });
 
   it('answering with the other spelling of the same key says so kindly; other mistakes get no special text', () => {
@@ -234,17 +240,17 @@ describe('feedback', () => {
     expect(keySigMistake(item('ks:treble:G'), 'D')).toBeNull();
     expect(keySigMistake(item('ks:treble:G'), null)).toBeNull();
     expect(keySigMistake(item('ks:treble:G'), 'G')).toBeNull();
-    expect(keySigMistake(item('ks:treble:G:F'), 'Gb')).toContain('same piano key');
+    expect(keySigMistake(item('ks:treble:in:G'), 'B Gb D')).toContain('Note 2: G♭ and F♯ are the same piano key');
   });
 
   it('an inKey answer with the right letter but the wrong accidental is told what the signature does', () => {
-    expect(keySigMistake(item('ks:treble:G:F'), 'F')).toContain('puts a sharp on every F, in every octave');
-    expect(keySigMistake(item('ks:treble:G:C'), 'C#')).toContain('does not change C');
+    expect(keySigMistake(item('ks:treble:in:G'), 'B F D')).toContain('Note 2: the signature puts a sharp on every F, in every octave');
+    expect(keySigMistake(item('ks:treble:in:G'), 'B F# D#')).toContain('Note 3: the signature does not change D');
   });
 
   it('shows a sharps/flats count for screen readers, never the key name', () => {
     for (const i of KEY_SIGNATURES.items) {
-      const label = renderKeyStaff(i.key.count, i.clef, { note: i.note }).getAttribute('aria-label')!;
+      const label = renderKeyStaff(i.key.count, i.clef).getAttribute('aria-label')!;
       expect(label, i.id).toMatch(/key signature with (no sharps or flats|\d sharps?|\d flats?)/);
       expect(label, i.id).not.toMatch(/major/);
     }
@@ -281,7 +287,7 @@ describe('rendering', () => {
     expect(renderKeyStaff(0, 'treble').querySelector('.staff__keysig')).toBeNull();
     for (const clef of ['treble', 'bass'] as const) {
       for (const n of [-4, 4]) {
-        const svg = renderKeyStaff(n, clef, { note: keySigItem('ks:treble:G:F').note });
+        const svg = renderKeyStaff(n, clef, { note: parseNote('F5') });
         const head = translate(svg.querySelector('path.staff__note')!).x;
         expect(KEY_SIG_X + keySignatureWidth(n)).toBeLessThan(head);
       }
@@ -295,7 +301,7 @@ describe('rendering', () => {
     const t = renderKeyStaff(1, 'treble', { label: 'G', state: 'correct' });
     expect(t.querySelector('text')!.textContent).toBe('G');
     expect(t.classList.contains('staff--correct')).toBe(true);
-    expect(renderKeyStaff(1, 'treble', { note: keySigItem('ks:treble:G:F').note, label: 'F♯' }).querySelector('text')!.textContent).toBe('F♯');
+    expect(renderKeyStaff(1, 'treble', { note: parseNote('F5'), label: 'F♯' }).querySelector('text')!.textContent).toBe('F♯');
   });
 
   it('a phrase staff can carry the signature too (sequence staves)', () => {
@@ -311,8 +317,10 @@ describe('rendering', () => {
 
 const SEEDS = 150;
 const SESSIONS = 10;
+const LONG_SESSIONS = 60;
+const LONG_SEEDS = 25;
 
-/** A learner model with every 'name' item strong, so the 'inKey' rung opens (a kid who already reads the keys). */
+/** A learner model with every easy 'name' item strong, so the 'inKey' rung opens (a kid who already reads the keys). */
 function afterNaming(): StudentState {
   const state = KEY_SIG_MODE.engine.newStudent();
   for (const i of KEY_SIGNATURES.items.filter((x) => x.rung === 'name' && ['G', 'F', 'D', 'Bb', 'C', 'A', 'Eb', 'E', 'Ab'].includes(x.key.name))) {
@@ -322,49 +330,77 @@ function afterNaming(): StudentState {
   return state;
 }
 
+const medalled = (state: StudentState, rung: 'name' | 'inKey') =>
+  KEY_SIGNATURES.items.filter((i) => i.rung === rung && i.key.name !== 'C' && ['silver', 'gold'].includes(level(state.items[i.id]!))).length;
+
 /**
- * A guesser that reads the SIGNATURE's kind and the note's letter but cannot count or know the keys. Name
- * questions: uniform over the open answers whose signature has that kind (sharps / flats / none). inKey questions:
- * the note's letter, with or without the signature's accidental: a coin flip.
+ * A guesser that reads the SIGNATURE's kind but cannot count or know the keys. Name questions: uniform over the
+ * open answers whose signature has that kind (sharps / flats / none).
  */
-function contextGuesser(open: () => Set<string>): Policy<string> {
+function kindGuesser(open: () => Set<string>): Policy<string> {
   return {
     answer: (id, _t, _e, _s, rng) => {
-      const item = keySigItem(id);
-      const sign = Math.sign(item.key.count);
-      if (item.rung === 'inKey') {
-        const n = item.note!;
-        const sharp = sign >= 0;
-        const choices = [n.letter as string, `${n.letter}${sharp ? '#' : 'b'}`];
-        return { answer: choices[Math.floor(rng() * 2)]!, rtMs: 250 + 100 * rng() };
-      }
-      const candidates = [...open()].filter((a) => {
-        const k = KEYS.find((x) => x.name === a);
-        return k ? Math.sign(k.count) === sign : false;
-      });
+      const sign = Math.sign(keySigItem(id).key.count);
+      const candidates = [...open()].filter((a) => Math.sign(KEYS.find((x) => x.name === a)?.count ?? 9) === sign);
       return { answer: candidates[Math.floor(rng() * candidates.length)] ?? 'C', rtMs: 250 + 100 * rng() };
     },
     pCorrect: () => 0,
   };
 }
 
-function contextRun(seed: number, primed: boolean) {
+/**
+ * The reviewer's exploit: reads every key name PERFECTLY (answers every name question right) and, on a spelling question,
+ * reads each note's letter and guesses its accidental: the plain letter or the letter with the signature's accidental.
+ * With one note that is a coin flip; with three it is 1 in 8.
+ */
+function perfectReaderGuessingAccidentals(): Policy<string> {
+  return {
+    answer: (id, target, _e, _s, rng) => {
+      const item = keySigItem(id);
+      if (item.rung === 'name') return { answer: target, rtMs: 900 + 100 * rng() };
+      const mark = item.key.count > 0 ? '#' : 'b';
+      const names = item.notes!.map((n) => (rng() < 0.5 ? n.letter : `${n.letter}${mark}`));
+      return { answer: names.join(' '), rtMs: 900 + 100 * rng() };
+    },
+    pCorrect: () => 0,
+  };
+}
+
+function run(policy: (open: () => Set<string>) => Policy<string>, seed: number, sessions: number, primed: boolean) {
   const { engine } = KEY_SIG_MODE;
   let state: StudentState | null = null;
   const spy = { ...KEY_SIG_MODE, engine: { ...engine, newStudent: () => (state = primed ? afterNaming() : engine.newStudent()) } };
-  const lane = engine.set.items;
-  const open = () => new Set(lane.filter((i) => state!.items[i.id]!.unlocked && (i as KeySigItem).rung === 'name').map((i) => engine.answerOf(i.id)));
-  return simulate({ mode: spy, groups: ['treble', 'bass'], policy: contextGuesser(open), sessions: SESSIONS, seed });
+  const open = () => new Set(engine.set.items.filter((i) => state!.items[i.id]!.unlocked && (i as KeySigItem).rung === 'name').map((i) => engine.answerOf(i.id)));
+  return simulate({ mode: spy, groups: ['treble', 'bass'], policy: policy(open), sessions, seed });
 }
 
-describe('guardrails: a guesser who reads the signature kind and the note letter', () => {
+/** Name It's rate for the "no more than Name It plus 0.05" long-horizon bar: an informed guesser, as in guardrails.test.ts. */
+function nameItLongRate(): number {
+  const { engine } = NAME_IT_MODE;
+  let silver = 0;
+  for (let seed = 1; seed <= LONG_SEEDS; seed++) {
+    let state: StudentState | null = null;
+    const spy = { ...NAME_IT_MODE, engine: { ...engine, newStudent: () => (state = engine.newStudent()) } };
+    const lane = engine.set.items;
+    const policy: Policy<string> = {
+      answer: (_i, _t, _e, _s, rng) => {
+        const open = [...new Set(lane.filter((i) => state!.items[i.id]!.unlocked).map((i) => engine.answerOf(i.id)))];
+        return { answer: open[Math.floor(rng() * open.length)]!, rtMs: 250 + 100 * rng() };
+      },
+      pCorrect: () => 0,
+    };
+    silver += simulate({ mode: spy, groups: ['treble', 'bass'], policy, sessions: LONG_SESSIONS, seed }).silver;
+  }
+  return silver / LONG_SEEDS;
+}
+
+describe('guardrails: guessers that use what is on screen', () => {
   it('on the naming rung, knowing only "sharps, flats or none" earns almost no medals (C aside) and unlocks nothing', () => {
     let silver = 0;
     let unlocked = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {
-      const r = contextRun(seed, false);
-      // C (an empty signature) may legitimately shine: reading "no accidentals" is the skill. Count everything else.
-      silver += KEY_SIGNATURES.items.filter((i) => i.key.name !== 'C' && ['silver', 'gold'].includes(level(r.state.items[i.id]!))).length;
+      const r = run(kindGuesser, seed, SESSIONS, false);
+      silver += medalled(r.state, 'name');
       unlocked += r.unlocked;
     }
     // Measured 0.06 with all nine easy keys open (0.27 with seven, 1.2 with five: that is why nine open). Name It's bar is 0.05.
@@ -372,12 +408,28 @@ describe('guardrails: a guesser who reads the signature kind and the note letter
     expect(unlocked / SEEDS, 'unlocks per run').toBeLessThanOrEqual(0.05);
   });
 
-  it('on the notes-in-a-key rung, a coin flip between the plain letter and the signature accidental stays under a ceiling', () => {
+  it('a kid who reads every key perfectly but guesses the accidentals of the three notes earns <= 0.05 silver per 10 sessions', () => {
     let silver = 0;
-    for (let seed = 1; seed <= SEEDS; seed++) silver += contextRun(seed, true).silver;
-    // KNOWN AND ACCEPTED: a note's letter is on screen (reading it is Name It's skill), so this guesser has two answers per
-    // question, the letter and the letter with the signature's accidental. Measured 0.56 silver per run at ten sessions,
-    // on a profile that already reads every key. It is the ceiling: it cannot silently get worse.
-    expect(silver / SEEDS, 'silver per run').toBeLessThanOrEqual(0.8);
+    for (let seed = 1; seed <= SEEDS; seed++) silver += medalled(run(perfectReaderGuessingAccidentals, seed, SESSIONS, true).state, 'inKey');
+    console.log('perfect reader guessing accidentals, 10 sessions: spelling medals per run', silver / SEEDS);
+    expect(silver / SEEDS, 'spelling medals per run').toBeLessThanOrEqual(0.05);
+  });
+
+  it("...and over 60 sessions no more than Name It's informed-guesser rate plus 0.05", { timeout: 120000 }, () => {
+    let silver = 0;
+    for (let seed = 1; seed <= LONG_SEEDS; seed++) silver += medalled(run(perfectReaderGuessingAccidentals, seed, LONG_SESSIONS, true).state, 'inKey');
+    const reference = nameItLongRate();
+    console.log('perfect reader guessing accidentals, 60 sessions:', silver / LONG_SEEDS, 'Name It informed:', reference);
+    expect(silver / LONG_SEEDS, 'spelling medals per run').toBeLessThanOrEqual(reference + 0.05);
+  });
+
+  it('an honest kid who says "?" until they know a spelling, and spells it right once they do, earns real progress', () => {
+    const { engine } = KEY_SIG_MODE;
+    const r = simulate({ mode: KEY_SIG_MODE, groups: ['treble'], policy: honestLearner({ learnAfter: 1, answerSpace: keySigAnswerSpace() }), sessions: 30, seed: 4 });
+    const spellings = engine.set.items.filter((i) => (i as KeySigItem).rung === 'inKey' && engine.set.groupOf(i) === 'treble');
+    const open = spellings.filter((i) => r.state.items[i.id]!.unlocked).length;
+    console.log('honest learner, treble, 30 sessions: silver', r.silver, 'gold', r.gold, 'unlocked', r.unlocked, 'spellings open', open, 'spellings medalled', medalled(r.state, 'inKey'));
+    expect(open, 'spellings opened').toBeGreaterThanOrEqual(1);
+    expect(medalled(r.state, 'name'), 'keys at silver or gold').toBeGreaterThanOrEqual(6);
   });
 });
