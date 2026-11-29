@@ -177,7 +177,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     promptEl,
     input: (onAnswer) => (input = echoInput(synth, onAnswer, () => playPair(0), (id) => host.session.mode.engine.answerOf(id))),
     newBadge: '✨ New sound! Know the key? If not, tap ?',
-    correctMs: 1400,
+    correctMs: 900,
     mastered: (state) => {
       const c = medalCounts(state);
       return c.gold + c.silver;
