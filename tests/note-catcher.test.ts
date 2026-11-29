@@ -7,7 +7,7 @@ import type { Synth } from '../src/audio/synth';
 import { LESSONS, diagnose } from '../src/core/diagnose';
 import { PARAMS } from '../src/core/engine';
 import { NAME_IT } from '../src/core/items';
-import { noteId, parseNote } from '../src/core/music';
+import { midi, noteId, parseNote } from '../src/core/music';
 import {
   BLACK_KEY_TIP,
   CANONICAL_ORDER,
@@ -38,6 +38,9 @@ const GOLDEN = [
   'catch:bass:A3', 'catch:bass:D3', 'catch:bass:C3', 'catch:bass:B2', 'catch:bass:G2',
   'catch:bass:A2', 'catch:bass:C4', 'catch:bass:B3', 'catch:bass:F2', 'catch:bass:E2',
   'catch:bass:D4', 'catch:bass:E4', 'catch:bass:C2', 'catch:bass:D2',
+  // sharps and flats (#36)
+  'catch:treble:F#4', 'catch:treble:Bb4', 'catch:treble:C#5', 'catch:treble:Eb5', 'catch:treble:G#4', 'catch:treble:Ab5',
+  'catch:bass:F#3', 'catch:bass:Bb2', 'catch:bass:C#3', 'catch:bass:Eb3', 'catch:bass:G#2', 'catch:bass:Ab3',
 ];
 
 describe('the Note Catcher item set', () => {
@@ -45,9 +48,10 @@ describe('the Note Catcher item set', () => {
     expect(NOTE_CATCHER.items.map((i) => i.id)).toEqual(GOLDEN);
     expect(CANONICAL_ORDER).toEqual(GOLDEN);
     for (const clef of ['treble', 'bass'] as const) {
-      expect(NOTE_CATCHER.groups[clef]!.map((i) => noteId(i.note))).toEqual(
-        NAME_IT.groups[clef]!.filter((i) => !i.note.acc).map((i) => noteId(i.note)).filter((n) => n !== MIDDLE_C),
-      );
+      const lane = NOTE_CATCHER.groups[clef]!.map((i) => noteId(i.note));
+      expect(lane).toEqual(NAME_IT.groups[clef]!.map((i) => noteId(i.note)).filter((n) => n !== MIDDLE_C));
+      // Naturals first, then the accidentals: the owner's order (#10).
+      expect(lane.slice(0, -6).every((n) => !/[#b]/.test(n.slice(1)))).toBe(true);
     }
   });
 
@@ -80,7 +84,9 @@ describe('the Note Catcher item set', () => {
     const keys = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high).map((k) => k.id);
     expect(keys[0]).toBe('C2');
     expect(keys.at(-1)).toBe('C6');
-    for (const item of NOTE_CATCHER.items) expect(keys, item.id).toContain(noteId(item.note));
+    // A black key is on the piano by its sharp spelling ('A#4' for B♭4): the same key.
+    const midis = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high).map((k) => k.midi);
+    for (const item of NOTE_CATCHER.items) expect(midis, item.id).toContain(midi(item.note));
   });
 
   it('never throws when only the retired C4 items are open (a malformed save): it re-opens the first live item', () => {
@@ -114,6 +120,7 @@ describe('why a key was wrong', () => {
     expect(classifyMiss(g4, 'G5')).toEqual({ kind: 'octave', octaves: 1 });
     expect(classifyMiss(g4, 'G3')).toEqual({ kind: 'octave', octaves: -1 });
     expect(classifyMiss(g4, 'G2')).toEqual({ kind: 'octave', octaves: -2 });
+    // A black key for a white-key question: now a real wrong answer once black keys are live (see tests/black-keys.test.ts).
     expect(classifyMiss(g4, 'F#4')).toEqual({ kind: 'black' });
     expect(classifyMiss(g4, 'G#4')).toEqual({ kind: 'black' });
     expect(classifyMiss(g4, 'E4')).toMatchObject({ kind: 'other' });

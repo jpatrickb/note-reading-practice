@@ -5,9 +5,24 @@
 
 import type { Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
-import { FAR_LANE, FIND_ALL, NEAR_LANE, answerFor, findGroups, findItem, isNearKey, landmarkFor, promptText, targetsOf } from '../core/findAll';
+import {
+  FAR_LANE,
+  FIND_ALL,
+  NEAR_LANE,
+  answerFor,
+  blackKeysLive,
+  findGroups,
+  findItem,
+  isNearKey,
+  keyNameOf,
+  keysOf,
+  landmarkOf,
+  nameOf,
+  promptText,
+  sameKeyLine,
+} from '../core/findAll';
 import { coreMode } from '../core/modes';
-import { frequency, midi, parseNote } from '../core/music';
+import { frequency, midi, parseNote, spokenName } from '../core/music';
 import { CATCHER_RANGE, MIDDLE_C } from '../core/noteCatcher';
 import { clear, h } from './dom';
 import type { AnswerInput } from './letterPad';
@@ -21,12 +36,13 @@ import './findAll.css';
 
 interface FindInput extends AnswerInput<string> {
   /** Build the piano for this question. */
-  show(itemId: string): void;
+  /** Black keys are answers where `live`; their hit areas are 44px wide only where `big` (a sharp or flat question; see Note Catcher). */
+  show(itemId: string, live: boolean, big: boolean): void;
   /** After a miss or "?": scroll to each target in step with the low-to-high playback, so every one is seen as it sounds. */
   tour(): void;
 }
 
-/** Shown (not scored) when a black key is tapped: they are not part of this mode. */
+/** Shown (not scored) when a black key is tapped before the kid has reached sharps and flats: those questions are white keys. */
 export const BLACK_TIP = "That's a black key. We're finding white keys. Try again!";
 /** Shown (not scored) for a tap outside the tinted zone in the first stage. */
 export const ZONE_TIP = 'Look in the tinted keys. Try again!';
@@ -41,6 +57,7 @@ function findInput(synth: Synth, onAnswer: (answer: string | null) => void, coun
   let targets: string[] = [];
   let wrong: string | null = null;
   let near = false;
+  let live = false;
   let timers: number[] = [];
   const found = new Set<string>();
   let open = true;
@@ -69,7 +86,7 @@ function findInput(synth: Synth, onAnswer: (answer: string | null) => void, coun
   function press(id: string) {
     if (!open) return;
     const note = parseNote(id);
-    if (note.acc) {
+    if (note.acc && !live) {
       tip.textContent = BLACK_TIP;
       play(id);
       return;
@@ -97,24 +114,25 @@ function findInput(synth: Synth, onAnswer: (answer: string | null) => void, coun
       // Each scroll starts a moment before its note sounds (play() in findAllPlay uses the same timing).
       targets.forEach((t, i) => timers.push(window.setTimeout(() => piano?.reveal([midi(parseNote(t))], true), Math.max(0, (TOUR_START + i * TOUR_GAP) * 1000 - 120))));
     },
-    show(id) {
+    show(id, isLive, big) {
+      live = isLive;
       piano?.dispose();
       timers.forEach((t) => window.clearTimeout(t));
       timers = [];
       itemId = id;
       const item = findItem(id);
       near = item.span === 'near';
-      targets = targetsOf(item.letter, item.span);
+      targets = keysOf(item);
       found.clear();
       wrong = null;
       keys = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high);
-      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, onPress: (_m, key) => press(key) });
+      piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: big, onPress: (_m, key) => press(key) });
       clear(slot);
       slot.append(piano.el);
       piano.reveal([midi(parseNote(MIDDLE_C))], false);
       // Stage 1: a soft tint (plus a bar along the key bottoms, never color alone) on the two octaves that count.
       // It spans the same 14 keys for every letter, so it says where to look but not which keys.
-      if (near) piano.el.querySelectorAll<HTMLElement>('.piano__key--white').forEach((b) => b.classList.toggle('is-zone', isNearKey(b.dataset.note!)));
+      if (near) piano.el.querySelectorAll<HTMLElement>(live ? '.piano__key' : '.piano__key--white').forEach((b) => b.classList.toggle('is-zone', isNearKey(b.dataset.note!)));
       tip.textContent = '';
       counter(0, targets.length);
       label(false);
@@ -174,29 +192,30 @@ export function findAllPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       clear(promptEl);
       promptEl.dataset.item = id;
       promptEl.append(
-        h('p', { class: 'lm-prompt', 'aria-label': promptText(item) }, 'Find all the ', h('strong', { class: 'lm-letter' }, item.letter), 's!'),
+        h('p', { class: 'lm-prompt', 'aria-label': promptText(item) }, 'Find all the ', h('strong', { class: 'lm-letter' }, nameOf(item)), 's!'),
         count,
         ...(item.span === 'near' ? [h('span', { class: 'find-zone-note' }, 'Look in the tinted keys.')] : []),
       );
-      input?.show(id);
+      input?.show(id, blackKeysLive(item), !!item.acc);
     },
     // Nothing sounds when the question appears (a sound would give a key away by ear). Each key sounds
     // as it is tapped; at the end all the keys play low to high, so the answer is heard together.
     play: (id, when) => {
       if (when !== 'answer') return;
-      const item = findItem(id);
-      targetsOf(item.letter, item.span).forEach((t, i) => synth.note(frequency(parseNote(t)), TOUR_START + i * TOUR_GAP, 0.9));
+      keysOf(findItem(id)).forEach((t, i) => synth.note(frequency(parseNote(t)), TOUR_START + i * TOUR_GAP, 0.9));
       input?.tour();
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = findItem(itemId);
       const fresh = isNew ? "Here's a new one! " : '';
-      const total = targetsOf(item.letter, item.span).length;
+      const total = keysOf(item).length;
+      const name = nameOf(item);
       const lead =
         outcome === 'wrong'
-          ? `${fresh}That key is ${answer}. We were finding ${item.letter}s. Watch: I will show you all ${total} of them, low to high.`
-          : `${fresh}${isNew ? '' : 'Thanks for being honest! '}Watch: I will show you all ${total} ${item.letter}s, low to high.`;
-      return h('div', { class: `hint hint--${outcome}` }, h('p', { class: 'hint__lead' }, lead), h('p', {}, '🧭 ', landmarkFor(item.letter)));
+          ? `${fresh}That key is ${keyNameOf(answer!)}. We were finding ${name}s. Watch: I will show you all ${total} of them, low to high.`
+          : `${fresh}${isNew ? '' : 'Thanks for being honest! '}Watch: I will show you all ${total} ${name}s, low to high.`;
+      const same = sameKeyLine(item);
+      return h('div', { class: `hint hint--${outcome}` }, h('p', { class: 'hint__lead' }, lead), same && h('p', {}, same), h('p', {}, '🧭 ', landmarkOf(item)));
     },
   });
 }
@@ -214,7 +233,9 @@ export function renderFindMap(state: StudentState, now: number): HTMLElement {
     'div',
     { class: 'lm-map', 'data-testid': 'find-map' },
     ...LANES.map(({ lane, title }) => {
-      const items = [...FIND_ALL.groups[lane]!].sort((a, b) => ORDER.indexOf(a.letter) - ORDER.indexOf(b.letter));
+      // The seven letters in alphabet order, then the sharps and flats in the order they are taught.
+      const all = FIND_ALL.groups[lane]!;
+      const items = [...all.filter((i) => !i.acc).sort((a, b) => ORDER.indexOf(a.letter) - ORDER.indexOf(b.letter)), ...all.filter((i) => i.acc)];
       return h(
         'div',
         { class: 'lm-row' },
@@ -226,7 +247,7 @@ export function renderFindMap(state: StudentState, now: number): HTMLElement {
             const it = state.items[item.id]!;
             const lvl = level(it);
             const dusty = isDusty(it, now);
-            const text = lvl === 'locked' ? 'Coming soon' : `${item.letter} keys, ${title.toLowerCase()}: ${lvl}${dusty ? ' (needs a polish)' : ''}`;
+            const text = lvl === 'locked' ? 'Coming soon' : `${spokenName({ letter: item.letter, octave: 4, acc: item.acc })} keys, ${title.toLowerCase()}: ${lvl}${dusty ? ' (needs a polish)' : ''}`;
             return h(
               'span',
               {
@@ -238,7 +259,7 @@ export function renderFindMap(state: StudentState, now: number): HTMLElement {
                 title: text,
                 style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
               },
-              lvl === 'locked' ? '' : item.letter,
+              lvl === 'locked' ? '' : nameOf(item),
             );
           }),
         ),
@@ -266,5 +287,5 @@ export const findAllMode = defineMode<string>({
   // Stage 1 (two octaves around middle C) until its letters are silver, then the whole piano joins in.
   groups: (_clefs, profile) => findGroups(profile?.find),
   renderMap: renderFindMap,
-  itemLabel: (id) => `${findItem(id).letter} keys${findItem(id).span === 'near' ? ' near middle C' : ''}`,
+  itemLabel: (id) => `${nameOf(findItem(id))} keys${findItem(id).span === 'near' ? ' near middle C' : ''}`,
 });
