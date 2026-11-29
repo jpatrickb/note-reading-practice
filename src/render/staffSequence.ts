@@ -31,6 +31,8 @@ export interface SequenceOptions {
   labels?: readonly (string | undefined)[];
   /** Widest viewBox (units) before the staff scrolls. Default 480: at the 1.8 minimum scale that is about 860px. */
   maxWidth?: number;
+  /** Stretch the note spacing (default 1): a short phrase can then fill a wide card, drawn larger. */
+  spacing?: number;
 }
 
 const KEY_ACC_WIDTH = 13;
@@ -69,7 +71,7 @@ export function renderStaffSequence(
     maxWidth: opts.maxWidth ?? DEFAULT_MAX_WIDTH,
     minPad: 14,
     barPad: 16,
-    quarterGap: 44,
+    quarterGap: 44 * (opts.spacing ?? 1),
     accGap: 4,
     ledgerAccGap: 10,
     accPad: 2,

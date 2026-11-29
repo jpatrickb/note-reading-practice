@@ -30,6 +30,16 @@
 .mb-miss p {
   margin: 4px 0;
 }
-.melody-boss .staff-card .staff-seq-scroll {
-  max-height: 30dvh;
+/* The tune is the task: draw it large, as wide as the card allows, but never so tall that the keyboard
+   leaves the screen (the height cap wins on short screens; the staff then centres in the card). */
+.note-catcher.melody-boss .staff-card .staff.staff--seq {
+  max-height: 34dvh;
+  min-width: calc(var(--staff-seq-w) * 0.6); /* spacing is already generous: a long tune scrolls, a short one fits */
+}
+.mb-staff {
+  display: flex;
+  justify-content: center;
+}
+.mb-staff .staff-seq-scroll {
+  width: 100%;
 }

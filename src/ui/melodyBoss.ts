@@ -57,7 +57,10 @@ export function staffOf(item: MelodyItem) {
     const end = starts[i]! + n.beats;
     if (i < notes.length - 1 && Math.abs(end / bar - Math.round(end / bar)) < 1e-9) bars.push(i);
   });
-  return { events: notes.map((n) => parseNote(n.pitch)), beats: notes.map((n) => valueOf(n.beats)), bars };
+  // Spread a short phrase so its staff is drawn large and fills most of the card (a long one just scrolls).
+  const nominal = notes.reduce((a, n) => a + 44 * { quarter: 1, half: 1.4, whole: 1.8 }[valueOf(n.beats)], 0);
+  const spacing = Math.min(3, Math.max(1, 700 / Math.max(1, nominal)));
+  return { events: notes.map((n) => parseNote(n.pitch)), beats: notes.map((n) => valueOf(n.beats)), bars, spacing };
 }
 
 /** How long a phrase plays, in ms, at its own tempo (accompaniment included: same length). */
@@ -258,8 +261,8 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
       stop(); // the previous tune's playback must not run over the new phrase
       const item = melodyItem(id);
       promptEl.dataset.item = id;
-      const { events, beats, bars } = staffOf(item);
-      const mount = mountStaffSequence(events, item.clef, { beats, bars, cursor: 0 }, 'The tune to play, scrolls sideways');
+      const { events, beats, bars, spacing } = staffOf(item);
+      const mount = mountStaffSequence(events, item.clef, { beats, bars, spacing, maxWidth: 900, cursor: 0 }, 'The tune to play, scrolls sideways');
       clear(staffEl);
       staffEl.append(mount.el);
       const { noteIndex } = tuneEvents(item.phrase);
