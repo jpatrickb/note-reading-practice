@@ -36,21 +36,26 @@ interface Case {
 }
 
 /**
- * Every key a kid can tap as an answer: the one keyboard, white keys C2-C6, the same for both clefs
- * (black keys are never submitted). Middle C is on it and tappable though never asked, so it is
- * part of the space a guesser or masher can hit. This is the real answer space for a kid who scrolls.
+ * Every key a kid can tap as an answer: the one keyboard, C2-C6, white AND black keys (black keys are real
+ * answers once the kid reaches sharps and flats, #36), the same for both clefs. Middle C is on it and tappable
+ * though never asked, so it is part of the space a guesser or masher can hit. This is the real answer space
+ * for a kid who scrolls.
  */
-const CATCHER_KEYS = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high).filter((k) => !k.black).map((k) => k.id);
+const ALL_KEYS = pianoKeys(CATCHER_RANGE.low, CATCHER_RANGE.high);
+const CATCHER_KEYS = ALL_KEYS.map((k) => k.id);
+/** Naturals phase: a black key on a white-key question is a no-score tip, so the real choice is the white keys only. */
+const CATCHER_WHITE_KEYS = ALL_KEYS.filter((k) => !k.black).map((k) => k.id);
 /**
  * What a kid who never scrolls can choose among: the keys on screen at the start, centered on middle C.
  * About 7 white keys on a phone, about 21 on an iPad landscape (the answers outside it are simply
  * unreachable for them, so this is the smaller space a guesser or masher works in).
  */
 const visibleAround = (n: number) => {
-  const all = CATCHER_KEYS;
-  const c = all.indexOf('C4');
+  const whites = ALL_KEYS.filter((k) => !k.black);
+  const c = whites.findIndex((k) => k.id === 'C4');
   const from = Math.max(0, c - Math.floor(n / 2));
-  return all.slice(from, from + n);
+  const shown = whites.slice(from, from + n);
+  return { whites: shown.map((k) => k.id), all: ALL_KEYS.filter((k) => k.midi >= shown[0]!.midi && k.midi <= shown.at(-1)!.midi).map((k) => k.id) };
 };
 const CATCHER_PHONE_VIEW = visibleAround(7);
 const CATCHER_IPAD_VIEW = visibleAround(21);
@@ -66,13 +71,19 @@ const CASES: Case[] = [
   { name: 'Word Decoder', mode: WORD_MODE, groups: ['treble', 'bass'], space: [...new Set([...WORD_LISTS.treble, ...WORD_LISTS.bass])], luckySilver: 0 },
   { name: 'Place It', mode: PLACE_IT_MODE, groups: ['treble', 'bass'], space: placeAnswerSpace('treble'), luckySilver: 0 },
   { name: 'Key to Staff', mode: KEY_TO_STAFF_MODE, groups: ['treble', 'bass'], space: keyAnswerSpace('treble'), luckySilver: 0 },
-  { name: 'Note Catcher', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_KEYS, luckySilver: 0 },
-  { name: 'Note Catcher (visible window, phone)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_PHONE_VIEW, luckySilver: 0 },
-  { name: 'Note Catcher (visible window, iPad)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_IPAD_VIEW, luckySilver: 0 },
+  // Naturals phase: black keys are tips there, so the answers a kid chooses among are the white keys (29 scrolled, 21 iPad, 7 phone).
+  { name: 'Note Catcher', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_WHITE_KEYS, luckySilver: 0 },
+  { name: 'Note Catcher (visible window, phone)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_PHONE_VIEW.whites, luckySilver: 0 },
+  { name: 'Note Catcher (visible window, iPad)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_IPAD_VIEW.whites, luckySilver: 0 },
+  // Accidental phase: black keys are answers too, so the space is every key (and the black keys between the visible whites).
+  { name: 'Note Catcher (with black keys)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_KEYS, luckySilver: 0 },
+  { name: 'Note Catcher (with black keys, phone)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_PHONE_VIEW.all, luckySilver: 0 },
+  { name: 'Note Catcher (with black keys, iPad)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_IPAD_VIEW.all, luckySilver: 0 },
   // The engine receives the LETTER (7 answers) however many taps it took: generous to a guesser, who in truth
   // must also find every key (see tests/find-all.test.ts for the random-tapper odds).
-  { name: 'Find All (stage 1, two octaves)', mode: FIND_ALL_MODE, groups: ['near'], space: LETTERS, luckySilver: 0 },
-  { name: 'Find All (both stages)', mode: FIND_ALL_MODE, groups: ['near', 'keys'], space: LETTERS, luckySilver: 0 },
+  // The answer space is the seven letters plus the six sharps/flats it asks.
+  { name: 'Find All (stage 1, two octaves)', mode: FIND_ALL_MODE, groups: ['near'], space: [...LETTERS, 'F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'], luckySilver: 0 },
+  { name: 'Find All (both stages)', mode: FIND_ALL_MODE, groups: ['near', 'keys'], space: [...LETTERS, 'F#', 'Bb', 'C#', 'Eb', 'G#', 'Ab'], luckySilver: 0 },
   { name: 'a mode with three answers', mode: MOVE_MODE, groups: ['a', 'b'], space: MOVES, luckySilver: 1 },
 ];
 const SEEDS = [1, 2, 3, 4, 5];
