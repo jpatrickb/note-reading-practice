@@ -41,8 +41,8 @@ export const SNOWMAN = defineItemSet<SnowItem, string>({
   groups: Object.fromEntries(LANES.map((lane) => [lane, TEACHING.map((root) => ({ id: `snow:${lane}:${root}`, lane, root }))])),
   order: CANONICAL_ORDER,
   groupOf: (i) => i.lane,
-  // Five open from the start, all with different answers: a guesser among the open answers is right only 1 time in 5.
-  initialUnlock: 5,
+  // Four open from the start (5 failed the honest-learner recall floor), all with different answers: an informed guesser is right 1 time in 4.
+  initialUnlock: 4,
   answerOf: (i) => upperLetters(i.root),
   pacing: { firstTryRun: 1 },
 });

@@ -435,7 +435,8 @@ describe('progress code v3', () => {
     });
 
     it('the QR decision follows size: over the character budget there is never a QR', () => {
-      const code = encodeProfile(fullProfile(CORE_MODES), now);
+      // A typical profile (as many modes are played fully as still fit): the size decides, not the mode count.
+      const code = encodeProgress(fullyPlayed(nameEngine, now, 1), now, fullyPlayed(letterEngine, now, 2));
       expect(scannableQr(APP, code, code.length)).not.toBeNull();
       expect(scannableQr(APP, code, code.length - 1)).toBeNull();
       expect(scannableQr(APP, 'A'.repeat(CODE_BUDGET + 1))).toBeNull();

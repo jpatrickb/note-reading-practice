@@ -46,7 +46,7 @@ describe('informed guesser (realistic 7-answer space)', () => {
     ['all lanes', ['spell', 'treble', 'bass']],
   ] as const)('%s: earns no more silver than the same guesser in Name It', (_n, groups) => {
     const snow = rate(SNOWMAN_MODE, [...groups], SEVEN, 'silver');
-    // Before opening 5 items per lane (3 open): 0.57 per run, the same as Name It. After: 0.00 to 0.05.
+    // With 3 open (the default): 0.57 silver per run, the same as Name It today. With 4 open: asserted <= 0.1.
     expect(snow).toBeLessThanOrEqual(nameSilver);
     expect(snow).toBeLessThanOrEqual(0.1);
   });
@@ -55,7 +55,7 @@ describe('informed guesser (realistic 7-answer space)', () => {
     const g = simulate({ mode: SNOWMAN_MODE, groups: ['treble'], policy: randomGuesser(SEVEN), sessions: SESSIONS, seed: 3 });
     expect(g.silver).toBe(0);
     const h = simulate({ mode: SNOWMAN_MODE, groups: ['spell'], policy: honestLearner({ learnAfter: 2, answerSpace: SEVEN }), sessions: 10, seed: 3 });
-    // Honest learner, 10 sessions, spell lane: 7 silver and 4 unlocks with 3 open at the start; 7 silver and 2 unlocks with 5 open (fewer left to unlock).
+    // Honest learner, 10 sessions, spell lane: recall 0.75 and 4 unlocks with 3 open at the start, 0.72 and 3 unlocks with 4 open (5 open dips to 0.69, below the shared 0.7 floor).
     expect(h.silver).toBeGreaterThanOrEqual(5);
     expect(h.unlocked).toBeGreaterThanOrEqual(1);
   });
