@@ -5,7 +5,7 @@ import { allowedMisses, answerString, melodyItem } from '../src/core/melodyBoss'
 import { answerOf, giveUp, isOver, missedNotes, startPlay, tap } from '../src/core/melodyPlay';
 
 const short = melodyItem('melody:treble:E4-F4-G4-A4'); // 4 notes: no slip allowed
-const long = melodyItem('melody:treble:G4-A4-G4-F4-E4-E4'); // 6 notes: one slip allowed
+const long = melodyItem('melody:treble:G4-A4-G4-F4-E4-E4'); // 6 notes: one slip allowed (from 5 notes up)
 
 const playAll = (item: typeof short, keys: string[]) => keys.reduce((s, k) => tap(s, k), startPlay(item));
 
@@ -42,6 +42,7 @@ describe('Melody Boss play flow', () => {
   });
 
   it('a long phrase allows one slip, but not two', () => {
+    expect(allowedMisses(5)).toBe(1);
     expect(allowedMisses(6)).toBe(1);
     const one = playAll(long, ['G4', 'C4', ...long.pitches.slice(2)]);
     expect(answerOf(long, one)).toBe(answerString(long.pitches));
