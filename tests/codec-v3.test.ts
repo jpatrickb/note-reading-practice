@@ -182,6 +182,7 @@ describe('progress code v3', () => {
       ['k2s', 6],
       ['words', 7],
       ['steps', 8],
+      ['snow', 9],
       ['echo', 10],
       ['keysig', 11],
     ]);

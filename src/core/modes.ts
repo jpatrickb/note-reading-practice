@@ -10,6 +10,7 @@ import { placeEngine } from './placeIt';
 import { findEngine } from './findAll';
 import { catcherEngine } from './noteCatcher';
 import { wordEngine } from './wordDecoder';
+import { snowEngine } from './snowman';
 import { stepSkipEngine } from './stepSkip';
 import { echoEngine } from './echo';
 import { keySigEngine } from './keySignatures';
@@ -31,6 +32,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'k2s', tag: 6, engine: keyToStaffEngine },
   { id: 'words', tag: 7, engine: wordEngine },
   { id: 'steps', tag: 8, engine: stepSkipEngine },
+  { id: 'snow', tag: 9, engine: snowEngine },
   { id: 'echo', tag: 10, engine: echoEngine },
   { id: 'keysig', tag: 11, engine: keySigEngine },
 ];

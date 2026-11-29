@@ -17,9 +17,10 @@ import { nameItMode } from './nameIt';
 import { placeItMode } from './placeIt';
 import { noteCatcherMode } from './noteCatcher';
 import { wordDecoderMode } from './wordDecoder';
+import { snowmanMode } from './snowman';
 import { stepSkipMode } from './stepSkip';
 
-export const MODES: readonly UiMode[] = [nameItMode, letterMathMode, placeItMode, noteCatcherMode, findAllMode, keyToStaffMode, wordDecoderMode, stepSkipMode, echoMode, keySignaturesMode];
+export const MODES: readonly UiMode[] = [nameItMode, letterMathMode, placeItMode, noteCatcherMode, findAllMode, keyToStaffMode, wordDecoderMode, stepSkipMode, snowmanMode, echoMode, keySignaturesMode];
 
 /**
  * A mode that is always locked. It exists only behind `?debug`, so the e2e suite can prove that a

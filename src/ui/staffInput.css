@@ -2,6 +2,11 @@
 
 .staff-input {
   position: relative;
+  /* A solid panel, so the staff never floats over the scenery (a ledger note beside the house art, a button over the hills). */
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 8px 12px;
 }
 .staff-input__slider {
   border-radius: var(--radius);
