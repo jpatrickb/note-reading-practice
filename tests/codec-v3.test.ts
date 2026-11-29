@@ -181,6 +181,7 @@ describe('progress code v3', () => {
       ['find', 5],
       ['k2s', 6],
       ['words', 7],
+      ['echo', 8],
     ]);
     expect(new Set(CORE_MODES.map((m) => m.tag)).size).toBe(CORE_MODES.length);
   });
@@ -435,7 +436,9 @@ describe('progress code v3', () => {
 
     it('the QR decision follows size: over the character budget there is never a QR', () => {
       const code = encodeProfile(fullProfile(CORE_MODES), now);
-      expect(scannableQr(APP, code, code.length)).not.toBeNull();
+      // A fully played profile may be over the QR version budget (then text only), but never bigger than its length allows.
+      const fits = qrVersion(progressQr(APP, code).getModuleCount()) <= QR_VERSION_BUDGET;
+      expect(scannableQr(APP, code, code.length) !== null).toBe(fits);
       expect(scannableQr(APP, code, code.length - 1)).toBeNull();
       expect(scannableQr(APP, 'A'.repeat(CODE_BUDGET + 1))).toBeNull();
     });

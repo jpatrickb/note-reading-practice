@@ -182,6 +182,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     },
     renderPrompt: (id) => {
       current = echoItem(id);
+      promptEl.dataset.item = id;
       clear(prompt);
       prompt.append('This is ', h('strong', { class: 'lm-letter' }, current.reference.letter), '. Now listen: where is the next note?');
       input?.show(current);
@@ -197,7 +198,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
         'div',
         { class: `hint hint--${outcome}` },
         h('p', { class: 'hint__lead' }, lead),
-        h('p', {}, '👂 Listen to both notes again. Higher notes are to the right on the piano; lower notes are to the left.'),
+        h('p', {}, outcome === 'wrong' ? '👂 Listen to both notes again.' : '👂 Listen to both notes again. Higher notes are to the right on the piano; lower notes are to the left.'),
       );
     },
   });

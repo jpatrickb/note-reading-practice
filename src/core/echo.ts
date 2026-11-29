@@ -132,9 +132,9 @@ const keys = (n: number) => `${COUNT[n] ?? n} key${n === 1 ? '' : 's'}`;
 /** How a distance reads to a kid: "a step", "a skip", "a leap of five keys", "an octave". */
 export function distanceWords(steps: number): string {
   const n = Math.abs(steps);
-  if (n === 1) return 'a step (the very next key)';
-  if (n === 2) return 'a skip (over one key)';
-  if (n === 7) return 'an octave (the same letter, 8 keys on)';
+  if (n === 1) return 'a step';
+  if (n === 2) return 'a skip';
+  if (n === 7) return 'an octave';
   return `a leap of ${keys(n)}`;
 }
 

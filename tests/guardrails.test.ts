@@ -86,7 +86,7 @@ const CASES: Case[] = [
   { name: 'Find All (stage 1, two octaves)', mode: FIND_ALL_MODE, groups: ['near'], space: LETTERS, luckySilver: 0 },
   { name: 'Find All (both stages)', mode: FIND_ALL_MODE, groups: ['near', 'keys'], space: LETTERS, luckySilver: 0 },
   // Echo's answer is the exact target key (C2-C6 white keys; a kid who never scrolls sees only the keys around the reference).
-  { name: 'Echo', mode: ECHO_MODE, groups: ['echo'], space: ECHO_KEYS, luckySilver: 0 },
+  { name: 'Echo (C3-A5, where every answer lies)', mode: ECHO_MODE, groups: ['echo'], space: ECHO_KEYS.slice(ECHO_KEYS.indexOf('C3'), ECHO_KEYS.indexOf('A5') + 1), luckySilver: 0 },
   { name: 'Echo (visible window, phone)', mode: ECHO_MODE, groups: ['echo'], space: echoWindow(7), luckySilver: 0 },
   { name: 'Echo (visible window, iPad)', mode: ECHO_MODE, groups: ['echo'], space: echoWindow(21), luckySilver: 0 },
   { name: 'a mode with three answers', mode: MOVE_MODE, groups: ['a', 'b'], space: MOVES, luckySilver: 1 },
