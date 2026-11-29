@@ -2,7 +2,6 @@
 // the staff, and the mode is hard to game: a guesser or masher gains nothing, an honest learner progresses.
 
 import { describe, expect, it } from 'vitest';
-import { PARAMS } from '../src/core/engine';
 import { diatonic, staffPosition } from '../src/core/music';
 import {
   DRAW_RANGE,
@@ -37,7 +36,7 @@ describe('Step or Skip items', () => {
   it('opens with different answers', () => {
     for (const clef of GROUPS) {
       const answers = STEP_SKIP.groups[clef]!.map((i) => STEP_SKIP.answerOf(i));
-      expect(new Set(answers.slice(0, PARAMS.initialUnlock)).size).toBe(PARAMS.initialUnlock);
+      expect(new Set(answers.slice(0, STEP_SKIP.initialUnlock)).size).toBe(STEP_SKIP.initialUnlock);
     }
   });
 });
@@ -111,5 +110,13 @@ describe('Step or Skip is hard to game', () => {
       expect(r.unlocked, `seed ${seed}`).toBeGreaterThanOrEqual(1);
       expect(r.silver, `seed ${seed}`).toBeGreaterThanOrEqual(3);
     }
+  });
+
+  it('an informed guesser (only the answers of the first open items) earns about what a Name It guesser does', () => {
+    const early = STEP_SKIP.groups.treble!.slice(0, STEP_SKIP.initialUnlock).map((i) => STEP_SKIP.answerOf(i));
+    const SEEDS = 60;
+    let silver = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) silver += run(randomGuesser(early), 10, seed).silver;
+    expect(silver / SEEDS, 'silvers per run').toBeLessThanOrEqual(0.03);
   });
 });

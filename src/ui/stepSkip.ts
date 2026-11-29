@@ -14,6 +14,11 @@ import { defineMode, medalCounts } from './mode';
 import { type PlayHost, PlayShell } from './playShell';
 import './stepSkip.css';
 
+/** The pair of notes: 2 beats at this tempo. */
+export const PAIR_BPM = 90;
+/** A right answer waits for the pair to finish (1.33 s of notes plus the release tail). */
+export const ADVANCE_MS = 1800;
+
 /** The 2nd to 8th pad plus "?": all seven answers are always on screen. */
 function numberPad(onAnswer: (answer: string | null) => void, target: (id: string) => string): AnswerInput<string> {
   const el = h(
@@ -58,11 +63,12 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
   const hear = () => {
     if (!notes) return;
     playing?.stop();
+    const shown = staff; // the staff of THIS question, even if the next one is on screen when a note lands
     const events = notes.map((n, i) => ({ midi: midi(n), beat: i, beats: 1, voice: 'melody' as const, vel: 0.8 }));
-    const mine = synth.playSequence(events, { bpm: 90, onNote: (i) => staff?.setCursor(i) });
+    const mine = synth.playSequence(events, { bpm: PAIR_BPM, onNote: (i) => shown?.setCursor(i) });
     playing = mine;
     void mine.done.then(() => {
-      if (playing === mine) staff?.setCursor(undefined);
+      shown?.setCursor(undefined);
     });
   };
 
@@ -73,7 +79,7 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
     promptEl,
     input: (onAnswer) => numberPad(onAnswer, (id) => host.session.mode.engine.answerOf(id)),
     newBadge: '✨ New question! Know it? If not, tap ?',
-    correctMs: 1100,
+    correctMs: ADVANCE_MS,
     praiseTarget: true,
     mastered: (state) => {
       const c = medalCounts(state);
@@ -81,8 +87,7 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
     },
     renderPrompt: (id) => {
       const item = stepItem(id);
-      playing?.stop();
-      playing = null;
+      // The previous pair is left to finish: a right answer's sound is never cut by the next question.
       notes = drawNotes(item);
       staff = mountStaffSequence(notes, item.clef, { maxWidth: 260 }, 'Two notes on the staff');
       clear(promptEl);

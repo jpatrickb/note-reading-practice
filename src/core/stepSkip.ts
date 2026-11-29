@@ -3,7 +3,7 @@
 //
 // ANSWER SPACE (D63): the answer is the interval NUMBER, "2" to "8": seven answers, and all seven buttons
 // are on screen from the first question (only the items open up, never the buttons), so a guesser is right
-// 1 time in 7. A 3-answer pad was easy to game (#18); step / skip / leap are the words the feedback teaches
+// 1 time in 7, and 1 in 5 for a kid who works out which answers the first open items can have. A 3-answer pad was easy to game (#18); step / skip / leap are the words the feedback teaches
 // for a 2nd / a 3rd / anything bigger, not the answer.
 //
 // Items are interval CONCEPTS (clef, direction, size). Every question draws two fresh natural notes
@@ -28,12 +28,13 @@ export interface StepItem {
 }
 
 /**
- * Teaching order, easiest first, the same in both clefs. The first three open items have three
- * different answers (D33). (The engine also avoids asking the same answer twice in a row.)
+ * Teaching order, easiest first, the same in both clefs. The first FIVE items are open from the
+ * start and have five different answers (D33): a kid who learns which answers the open items can have
+ * (2nd to 5th) still guesses 1 in 5, which keeps even that informed guesser at Name It's silver rate (D63). (The engine also avoids asking the same answer twice in a row.)
  */
 const TEACHING: readonly (readonly [Direction, IntervalSize])[] = [
-  ['up', 2], ['up', 3], ['up', 4], ['up', 5], ['down', 2], ['down', 3], ['down', 4],
-  ['down', 5], ['up', 8], ['down', 8], ['up', 6], ['up', 7], ['down', 6], ['down', 7],
+  ['up', 2], ['up', 3], ['up', 4], ['up', 5], ['up', 8], ['down', 2], ['down', 3],
+  ['down', 4], ['down', 5], ['down', 8], ['up', 6], ['up', 7], ['down', 6], ['down', 7],
 ];
 
 const idOf = (clef: Clef, dir: Direction, size: number) => `ss:${clef}:${dir}${size}`;
@@ -51,10 +52,9 @@ export const STEP_SKIP = defineItemSet<StepItem, string>({
   id: 'steps',
   groups: { treble: build('treble'), bass: build('bass') },
   order: CANONICAL_ORDER,
+  initialUnlock: 5,
   groupOf: (i) => i.clef,
   answerOf: (i) => String(i.size),
-  // Each concept is its own fact, so first-try credit is the only shortcut (like Name It).
-  pacing: { firstTryRun: 1 },
 });
 
 export const stepSkipEngine = createEngine(STEP_SKIP);
