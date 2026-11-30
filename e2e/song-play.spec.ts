@@ -69,7 +69,7 @@ test('play a short song through: cursor waits, progress shows, a reward plays, n
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/reward-${page.viewportSize()!.width}.png` });
   // The reward plays after a pause (never over the kid's last key).
   await expect.poll(() => starts(page), { timeout: 4000, intervals: [25] }).toBeGreaterThan(n0);
-  expect(Date.now() - lastTap).toBeGreaterThanOrEqual(550); // a pause after the kid's last key, never over it
+  expect(Date.now() - lastTap).toBeGreaterThanOrEqual(400); // about 600ms after the press (click bookkeeping skews it); a pause after the kid's last key, never over it
   expect(await stateOf(page)).toBe(before); // no engine write, no medals
   // Playing it again clean is not a first time: the modest reward.
   await page.getByTestId('play-again').click();
