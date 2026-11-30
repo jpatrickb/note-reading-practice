@@ -47,7 +47,7 @@ interface Voice {
   start: number;
   end: number;
   voice: VoiceKind;
-  kill(now: number): void;
+  kill(now: number, fadeSec?: number): void;
 }
 
 export interface SequenceOptions {
@@ -124,8 +124,23 @@ export class Synth {
       this.master.connect(this.ctx.destination);
     }
     this.unlocked = true;
-    if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iPhone uses the media channel
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iOS uses the media channel
+    this.wake();
+  }
+
+  /**
+   * Resume the context unless it is running. iOS grants audio activation on touchend/click, and can drop
+   * a running context back to 'suspended' or 'interrupted' (backgrounding, a call), so every gesture retries.
+   * Never plays anything. Safe to call often; a refused resume is retried at the next gesture.
+   */
+  wake(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'running') return;
+    try {
+      void Promise.resolve(ctx.resume()).catch(() => {});
+    } catch {
+      /* retried at the next gesture */
+    }
   }
 
   /** A soft piano-like tone. */
@@ -133,6 +148,7 @@ export class Synth {
     const ctx = this.ctx;
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
+    this.wake();
     this.voiceAt(freq, ctx.currentTime + when, duration, volume, 'melody');
   }
 
@@ -141,6 +157,7 @@ export class Synth {
     const ctx = this.ctx;
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
+    this.wake();
     for (const m of midis) this.voiceAt(midiToFreq(m), ctx.currentTime + when, dur, volume, 'chord');
   }
 
@@ -160,6 +177,7 @@ export class Synth {
     if (!ctx || this._muted || tl.notes.length === 0) return { stop() {}, done: Promise.resolve() };
 
     this.keepAlive.touch();
+    this.wake();
     const t0 = ctx.currentTime + START_DELAY;
     this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (START_DELAY + tl.total) * 1000);
     let next = 0; // next note to schedule
@@ -218,6 +236,17 @@ export class Synth {
     const ctx = this.ctx;
     if (!ctx) return;
     for (const v of [...this.voices]) this.killVoice(v);
+  }
+
+  /** Fade out whatever is ringing now (e.g. the key the kid just tapped) over `ms`; notes scheduled later are untouched. */
+  fadeOut(ms = 150): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    for (const v of [...this.voices]) {
+      if (v.start > ctx.currentTime) continue;
+      this.voices.delete(v);
+      v.kill(ctx.currentTime, ms / 1000);
+    }
   }
 
   private killVoice(v: Voice): void {
@@ -281,13 +310,13 @@ export class Synth {
       start: t,
       end: t + duration,
       voice: kind,
-      kill: (at) => {
+      kill: (at, fadeSec = 0.05) => {
         // Quick fade (no click), then the oscillators stop. A voice that never started may never fire
         // `onended`, so also disconnect after the fade on a timer.
         out.gain.cancelScheduledValues(at);
-        out.gain.setTargetAtTime(0.0001, at, 0.008);
-        for (const o of oscs) o.stop(at + 0.05);
-        cleanup ??= setTimeout(teardown, KILL_CLEANUP_MS);
+        out.gain.setTargetAtTime(0.0001, at, fadeSec <= 0.05 ? 0.008 : fadeSec / 5);
+        for (const o of oscs) o.stop(at + fadeSec);
+        cleanup ??= setTimeout(teardown, KILL_CLEANUP_MS + Math.max(0, fadeSec - 0.05) * 1000);
       },
     };
     this.voices.add(voice);
