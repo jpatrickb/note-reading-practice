@@ -340,6 +340,7 @@ export class App {
       quit: () => this.go('home'),
       finish: () => this.go('summary'),
       stopSound: () => this.synth.stopAll(),
+      audioPendingMs: () => this.synth.pendingMs(),
     };
     if (this.placing && !this.placing.applied) host.placement = { run: this.placing.run, done: () => this.finishPlacement() };
     this.play = mode.createPlay(host, { synth: this.synth, profile: this.profile });

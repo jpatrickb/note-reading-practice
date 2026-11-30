@@ -60,6 +60,11 @@ export interface PlayHost<A extends string = string> {
   /** Silence anything still sounding (synth.stopAll) when the screen closes. */
   stopSound(): void;
   /**
+   * Milliseconds until all sound started so far has finished (synth.pendingMs); 0 when muted or silent.
+   * The shell waits for it before showing the next question (decision: feedback audio never overlaps it).
+   */
+  audioPendingMs?(): number;
+  /**
    * A placement round instead of a normal session: the shell asks the round's questions and records
    * them as evidence only (no medals, no sounds, no feedback screens), then calls `done`.
    */
@@ -70,6 +75,10 @@ export interface PlayHost<A extends string = string> {
 export const PLACEMENT_ACK_MS = 450;
 
 export const MEDAL_MS = 1600;
+/** Quiet beat after the feedback sound ends, before the next question appears. */
+export const AUDIO_TAIL_MS = 150;
+/** Never wait longer than this for audio, whatever it claims. */
+export const MAX_AUDIO_WAIT_MS = 8000;
 
 export class PlayShell<A extends string = string> {
   private phase: 'asking' | 'feedback' | 'lesson' = 'asking';
@@ -187,13 +196,16 @@ export class PlayShell<A extends string = string> {
 
     if (res.outcome === 'correct') {
       this.chrome.feedback.append(praise(medal, this.mode.praiseTarget ? target : ''));
-      this.timer = window.setTimeout(() => this.advance(), medal ? Math.max(MEDAL_MS, this.mode.correctMs) : this.mode.correctMs);
+      // The next question waits for the mode's pace, the medal, AND the feedback sound (plus a short tail).
+      const pending = Math.min(this.host.audioPendingMs?.() ?? 0, MAX_AUDIO_WAIT_MS);
+      const audioMs = pending > 0 ? pending + AUDIO_TAIL_MS : 0;
+      this.timer = window.setTimeout(() => this.advance(), Math.max(medal ? MEDAL_MS : 0, this.mode.correctMs, audioMs));
       return;
     }
 
     this.lesson = res.lesson;
     const hint = this.mode.feedback({ itemId, outcome: res.outcome, answer, target, isNew: this.isNew });
-    hint.append(h('button', { class: 'primary', 'data-testid': 'continue', onClick: () => this.advance() }, 'Got it →'));
+    hint.append(h('button', { class: 'primary', 'data-testid': 'continue', onClick: () => this.advance(true) }, 'Got it →'));
     this.chrome.feedback.append(hint);
     this.focusContinue();
   }
@@ -202,9 +214,11 @@ export class PlayShell<A extends string = string> {
     this.el.querySelector<HTMLElement>('[data-testid=continue]')?.focus();
   }
 
-  private advance(): void {
+  /** `skipped`: the student tapped Got it, so any feedback sound still ringing is faded out before the next picture. */
+  private advance(skipped = false): void {
     if (!this.active() || this.phase !== 'feedback') return;
     window.clearTimeout(this.timer);
+    if (skipped) this.host.stopSound();
     if (this.host.placement) return this.askPlacement();
     if (this.lesson) return this.showLesson(this.lesson);
     if (isFinished(this.host.session)) return this.host.finish();
