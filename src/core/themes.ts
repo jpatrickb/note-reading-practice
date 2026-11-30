@@ -47,6 +47,8 @@ export interface ThemeColors {
   /** The chosen option in a segmented control (mode / clef picker), and its text. */
   selected: string;
   selectedInk: string;
+  /** The ground of the new home menu's scenery rows (the rows blend it toward `bg`; see menuNew.css). */
+  land: string;
 }
 
 export interface Theme {
@@ -115,6 +117,7 @@ export const THEMES = [
       sky: '#ffe7c0',
       selected: '#3d3a4b',
       selectedInk: '#ffffff',
+      land: '#a9d383',
     },
   },
   {
@@ -160,6 +163,7 @@ export const THEMES = [
       sky: '#bfe4f0',
       selected: '#0b4f6c',
       selectedInk: '#ffffff',
+      land: '#8ccbe3',
     },
   },
   {
@@ -205,6 +209,7 @@ export const THEMES = [
       sky: '#d6e8c1',
       selected: '#3a3226',
       selectedInk: '#ffffff',
+      land: '#a6cf8a',
     },
   },
   {
@@ -250,6 +255,7 @@ export const THEMES = [
       sky: '#fbd3e6',
       selected: '#6f2dbd',
       selectedInk: '#ffffff',
+      land: '#f5b2d0',
     },
   },
   {
@@ -295,6 +301,7 @@ export const THEMES = [
       sky: '#1d2250',
       selected: '#74c0fc',
       selectedInk: '#0f1226',
+      land: '#37438a',
     },
   },
   {
@@ -340,6 +347,7 @@ export const THEMES = [
       sky: '#e9e9ee',
       selected: '#18181b',
       selectedInk: '#ffffff',
+      land: '#c3c3cc',
     },
   },
 ] as const satisfies readonly Theme[];
@@ -486,6 +494,15 @@ export const CONTRAST_CHECKS: readonly ColorCheck[] = [
   { fg: 'silver2', bg: 'gold2', kind: 'distinct', where: 'silver vs gold key' },
   { fg: 'silver2', bg: 'locked', kind: 'apart', where: 'silver vs locked key' },
   { fg: 'gold2', bg: 'locked', kind: 'distinct', where: 'gold vs locked key; weekly dots' },
+  // The new home menu (#136): the scenery is only ever BEHIND opaque cards and signs, never under text, so
+  // these are the edges that must still read: a game's outline and the focus ring over the ground, the card
+  // against it, and the "Almost yours" progress bar on its track. (The rows blend `land` toward `bg`: tests/menu-scenery.test.ts.)
+  { fg: 'primary', bg: 'land', kind: 'large', where: 'menu: start-here / suggested game outline over the scenery' },
+  { fg: 'primary', bg: 'bg', kind: 'large', where: 'menu: the same outline over the lightest scenery, and icons on the sky' },
+  { fg: 'ink', bg: 'land', kind: 'large', where: 'menu: focus ring over the scenery' },
+  { fg: 'selected', bg: 'land', kind: 'large', where: 'menu: category sign against the scenery' },
+  { fg: 'card', bg: 'land', kind: 'apart', where: 'menu: a game card against the scenery' },
+  { fg: 'primary', bg: 'secondary', kind: 'large', where: 'menu: "Almost yours" progress bar on its track' },
 ];
 
 export interface CheckResult extends ColorCheck {

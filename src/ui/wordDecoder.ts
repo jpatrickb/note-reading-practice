@@ -303,6 +303,7 @@ export const wordDecoderMode = defineMode<string>({
     const ready = clefs.filter((c) => clefReady(profile.name, c));
     return ready.length > 0 ? ready : (['treble', 'bass'] as Clef[]).filter((c) => clefReady(profile.name, c));
   },
+  clefOpen: (profile, clef) => clefReady(profile.name, clef),
   createPlay: (host, env) => wordDecoderPlay(host, env.synth, env.profile),
   renderMap: renderWordMap,
   itemLabel: (id) => {
