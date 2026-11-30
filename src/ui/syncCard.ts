@@ -97,7 +97,7 @@ export function renderSyncCard(o: SyncCardOptions): HTMLElement {
 
   const on = (code: string, status: SyncStatus): (Node | false)[] => {
     const qr = syncQr(o.appUrl, code);
-    const qrHost = h('div', { class: 'qr sync-qr', 'data-testid': 'sync-qr', role: 'img', 'aria-label': 'QR code for joining sync on another device' });
+    const qrHost = h('div', { class: 'sync-qr', 'data-testid': 'sync-qr', role: 'img', 'aria-label': 'QR code for joining sync on another device' });
     qrHost.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
     return [
       h('p', { class: 'sync-status', 'data-testid': 'sync-status', 'data-state': status.state, role: 'status' }, describeStatus(status, o.now())),
