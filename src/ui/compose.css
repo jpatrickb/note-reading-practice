@@ -1,0 +1,58 @@
+/* Compose sandbox (src/ui/compose.ts). Theme variables only. */
+.compose { display: flex; flex-direction: column; gap: 8px; }
+.compose__work { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.compose__input .staff-input__slider > .staff-input__svg { max-height: max(34dvh, 200px); }
+.compose__tools { display: flex; flex-direction: column; gap: 8px; background: var(--card); border-radius: var(--radius); padding: 10px 12px; box-shadow: var(--shadow); }
+.compose__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.compose__label { font-weight: 700; min-width: 7.5em; }
+.compose__seg .seg, .compose__btn, .compose__actions button { min-height: 44px; min-width: 44px; }
+.compose__song { background: var(--card); border-radius: var(--radius); padding: 6px 12px; box-shadow: var(--shadow); min-height: 120px; position: relative; }
+.compose__placeholder { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); pointer-events: none; }
+.compose__hint { margin: 0; min-height: 1.4em; font-weight: 600; }
+.compose__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.compose__tie { stroke: var(--ink); stroke-width: 2; }
+.compose .staff-seq__group { cursor: pointer; }
+.compose__panel { display: flex; flex-direction: column; gap: 8px; }
+.compose__panel-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.compose__link { width: 100%; min-height: 44px; font: inherit; padding: 6px 10px; border-radius: 10px; border: 2px solid var(--muted); background: var(--card); color: var(--ink); }
+.compose__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.compose__saved { display: flex; align-items: center; gap: 8px; }
+.compose__saved-name { flex: 1; font-weight: 700; }
+.compose__panel-host { position: static; }
+.compose .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.compose__empty { max-width: 40rem; }
+@media (max-width: 700px) { .compose__work { grid-template-columns: 1fr; } .compose__label { min-width: 0; } }
+
+/* Compact enough to fit a 1280x720 screen without scrolling: the tune staff has a fixed height. */
+.compose__song .staff--seq { height: clamp(130px, 28dvh, 230px); width: auto; min-width: 0; max-width: none; display: block; margin: 0 auto; }
+.compose__song { padding: 2px 12px; min-height: 0; }
+.compose { gap: 6px; }
+.compose__tools { gap: 6px; padding: 8px 12px; }
+.compose__actions { gap: 6px; }
+.compose__actions .secondary, .compose__actions .primary { padding: 6px 12px; font-size: 0.95rem; }
+.compose__actions .seg { padding: 0 12px; }
+.compose__hint { font-size: 0.95rem; }
+.compose__input .staff-input { padding: 4px 8px; }
+.compose__input .staff-input__slider > .staff-input__svg { max-height: max(30dvh, 190px); }
+
+.compose [hidden] { display: none !important; }
+.compose__placeholder { display: none; }
+.compose__how { margin: 0 0 4px; font-weight: 800; font-size: 1.05rem; }
+.compose__caption { margin: 2px 0 0; font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+.compose__left { min-width: 0; }
+
+/* Phone: keep the input staff and the tune together on screen; labels are dropped (the buttons say it). */
+@media (max-width: 700px) {
+  .screen.compose { padding-block: 8px; }
+  .compose .topbar { min-height: 44px; }
+  .compose .title { font-size: 1.3rem; margin: 0; }
+  .compose__label { display: none; }
+  .compose__tools { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  .compose__tools .compose__row { gap: 6px; }
+  .compose__input .staff-input__slider > .staff-input__svg { max-height: 150px; }
+  .compose__song .staff--seq { height: clamp(110px, 16dvh, 150px); }
+  .compose__seg .seg { padding: 0 10px; }
+  .compose__actions { gap: 4px; }
+  .compose__actions .secondary, .compose__actions .primary { padding: 4px 8px; font-size: 0.9rem; }
+  .compose__actions .seg { padding: 0 8px; }
+}
