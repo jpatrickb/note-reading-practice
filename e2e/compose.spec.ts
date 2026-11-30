@@ -1,0 +1,114 @@
+import { type Page, expect, test } from '@playwright/test';
+
+// Compose sandbox: write a tune with the notes you have mastered, play it, keep it, share it.
+
+const SHOTS = process.env.COMPOSE_SHOTS;
+
+/** Name It notes at silver (made up). Only set once, so a reload keeps whatever the page saved. */
+async function seed(page: Page, silver: string[]) {
+  await page.addInitScript((ids) => {
+    if (localStorage.getItem('nrp:v1:state')) return;
+    const items: Record<string, unknown> = {};
+    for (const id of ids) items[`name:treble:${id}`] = { unlocked: true, best: 1, m: 0, n: 6, c: 6, last: 0, rt: 0, s: 6, silverDay: 0 };
+    localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 0, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+  }, silver);
+}
+const open = async (page: Page) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Compose/ }).click();
+};
+const tapNote = (page: Page, id: string) => page.locator(`.staff-input__hit[data-note="${id}"]`).click();
+const noteCount = (page: Page) => page.locator('[data-testid="compose-song"] .staff-seq__group');
+
+test('with nothing mastered, Compose explains how to open it', async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId('compose-empty')).toContainText('Earn a silver note in Name It');
+});
+
+test('only mastered notes can be placed; the others say what to learn', async ({ page }) => {
+  await seed(page, ['C4', 'D4', 'E4', 'F4', 'G4']);
+  await open(page);
+  await tapNote(page, 'E4');
+  await expect(noteCount(page)).toHaveCount(1);
+  await tapNote(page, 'A4');
+  await expect(page.getByTestId('compose-hint')).toHaveText('Learn A in Name It to use it here.');
+  await expect(noteCount(page)).toHaveCount(1);
+  await expect(page.locator('.staff-input__open')).toHaveCount(5);
+  await expect(page.getByTestId('compose-how')).toHaveText('Keep adding notes, or tap one below to change it');
+});
+
+test('compose, edit, play, save, reload, share and open the link', async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  await seed(page, ['C4', 'D4', 'E4', 'F4', 'G4']);
+  await open(page);
+  for (const n of ['C4', 'E4', 'G4']) await tapNote(page, n);
+  await page.getByTestId('compose-length').getByText('Half').click();
+  await tapNote(page, 'E4');
+  await expect(noteCount(page)).toHaveCount(5);
+
+  // Select a note, make it lower, delete it, undo.
+  await noteCount(page).nth(1).locator('.staff__note').click({ force: true });
+  await expect(page.getByTestId('compose-delete')).toBeEnabled();
+  await page.getByTestId('compose-down').click();
+  await expect(noteCount(page).nth(1)).toHaveAttribute('data-note', 'D4');
+  await page.getByTestId('compose-delete').click();
+  await expect(noteCount(page)).toHaveCount(3);
+  await page.getByTestId('compose-undo').click();
+  await expect(noteCount(page)).toHaveCount(5);
+
+  // Play follows with a cursor, and Stop works.
+  await page.getByTestId('compose-tempo').getByText('Slow').click();
+  await page.getByTestId('compose-play').click();
+  await expect(page.getByTestId('compose-play')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.staff-seq__cursor')).toBeVisible();
+  await page.getByTestId('compose-play').click();
+  await expect(page.getByTestId('compose-play')).toHaveAttribute('aria-pressed', 'false');
+
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/compose-${page.viewportSize()!.width}.png` });
+
+  // Save, reload, open from My tunes.
+  await page.getByTestId('compose-save').click();
+  await expect(page.getByTestId('compose-hint')).toContainText('Saved');
+  await page.reload();
+  await page.getByRole('button', { name: /Compose/ }).click();
+  await page.getByTestId('compose-tunes').click();
+  await expect(page.getByTestId('compose-saved')).toHaveCount(1);
+  await page.getByTestId('compose-open').click();
+  await expect(noteCount(page)).toHaveCount(5);
+
+  // Share: the link opens a read-only player, in a fresh browser with no progress.
+  await page.getByTestId('compose-share').click();
+  const link = await page.getByTestId('compose-link').inputValue();
+  expect(link).toContain('#tune=');
+  const other = await browser.newContext();
+  const friend = await other.newPage();
+  await friend.goto(link);
+  await expect(friend.getByText('A tune to play')).toBeVisible();
+  await expect(friend.locator('[data-testid="compose-song"] .staff-seq__group')).toHaveCount(5);
+  await expect(friend.getByTestId('compose-input')).toHaveCount(0);
+  await friend.getByTestId('compose-play').click();
+  await expect(friend.getByTestId('compose-play')).toHaveAttribute('aria-pressed', 'true');
+  await other.close();
+});
+
+test('a broken saved tune and a broken link fail closed', async ({ page }) => {
+  await seed(page, ['C4', 'D4']);
+  await page.addInitScript(() => localStorage.setItem('nrp:v1:compose', '{oops'));
+  await page.goto('/#tune=treble_4/4_80_Z9q');
+  await expect(page.getByRole('heading', { name: 'Note Reader' })).toBeVisible();
+  await page.getByRole('button', { name: /Compose/ }).click();
+  await page.getByTestId('compose-tunes').click();
+  await expect(page.getByTestId('compose-saved')).toHaveCount(0);
+});
+
+test('targets are big enough and the page needs no scrolling', async ({ page }) => {
+  await seed(page, ['C4', 'D4', 'E4', 'F4', 'G4']);
+  await open(page);
+  for (const n of ['C4', 'D4', 'E4', 'F4']) await tapNote(page, n);
+  for (const b of await page.locator('.compose button:visible').all()) {
+    const box = (await b.boundingBox())!;
+    expect(box.height, await b.innerText()).toBeGreaterThanOrEqual(44);
+  }
+  const size = page.viewportSize()!;
+  if (size.width >= 800) expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
+});
