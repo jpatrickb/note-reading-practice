@@ -83,6 +83,8 @@ export interface UiMode {
   /** Kid-facing name of an item, for toasts and summaries. */
   itemLabel(itemId: string): string;
   availability(profile: Profile): Availability;
+  /** Is the mode open in this clef? (The new menu's one clef switch asks; most modes are open in both.) */
+  clefOpen(profile: Profile, clef: Clef): boolean;
 }
 
 /** What a mode file writes: the required parts, and the optional ones that have sensible defaults. */
@@ -112,6 +114,8 @@ export interface ModeSpec<A extends string> {
   itemLabel?(itemId: string): string;
   /** Default: always available. */
   availability?(profile: Profile): Availability;
+  /** Default: open in every clef. A mode that opens clef by clef (Melody Boss, Word Decoder) says which. */
+  clefOpen?(profile: Profile, clef: Clef): boolean;
 }
 
 /** The mode's icon as an element. */
@@ -156,5 +160,6 @@ export function defineMode<A extends string>(spec: ModeSpec<A>): UiMode {
     counts: spec.counts ?? medalCounts,
     itemLabel: spec.itemLabel ?? ((id) => id),
     availability: spec.availability ?? (() => ({ ok: true })),
+    clefOpen: spec.clefOpen ?? (() => true),
   };
 }

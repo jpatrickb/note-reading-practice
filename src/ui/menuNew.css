@@ -1,0 +1,593 @@
+/* The new home menu (#136): five rows of scenery, one tap on a game starts it.
+   Theme tokens only. Text never sits on the scenery: it is on a sign (selected / selected-ink), a game card
+   (card / ink, or secondary / ink when locked), the page (ink on bg) or the strip (card / ink); the pairs
+   the scenery itself touches (outlines, focus ring, card edge) are in CONTRAST_CHECKS ("menu: ..."). */
+
+#app[data-layout='menu'] {
+  max-width: 1280px;
+  padding: max(10px, env(safe-area-inset-top)) 20px max(10px, env(safe-area-inset-bottom));
+}
+.nm {
+  min-height: calc(100dvh - 24px);
+  gap: 10px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+#app[data-layout='menu'] {
+  --pad: 20px;
+}
+
+/* ───────────── top bar ───────────── */
+.nm-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px 8px;
+}
+.nm-tools {
+  margin-left: auto;
+}
+.nm-top > .icon-btn {
+  order: 5;
+}
+.nm-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 1.4rem;
+  white-space: nowrap;
+}
+.nm-games .nm-mascot {
+  --size: 84px;
+  grid-column: 3 / -1;
+  justify-self: end;
+  align-self: center;
+  pointer-events: none;
+}
+.nm-clef {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--secondary);
+}
+.nm-seg {
+  min-height: 44px;
+  min-width: 62px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 1rem;
+}
+.nm-seg--on {
+  background: var(--selected);
+  color: var(--selected-ink);
+  box-shadow: 0 2px 0 rgb(0 0 0 / 0.15);
+}
+.nm-tool,
+.nm-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-weight: 700;
+  font-size: 1rem;
+}
+.nm-btn-icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.nm-tool .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--secondary);
+}
+.nm-menu-btn {
+  display: none;
+}
+.nm-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nm-tools .weekly {
+  gap: 8px;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.nm-tools .weekly__label {
+  display: none; /* the Menu popover (narrow screens) brings it back; the dots and "x of 4 days" say it */
+}
+.nm-tool {
+  white-space: nowrap;
+}
+
+/* ───────────── rows of scenery ───────────── */
+.nm-rows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.nm-row {
+  --mix: 100%;
+  --ground: var(--land);
+  --ground: color-mix(in srgb, var(--land) var(--mix), var(--bg));
+  position: relative;
+  flex: 1 1 0;
+  min-height: 96px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 4px;
+}
+.nm-row:nth-child(1) { --mix: 70%; }
+.nm-row:nth-child(2) { --mix: 78%; }
+.nm-row:nth-child(3) { --mix: 86%; }
+.nm-row:nth-child(4) { --mix: 93%; }
+.nm-row:nth-child(5) { --mix: 100%; }
+.nm-land {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(-1 * var(--pad));
+  width: calc(100% + 2 * var(--pad));
+  height: 100%;
+  pointer-events: none;
+}
+.nm-land path {
+  fill: var(--ground);
+}
+.nm-deco {
+  position: absolute;
+  top: -4px;
+  width: 38px;
+  height: 38px;
+  margin-left: -19px;
+  pointer-events: none;
+}
+.nm-deco svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.nm-sign {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  width: 176px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--selected);
+  color: var(--selected-ink);
+  font-size: 1.05rem;
+  line-height: 1.15;
+  box-shadow: 0 3px 0 rgb(0 0 0 / 0.18);
+}
+.nm-sign__icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+.nm-games {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+}
+
+/* ───────────── a game ───────────── */
+.nm-game {
+  position: relative;
+  align-self: center;
+  height: 100%;
+  min-height: 60px;
+  max-height: 92px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 0 8px;
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: 0 3px 0 rgb(0 0 0 / 0.12), var(--shadow);
+  transition: transform 0.12s;
+}
+.nm-game:active:not([aria-disabled='true']) {
+  transform: translateY(2px);
+}
+.nm-game:focus-visible {
+  outline: 4px solid var(--ink);
+  outline-offset: 3px;
+}
+.nm-game__disc {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--primary);
+}
+.nm-game__disc .nm-icon,
+.nm-game__disc .icon {
+  width: 34px;
+  height: 34px;
+}
+.nm-game__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.nm-game__name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.nm-game__note {
+  font-size: 0.85rem;
+  line-height: 1.2;
+}
+.nm-game--review,
+.nm-game--fresh,
+.nm-game--start {
+  border-color: var(--primary);
+}
+.nm-game--start .nm-game__note {
+  display: none; /* the big "Start here" chip says it */
+}
+.nm-game--locked {
+  background: var(--secondary);
+  border: 3px dashed var(--muted);
+  box-shadow: none;
+}
+.nm-game--locked .nm-game__disc {
+  background: var(--secondary);
+  color: var(--ink);
+}
+.nm-chip {
+  position: absolute;
+  top: -9px;
+  right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.nm-game--start .nm-chip {
+  top: -14px;
+  right: 14px;
+  padding: 3px 16px;
+  font-size: 1rem;
+  box-shadow: 0 2px 0 rgb(0 0 0 / 0.2);
+}
+.nm-game:not(.nm-game--start) .nm-chip {
+  display: none;
+}
+
+/* ───────────── Almost yours ───────────── */
+.nm-strip {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 20px;
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  min-height: 64px;
+  box-sizing: border-box;
+}
+.nm-strip__title {
+  flex: none;
+  margin: 0;
+  font-size: 1.05rem;
+}
+.nm-unlocks {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nm-unlocks--none {
+  margin: 0;
+}
+.nm-unlock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.nm-unlock__text {
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+.nm-bar {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--secondary);
+  overflow: hidden;
+}
+.nm-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--primary);
+}
+.nm-hint {
+  display: none;
+  flex: 1;
+  margin: 0;
+  font-weight: 700;
+}
+.nm-strip[data-hint] .nm-unlocks,
+.nm-strip[data-hint] .nm-unlocks--none {
+  display: none;
+}
+.nm-strip[data-hint] .nm-hint {
+  display: block;
+}
+.pwa-banners:empty {
+  display: none;
+}
+
+/* ───────────── a narrower screen: the tools fold into a Menu button ───────────── */
+@media (max-width: 1099px) {
+  .nm-top {
+    flex-wrap: wrap;
+  }
+  .nm-title {
+    flex: 1;
+    font-size: 1.35rem;
+  }
+  .nm-menu-btn {
+    display: inline-flex;
+    order: 3;
+  }
+  .nm-top > .icon-btn {
+    order: 2;
+  }
+  .nm-clef {
+    order: 1;
+  }
+  .nm-tools {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 30;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    min-width: 250px;
+    padding: 14px;
+    border-radius: var(--radius);
+    background: var(--card);
+    box-shadow: var(--shadow), 0 12px 40px rgb(0 0 0 / 0.25);
+  }
+  .nm-tools--open {
+    display: flex;
+  }
+  .nm-tool {
+    background: var(--secondary);
+    box-shadow: none;
+    justify-content: flex-start;
+  }
+  .nm-tools .weekly__label {
+    display: inline;
+  }
+}
+
+/* ───────────── iPad portrait and phones: tiles, signs as tags ───────────── */
+@media (max-width: 999px) {
+  .nm-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    min-height: 108px;
+    padding: 4px 0 8px;
+  }
+  .nm-sign {
+    align-self: flex-start;
+    width: auto;
+    padding: 3px 12px 3px 8px;
+    gap: 6px;
+    border-radius: 12px;
+    font-size: 0.95rem;
+  }
+  .nm-sign__icon {
+    width: 22px;
+    height: 22px;
+  }
+  .nm-games {
+    gap: 8px;
+    padding: 0 2px;
+  }
+  .nm-game {
+    max-height: 168px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 4px 6px;
+    border-radius: 26px;
+    text-align: center;
+  }
+  .nm-game__disc {
+    width: 60px;
+    height: 60px;
+  }
+  .nm-game__disc .nm-icon,
+  .nm-game__disc .icon {
+    width: 38px;
+    height: 38px;
+  }
+  .nm-game__text {
+    align-items: center;
+    max-width: 100%;
+  }
+  .nm-game__name {
+    font-size: 1.05rem;
+  }
+  .nm-game__note {
+    font-size: 0.85rem;
+  }
+  .nm-strip {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 10px 14px;
+  }
+  .nm-games .nm-mascot {
+    --size: 104px;
+  }
+}
+/* Phones: a smaller sign and tile, the clef switch on its own full row, the note replaced by a corner chip. */
+@media (max-width: 599px) {
+  #app[data-layout='menu'] {
+    --pad: 12px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .nm {
+    gap: 8px;
+  }
+  .nm-clef {
+    order: 4;
+    flex-basis: 100%;
+    display: flex;
+  }
+  .nm-seg {
+    flex: 1;
+    min-width: 0;
+  }
+  .nm-row {
+    min-height: 100px;
+  }
+  .nm-game {
+    max-height: none;
+    padding: 2px;
+    border-radius: 16px;
+    border-width: 3px;
+    gap: 2px;
+  }
+  .nm-game__disc {
+    width: 36px;
+    height: 36px;
+  }
+  .nm-game__disc .nm-icon,
+  .nm-game__disc .icon {
+    width: 26px;
+    height: 26px;
+  }
+  .nm-game__name {
+    font-size: 0.78rem;
+    line-height: 1.1;
+  }
+  .nm-game__note {
+    display: none;
+  }
+  .nm-game:not(.nm-game--start) .nm-chip {
+    display: block;
+    top: -8px;
+    right: 2px;
+    font-size: 0.64rem;
+    padding: 0 6px;
+  }
+  .nm-game--start .nm-chip {
+    top: -11px;
+    right: 2px;
+    font-size: 0.75rem;
+    padding: 1px 8px;
+  }
+  .nm-unlocks {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .nm-unlock {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  .nm-unlock__text {
+    flex: 1;
+    font-size: 0.85rem;
+  }
+  .nm-bar {
+    flex: none;
+    width: 84px;
+    height: 8px;
+  }
+  .nm-games .nm-mascot {
+    --size: 68px;
+  }
+}
+@media (max-width: 420px) {
+  .nm-title .logo {
+    display: none; /* room for the title, sound and Menu on one line at 360px */
+  }
+}
+@media (hover: hover) {
+  .nm-game:hover:not([aria-disabled='true']) {
+    transform: translateY(-2px);
+  }
+}
+html[data-calm='true'] .nm-game {
+  transition: none;
+}
+html[data-calm='true'] .nm-game:hover,
+html[data-calm='true'] .nm-game:active {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nm-game {
+    transition: none;
+  }
+  .nm-game:hover,
+  .nm-game:active {
+    transform: none;
+  }
+}

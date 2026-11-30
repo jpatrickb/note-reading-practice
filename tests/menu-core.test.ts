@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import { CLEF_CHOICES, MENU_CLEF_KEY, choiceOfClefs, clefBlockedReason, clefsOfChoice, loadMenuClef, saveMenuClef } from '../src/core/menuClef';
+import { MENU_KEY, loadMenuOn, menuFromQuery, resolveMenuSwitch, saveMenuOn, stripMenuParam } from '../src/core/menuSwitch';
+import { DEFAULT_SETTINGS, SETTINGS_KEY, lanesFor, loadSettings, saveSettings, setLanes } from '../src/core/storage';
+
+const memoryStore = () => {
+  const data = new Map<string, string>();
+  return { data, getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
+};
+const brokenStore = {
+  getItem: (): string | null => {
+    throw new Error('blocked');
+  },
+  setItem: (): void => {
+    throw new Error('blocked');
+  },
+  removeItem: (): void => {},
+};
+
+describe('the hidden menu switch', () => {
+  it('reads ?menu=new and ?menu=old, and nothing else', () => {
+    expect(menuFromQuery('?menu=new')).toBe('new');
+    expect(menuFromQuery('?debug&menu=old')).toBe('old');
+    expect(menuFromQuery('')).toBeNull();
+    expect(menuFromQuery('?menu=maybe')).toBeNull();
+    expect(menuFromQuery('?menus=new')).toBeNull();
+  });
+
+  it('is off by default and when storage is blocked', () => {
+    expect(loadMenuOn(memoryStore())).toBe(false);
+    expect(loadMenuOn(brokenStore)).toBe(false);
+    expect(resolveMenuSwitch('', memoryStore())).toEqual({ on: false, cleaned: null });
+  });
+
+  it('?menu=new turns it on and remembers it under its own key', () => {
+    const store = memoryStore();
+    expect(resolveMenuSwitch('?menu=new', store)).toEqual({ on: true, cleaned: '' });
+    expect(store.data.get(MENU_KEY)).toBe('new');
+    // A later visit with no query keeps it on (this is what survives the home-screen app).
+    expect(resolveMenuSwitch('', store)).toEqual({ on: true, cleaned: null });
+  });
+
+  it('?menu=old turns it back off and remembers that', () => {
+    const store = memoryStore();
+    saveMenuOn(store, true);
+    expect(resolveMenuSwitch('?menu=old', store).on).toBe(false);
+    expect(loadMenuOn(store)).toBe(false);
+    expect(resolveMenuSwitch('', store).on).toBe(false);
+  });
+
+  it('strips only the menu parameter, keeping the others', () => {
+    expect(stripMenuParam('?menu=new')).toBe('');
+    expect(stripMenuParam('?debug&menu=new&x=1')).toBe('?debug=&x=1');
+    expect(resolveMenuSwitch('?debug=&menu=new', memoryStore()).cleaned).toBe('?debug=');
+  });
+
+  it('tidies a junk value without changing the setting', () => {
+    const store = memoryStore();
+    saveMenuOn(store, true);
+    expect(resolveMenuSwitch('?menu=huh', store)).toEqual({ on: true, cleaned: '' });
+  });
+
+  it('never throws on blocked storage', () => {
+    expect(() => saveMenuOn(brokenStore, true)).not.toThrow();
+    expect(resolveMenuSwitch('?menu=new', brokenStore).on).toBe(true); // lasts for this visit
+  });
+
+  it('does not touch the Settings (the switch is not part of a save or a sync)', () => {
+    const store = memoryStore();
+    resolveMenuSwitch('?menu=new', store);
+    expect(store.data.has(SETTINGS_KEY)).toBe(false);
+  });
+});
+
+describe('the new menu clef switch', () => {
+  it('maps a choice to clefs and back', () => {
+    expect(clefsOfChoice('treble')).toEqual(['treble']);
+    expect(clefsOfChoice('bass')).toEqual(['bass']);
+    expect(clefsOfChoice('both')).toEqual(['treble', 'bass']);
+    for (const c of CLEF_CHOICES) expect(choiceOfClefs(clefsOfChoice(c))).toBe(c);
+  });
+
+  it('uses the fallback until chosen, then remembers the choice under its own key', () => {
+    const store = memoryStore();
+    expect(loadMenuClef(store, 'treble')).toBe('treble');
+    expect(loadMenuClef(store, 'both')).toBe('both');
+    saveMenuClef(store, 'bass');
+    expect(loadMenuClef(store, 'treble')).toBe('bass');
+    expect(store.data.get(MENU_CLEF_KEY)).toBe('bass');
+  });
+
+  it('ignores a junk value and survives blocked storage', () => {
+    const store = memoryStore();
+    store.setItem(MENU_CLEF_KEY, 'sideways');
+    expect(loadMenuClef(store, 'both')).toBe('both');
+    expect(loadMenuClef(brokenStore, 'bass')).toBe('bass');
+    expect(() => saveMenuClef(brokenStore, 'both')).not.toThrow();
+  });
+
+  it('leaves the per-mode choices exactly as they were, so the old menu loses nothing', () => {
+    const store = memoryStore();
+    const settings = loadSettings(store);
+    setLanes(settings, 'name', ['bass']);
+    setLanes(settings, 'place', ['treble', 'bass']);
+    saveSettings(store, settings);
+    const before = store.data.get(SETTINGS_KEY);
+    saveMenuClef(store, 'treble');
+    expect(store.data.get(SETTINGS_KEY)).toBe(before);
+    const after = loadSettings(store);
+    expect(lanesFor(after, 'name')).toEqual(['bass']);
+    expect(lanesFor(after, 'place')).toEqual(['treble', 'bass']);
+    expect(DEFAULT_SETTINGS.clefs).toEqual(['treble']); // the default is not this change's to move (#137)
+  });
+
+  it('says kindly when a game is not open in the chosen clef', () => {
+    expect(clefBlockedReason(['treble'], ['treble'])).toBeNull();
+    expect(clefBlockedReason(['treble', 'bass'], ['bass'])).toBeNull(); // Both plays what is open
+    expect(clefBlockedReason(['bass'], ['treble'])).toBe('Not open in Bass yet. Try Treble!');
+    expect(clefBlockedReason(['treble'], ['bass'])).toBe('Not open in Treble yet. Try Bass!');
+    expect(clefBlockedReason(['treble', 'bass'], [])).toBe('Not open in Treble or Bass yet.');
+  });
+});

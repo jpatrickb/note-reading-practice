@@ -402,6 +402,7 @@ export const melodyBossMode = defineMode<string>({
     const ready = clefs.filter((c) => clefReady(profile.name, c));
     return ready.length > 0 ? ready : CLEFS.filter((c) => clefReady(profile.name, c));
   },
+  clefOpen: (profile, clef) => clefReady(profile.name, clef),
   createPlay: (host, env) => melodyBossPlay(host, env.synth, env.profile),
   renderMap: renderMelodyMap,
   itemLabel: (id) => {
