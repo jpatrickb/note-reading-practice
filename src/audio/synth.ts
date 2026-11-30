@@ -111,8 +111,8 @@ export class Synth {
       this.master.gain.value = 1;
       this.master.connect(this.ctx.destination);
     }
-    this.unlocked = true;
     void this.sampler?.load(this.ctx); // after the first gesture; notes use the synth until it is decoded
+    this.unlocked = true;
     if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iPhone uses the media channel
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }
