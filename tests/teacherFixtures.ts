@@ -34,7 +34,9 @@ export function makeProfile(spec: ProfileSpec, at: number): Profile {
   for (const m of CORE_MODES) {
     const s = spec.modes[m.id];
     const state = profile[m.id]!;
-    state.practiceDays = (spec.daysAgo ?? []).map((d) => today - d).sort((a, b) => a - b);
+    // Realistic: the day of the last answer is always a practice day, and nothing is practiced after it.
+    const lastDay = dayIndex(last);
+    state.practiceDays = [...new Set([...(spec.daysAgo ?? []).map((d) => today - d).filter((d) => d <= lastDay), lastDay])].sort((a, b) => a - b);
     if (!s) continue;
     const ids = m.engine.set.items.map((i) => i.id);
     let at0 = 0;

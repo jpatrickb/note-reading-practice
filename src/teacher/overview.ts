@@ -13,7 +13,7 @@ import type { UiMode } from '../ui/mode';
 import type { SeenSnapshot, Student } from './roster';
 
 /** The part of a mode the overview needs (a `UiMode` fits). */
-export type ModeLite = Pick<UiMode, 'id' | 'title' | 'itemLabel'>;
+export type ModeLite = Pick<UiMode, 'id' | 'title' | 'itemLabel' | 'core'>;
 
 export interface ModeTotals {
   id: string;
@@ -33,7 +33,8 @@ export interface NewItem {
 }
 
 /** When the student last practiced: never, a time, or unknown (no trustworthy date). */
-export type LastPracticed = { kind: 'never' } | { kind: 'at'; at: number } | { kind: 'unknown' };
+/** `day` is the newest practice day the student's device recorded (the same days the week count uses), when it has one. */
+export type LastPracticed = { kind: 'never' } | { kind: 'at'; at: number; day?: number } | { kind: 'unknown' };
 
 export interface Summary {
   silver: number;
@@ -93,7 +94,8 @@ export function summarize(progress: unknown, modes: readonly ModeLite[], at: num
     if (silver + gold > 0) snapshot[m.id] = snap;
     if (silver + gold > 0 || Object.values(state.items).some((it) => it.n > 0)) totals.push({ id: m.id, title: m.title, silver, gold, polish: at === null ? null : polish });
   }
-  const last: LastPracticed = lastAny === 0 ? { kind: 'never' } : at === null || lastAny > at + SLACK ? { kind: 'unknown' } : { kind: 'at', at: lastAny };
+  const lastDay = Math.max(-1, ...states.flatMap((st) => st.practiceDays));
+  const last: LastPracticed = lastAny === 0 ? { kind: 'never' } : at === null || lastAny > at + SLACK ? { kind: 'unknown' } : { kind: 'at', at: lastAny, ...(lastDay >= 0 ? { day: lastDay } : {}) };
   return {
     silver: totals.reduce((a, t) => a + t.silver, 0),
     gold: totals.reduce((a, t) => a + t.gold, 0),
@@ -104,6 +106,53 @@ export function summarize(progress: unknown, modes: readonly ModeLite[], at: num
     polish: at === null ? null : totals.reduce((a, t) => a + (t.polish ?? 0), 0),
     snapshot,
   };
+}
+
+const LOW_HIGH: Record<number, string[]> = { 2: ['low', 'high'], 3: ['low', 'middle', 'high'] };
+const names = new WeakMap<ModeLite, Map<string, string>>();
+
+/**
+ * What the teacher reads for each item of a mode. Items the kids' label cannot tell apart (Name It's
+ * two Ds in the treble clef) are told apart by pitch: "low D", "high D" (or the note name, like "D4",
+ * when there are more than three). Outside Name It the mode comes first ("Place It: D").
+ */
+export function itemNames(m: ModeLite): Map<string, string> {
+  const hit = names.get(m);
+  if (hit) return hit;
+  const set = m.core.engine.set;
+  const label = (id: string): string => {
+    try {
+      return m.itemLabel(id);
+    } catch {
+      return id;
+    }
+  };
+  const groups = new Map<string, string[]>();
+  for (const { id } of [...set.items, ...set.retired]) groups.set(label(id), [...(groups.get(label(id)) ?? []), id]);
+  const out = new Map<string, string>();
+  for (const [text, ids] of groups) {
+    const pitched = ids.map((id) => ({ id, m: /([A-G](?:##|#|bb|b)?)(-?\d)$/.exec(id) })).filter((x): x is { id: string; m: RegExpExecArray } => x.m !== null);
+    const sorted = pitched.length === ids.length ? [...pitched].sort((a, b) => Number(a.m[2]) - Number(b.m[2])) : [];
+    ids.forEach((id) => {
+      let name = text;
+      if (ids.length > 1) {
+        const at = sorted.findIndex((x) => x.id === id);
+        const words = LOW_HIGH[ids.length];
+        name = at < 0 ? `${text} (${ids.indexOf(id) + 1})` : words ? `${words[at]} ${text}` : `${text} ${sorted[at]!.m[1]}${sorted[at]!.m[2]}`;
+      }
+      out.set(id, name);
+    });
+  }
+  // Still alike (Melody Boss tunes ending on the same note): the tail of the item id says which one (the tune's notes).
+  const count = new Map<string, number>();
+  for (const v of out.values()) count.set(v, (count.get(v) ?? 0) + 1);
+  for (const [id, v] of out) {
+    const tail = id.split(':').pop() ?? id;
+    const unique = (count.get(v) ?? 0) > 1 ? `${v} [${tail}]` : v;
+    out.set(id, m.id === 'name' ? unique : `${m.title}: ${unique}`);
+  }
+  names.set(m, out);
+  return out;
 }
 
 const rank = (l: 1 | 2 | undefined): number => l ?? 0;
@@ -119,7 +168,7 @@ export function newSince(seen: SeenSnapshot | undefined, now: SeenSnapshot, mode
     const cur = now[m.id];
     if (!cur) continue;
     for (const [itemId, lv] of Object.entries(cur)) {
-      if (rank(lv) > rank(seen[m.id]?.[itemId])) out.push({ modeId: m.id, modeTitle: m.title, itemId, label: m.itemLabel(itemId), level: lv === 2 ? 'gold' : 'silver' });
+      if (rank(lv) > rank(seen[m.id]?.[itemId])) out.push({ modeId: m.id, modeTitle: m.title, itemId, label: itemNames(m).get(itemId) ?? itemId, level: lv === 2 ? 'gold' : 'silver' });
     }
   }
   return out;
@@ -140,8 +189,9 @@ export function mergeSeen(a: SeenSnapshot | undefined, b: SeenSnapshot): SeenSna
 // ───────────── what is shown, and in what order ─────────────
 
 /** "Today", "Yesterday", "3 days ago", "About 2 months ago": calm, no exact times. */
-export function practicedLabel(at: number, now: number): string {
-  const days = dayIndex(now) - dayIndex(at);
+export function practicedLabel(at: number, now: number, day?: number): string {
+  // The day the student's device recorded, when there is one: the same day the week count uses, so the two agree.
+  const days = dayIndex(now) - (day ?? dayIndex(at));
   if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
   if (days < 14) return `${days} days ago`;
@@ -153,7 +203,7 @@ export function lastLabel(last: LastPracticed | undefined, now: number): string 
   if (!last) return '';
   if (last.kind === 'never') return 'Not yet';
   if (last.kind === 'unknown') return 'Unknown';
-  return practicedLabel(last.at, now);
+  return practicedLabel(last.at, now, last.day);
 }
 
 export type SortKey = 'name' | 'last';

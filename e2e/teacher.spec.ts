@@ -207,3 +207,19 @@ test('the teacher page is not part of the kids’ app', async ({ page, context, 
   const sw = await (await request.get('/sw.js')).text();
   expect(sw).not.toMatch(/teacher/);
 });
+
+test('remove everyone and forget this device is a two-step', async ({ page, context }) => {
+  const api = newApi();
+  api.records.set(code(1), { progress: progress({ silver: 2 }), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava', code(1));
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByTestId('privacy')).toContainText('remove the list when you are done');
+  await page.getByTestId('wipe').click();
+  await expect(rows(page)).toHaveCount(1); // not yet
+  await page.getByTestId('wipe-confirm').click();
+  await expect(page.getByTestId('empty')).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('nrp:teacher:')))).toEqual([]);
+  await page.reload();
+  await expect(page.getByTestId('empty')).toBeVisible();
+});

@@ -13,9 +13,9 @@ import '../styles.css';
 import './teacher.css';
 import { MODES } from '../ui/modes';
 import { h, clear } from '../ui/dom';
-import { type Limits, type LookupResult, type ApiDeps, loadBatch, loadLimits, lookupOne } from './api';
+import { type Limits, type LookupResult, type ApiDeps, freshLimits, loadBatch, loadLimits, lookupOne } from './api';
 import { type ModeLite, type NewItem, type SortKey, type Summary, type Unreadable, lastLabel, mergeSeen, newSince, sortRows, summarize } from './overview';
-import { MAX_NAME_CHARS, type Student, addStudent, loadRoster, loadSeen, removeStudent, renameStudent, saveRoster, saveSeen } from './roster';
+import { MAX_NAME_CHARS, TEACHER_KEYS, type Student, addStudent, clearEverything, deleteBackup, mergeByCode, recoverBackup, loadRoster, loadSeen, removeStudent, renameStudent, saveRoster, saveSeen } from './roster';
 import type { SyncRecord } from '../core/syncProtocol';
 
 type EntryState = 'loading' | 'ok' | 'notfound' | 'newer' | 'broken' | 'waiting';
@@ -32,9 +32,11 @@ export interface TeacherOptions {
   now(): number;
   modes?: readonly ModeLite[];
   buildTime?: number;
+  /** Where `storage` events come from (default: the window): another tab changing the list. */
+  win?: Pick<Window, 'addEventListener'>;
 }
 
-const MAX_NEW_SHOWN = 4;
+const MAX_NEW_SHOWN = 3;
 const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 
 export function startTeacherPage(o: TeacherOptions): void {
@@ -42,22 +44,34 @@ export function startTeacherPage(o: TeacherOptions): void {
   const deps: ApiDeps = { fetch: o.fetch, now: o.now, store: o.store, buildTime: o.buildTime };
   const loaded = loadRoster(o.store);
   let students: Student[] = loaded.students;
+  let backup = loaded.backup;
+  let backupMsg = '';
+  const unreadable = { dropped: loaded.dropped, corrupt: loaded.corrupt };
   const seen = loadSeen(o.store);
   const limits: Limits = loadLimits(o.store, o.now());
   const entries = new Map<string, Entry>();
   let datesDoubtful = false;
   let sort: SortKey = 'name';
   let busy = false;
-  let notice: { tone: 'info' | 'warn'; text: string } | null = loaded.corrupt
-    ? { tone: 'warn', text: 'Your saved student list could not be read, so it starts empty. A copy was kept on this device.' }
-    : loaded.dropped > 0
-      ? { tone: 'warn', text: `${loaded.dropped} saved ${loaded.dropped === 1 ? 'entry' : 'entries'} could not be read and ${loaded.dropped === 1 ? 'was' : 'were'} left out.` }
-      : null;
+  let notice: { tone: 'info' | 'warn'; text: string } | null = null;
   let formMessage = '';
   let editing: { id: string; mode: 'menu' | 'rename' | 'remove' } | null = null;
   const expanded = new Set<string>();
+  const allNew = new Set<string>();
+  let wiping = false;
 
-  const persistSeen = () => saveSeen(o.store, seen);
+  /** Save what has been seen, keeping what another tab saved in between (levels only go up). */
+  const persistSeen = () => {
+    const disk = loadSeen(o.store);
+    for (const s of students) if (disk[s.id]) seen[s.id] = mergeSeen(seen[s.id], disk[s.id]!);
+    saveSeen(o.store, seen);
+  };
+  /** Change the list: re-read it first, so students another tab added are kept (merged by code), then save. */
+  function update(fn: (current: Student[]) => Student[]): void {
+    const fresh = loadRoster(o.store);
+    students = fn(fresh.corrupt ? students : fresh.students);
+    save();
+  }
   const save = () => {
     if (!saveRoster(o.store, students)) notice = { tone: 'warn', text: 'This browser would not save the list (storage may be full or blocked). Changes will be lost when you close the page.' };
   };
@@ -97,7 +111,10 @@ export function startTeacherPage(o: TeacherOptions): void {
     'retryAt' in stopped ? `The server asked us to wait. Try Refresh again in about ${minutes(stopped.retryAt - o.now())} minute${minutes(stopped.retryAt - o.now()) === 1 ? '' : 's'}.` : '';
 
   async function refresh(opts: { only?: Student[] } = {}): Promise<void> {
-    if (busy) return;
+    if (busy) {
+      for (const s of opts.only ?? []) if (!entries.has(s.id)) entries.set(s.id, { state: 'waiting', news: [] });
+      return;
+    }
     const targets = opts.only ?? students.filter((s) => entries.get(s.id)?.state !== 'notfound');
     if (targets.length === 0) return;
     busy = true;
@@ -152,8 +169,7 @@ export function startTeacherPage(o: TeacherOptions): void {
       paint();
       return false;
     }
-    students = draft.students;
-    save();
+    update((cur) => mergeByCode(cur, [student]));
     formMessage = '';
     datesDoubtful = found.serverTime === null;
     apply(student, found.record, found.serverTime);
@@ -190,19 +206,145 @@ export function startTeacherPage(o: TeacherOptions): void {
   const list = h('div', { class: 't-list', 'data-testid': 'roster' });
   const tools = h('div', { class: 't-tools', 'data-hook': 'roster-tools' });
   o.host.classList.add('teacher');
-  o.host.append(header, noticeEl, list, form, tools, privacy());
+  const backupBox = h('section', { class: 't-backup', 'data-testid': 'backup' });
+  const privacyBox = h('section', { class: 't-privacy', 'data-testid': 'privacy' });
+  o.host.append(header, noticeEl, backupBox, list, form, tools, privacyBox);
 
-  function privacy(): HTMLElement {
-    return h(
-      'section',
-      { class: 't-privacy', 'data-testid': 'privacy' },
+  /** The unreadable-list notice: always says what could not be read, and offers to recover or delete the kept copy. */
+  function paintBackup(): void {
+    clear(backupBox);
+    backupBox.hidden = !backup && !backupMsg && !unreadable.corrupt && unreadable.dropped === 0;
+    if (backupBox.hidden) return;
+    const said = unreadable.corrupt
+      ? 'Your saved student list could not be read, so it started empty.'
+      : unreadable.dropped > 0
+        ? `${unreadable.dropped} saved ${unreadable.dropped === 1 ? 'entry' : 'entries'} could not be read and ${unreadable.dropped === 1 ? 'was' : 'were'} left out.`
+        : '';
+    backupBox.append(h('h2', {}, 'Some saved students could not be read'));
+    if (said) backupBox.append(h('p', {}, said));
+    if (backup) {
+      backupBox.append(
+        h('p', {}, 'A copy is kept on this device so nothing is lost. It contains names and codes, so delete it when you no longer need it.'),
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { class: 'secondary t-small', type: 'button', 'data-testid': 'recover', onClick: recover }, 'Try to recover'),
+          h(
+            'button',
+            {
+              class: 'secondary t-small danger',
+              type: 'button',
+              'data-testid': 'delete-backup',
+              onClick: () => {
+                deleteBackup(o.store);
+                backup = false;
+                unreadable.dropped = 0;
+                unreadable.corrupt = false;
+                backupMsg = 'The copy was deleted.';
+                paint();
+              },
+            },
+            'Delete the copy',
+          ),
+        ),
+      );
+    }
+    if (backupMsg) backupBox.append(h('p', { role: 'status', 'data-testid': 'backup-message' }, backupMsg));
+  }
+
+  function recover(): void {
+    const r = recoverBackup(o.store, students);
+    const before = new Set(students.map((x) => x.code));
+    if (r.recovered > 0) {
+      update(() => r.students);
+      void refresh({ only: students.filter((x) => !before.has(x.code)) });
+    }
+    if (r.recovered > 0 && r.unreadable === 0) {
+      deleteBackup(o.store);
+      backup = false;
+      unreadable.dropped = 0;
+      unreadable.corrupt = false;
+      backupMsg = `Recovered ${r.recovered} ${r.recovered === 1 ? 'student' : 'students'}; the copy was deleted.`;
+    } else if (r.recovered > 0) {
+      backupMsg = `Recovered ${r.recovered}; ${r.unreadable} could not be read. The copy is kept.`;
+    } else {
+      backupMsg = 'Nothing more could be recovered. The copy is kept until you delete it.';
+    }
+    paint();
+  }
+
+  function paintPrivacy(): void {
+    clear(privacyBox);
+    privacyBox.append(
       h('h2', {}, 'Privacy'),
       h('p', {}, 'Names stay on this device. They are saved only in this browser and are never sent anywhere. The server only knows each student’s secret code.'),
       h('p', {}, 'A code is sent only to look up that student’s progress, and never appears in a web address. This page only reads: it can never change a student’s progress.'),
+      h('p', {}, 'On a shared or borrowed computer, remove the list when you are done: anyone who opens this page in the same browser can see your students’ names and progress.'),
+      wiping
+        ? h(
+            'div',
+            { class: 't-wipe', role: 'alert' },
+            h('span', { class: 't-confirm' }, 'This deletes your whole student list and everything this page saved in this browser, and cannot be undone. The students’ own progress is not touched.'),
+            h(
+              'button',
+              {
+                class: 'secondary t-small danger',
+                type: 'button',
+                'data-testid': 'wipe-confirm',
+                onClick: () => {
+                  clearEverything(o.store);
+                  students = [];
+                  for (const k of Object.keys(seen)) delete seen[k];
+                  Object.assign(limits, freshLimits());
+                  entries.clear();
+                  expanded.clear();
+                  allNew.clear();
+                  editing = null;
+                  wiping = false;
+                  backup = false;
+                  backupMsg = '';
+                  unreadable.dropped = 0;
+                  unreadable.corrupt = false;
+                  formMessage = '';
+                  notice = { tone: 'info', text: 'Everything was removed from this device.' };
+                  paint();
+                },
+              },
+              'Remove everyone and forget this device',
+            ),
+            h('button', { class: 'secondary t-small', type: 'button', onClick: () => ((wiping = false), paintPrivacy()) }, 'Keep'),
+          )
+        : h('button', { class: 'secondary t-small', type: 'button', 'data-testid': 'wipe', onClick: () => ((wiping = true), paintPrivacy()) }, 'Remove everyone and forget this device'),
     );
   }
 
+  // Another tab changed the list or what was seen: take it in (never a blind overwrite).
+  function fromStorage(): void {
+    const fresh = loadRoster(o.store);
+    const before = new Set(students.map((x) => x.code));
+    if (!fresh.corrupt) students = fresh.students;
+    backup = fresh.backup;
+    const disk = loadSeen(o.store);
+    for (const id of Object.keys(seen)) if (!students.some((x) => x.id === id)) delete seen[id];
+    for (const x of students) if (disk[x.id]) seen[x.id] = mergeSeen(seen[x.id], disk[x.id]!);
+    for (const x of students) {
+      const e = entries.get(x.id);
+      if (e?.summary) e.news = newSince(seen[x.id], e.summary.snapshot, modes);
+    }
+    const added = students.filter((x) => !before.has(x.code));
+    paint();
+    if (added.length > 0) void refresh({ only: added });
+  }
+  const win = o.win ?? (typeof window === 'undefined' ? undefined : window);
+  win?.addEventListener('storage', (ev) => {
+    const e = ev as StorageEvent;
+    if (e.storageArea && e.storageArea !== o.store) return;
+    if (e.key === null || TEACHER_KEYS.includes(e.key)) fromStorage();
+  });
+
   function paint(): void {
+    paintBackup();
+    paintPrivacy();
     // Header: title and controls.
     clear(header);
     const sortSel = h('select', { class: 't-select', id: 'sort', 'aria-label': 'Sort students by', 'data-testid': 'sort' }, h('option', { value: 'name' }, 'Name'), h('option', { value: 'last' }, 'Last practiced, longest ago first'));
@@ -242,7 +384,10 @@ export function startTeacherPage(o: TeacherOptions): void {
     const ul = h('ul', { class: 't-rows' });
     ul.append(h('li', { class: 't-row t-colhead', 'aria-hidden': 'true' }, ...['Student', 'Last practiced', 'This week', 'Silver and gold', 'New since you last looked', 'Needs a polish', ''].map((t) => h('span', {}, t))));
     for (const { student } of rows) ul.append(row(student));
-    list.append(ul);
+    list.append(
+      ul,
+      h('p', { class: 'muted t-foot', 'data-testid': 'days-note' }, 'Days are the practice days each student’s device recorded, counted in weeks that start on Monday by this computer’s date. Near midnight, or if this computer is in another time zone, a day can fall in a different week than on the child’s screen.'),
+    );
   }
 
   function emptyState(): HTMLElement {
@@ -277,15 +422,15 @@ export function startTeacherPage(o: TeacherOptions): void {
   }
 
   function newList(items: NewItem[], id: string): HTMLElement {
-    const shown = items.slice(0, MAX_NEW_SHOWN);
+    const shown = allNew.has(id) ? items : items.slice(0, MAX_NEW_SHOWN);
     return h(
       'div',
       { class: 't-new', 'data-testid': 'new' },
       h(
         'ul',
         {},
-        ...shown.map((n) => h('li', { title: n.modeTitle }, h('b', { class: n.level }, n.level === 'gold' ? 'Gold' : 'Silver'), ` ${n.label}`)),
-        items.length > shown.length ? h('li', { class: 'more' }, `+${items.length - shown.length} more`) : null,
+        ...shown.map((n) => h('li', {}, h('b', { class: n.level }, n.level === 'gold' ? 'Gold' : 'Silver'), ` ${n.label}`)),
+        items.length > MAX_NEW_SHOWN ? h('li', { class: 'more' }, h('button', { class: 'link-btn t-small', type: 'button', 'data-testid': 'new-more', 'aria-expanded': String(allNew.has(id)), onClick: () => (allNew.has(id) ? allNew.delete(id) : allNew.add(id), paint()) }, allNew.has(id) ? 'Show fewer' : `and ${items.length - MAX_NEW_SHOWN} more`)) : null,
       ),
       h('button', { class: 'secondary t-small', type: 'button', 'data-testid': 'got-it', 'aria-label': 'Got it, I have seen what is new', onClick: () => markSeen(id) }, 'Got it'),
     );
@@ -340,8 +485,7 @@ export function startTeacherPage(o: TeacherOptions): void {
       const input = h('input', { class: 't-input', type: 'text', maxlength: MAX_NAME_CHARS, value: s.name, 'aria-label': `New name for ${s.name}`, 'data-testid': 'rename-input' });
       input.value = s.name;
       const done = () => {
-        students = renameStudent(students, s.id, input.value);
-        save();
+        update((cur) => renameStudent(cur, s.id, input.value));
         editing = null;
         paint();
       };
@@ -364,11 +508,10 @@ export function startTeacherPage(o: TeacherOptions): void {
             type: 'button',
             'data-testid': 'remove-confirm',
             onClick: () => {
-              students = removeStudent(students, s.id);
+              update((cur) => removeStudent(cur, s.id));
               delete seen[s.id];
               entries.delete(s.id);
               persistSeen();
-              save();
               editing = null;
               paint();
             },

@@ -18,7 +18,7 @@
 /manifest.webmanifest
   Cache-Control: no-cache
 
-# Piano samples: stable names, so revalidate daily rather than cache forever (the service worker precaches them).
+# Piano samples: stable names, so revalidate daily rather than cache forever (the service worker skips audio/ when precaching, see src/pwa/precache.ts, so this HTTP cache is what serves them).
 /audio/*
   Cache-Control: public, max-age=86400
 

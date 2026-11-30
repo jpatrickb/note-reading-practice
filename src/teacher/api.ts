@@ -11,8 +11,8 @@
 import { type SyncRecord, MAX_BATCH_CODES, SYNC_CODE_HEADER, TIGHT_BATCH_CODES } from '../core/syncProtocol';
 import { CLOCK_DISAGREE_MS, HEALTH_AGREE_MS, MAX_RETRY_AFTER_MS, parseRetryAfter, plausibleServerDate } from '../core/syncClient';
 import type { KeyValueStore } from '../core/storage';
+import { LIMITS_KEY } from './roster';
 
-export const LIMITS_KEY = 'nrp:teacher:v1:limits';
 const HOUR = 3_600_000;
 
 const BUILD = typeof __BUILD_TIME__ === 'number' ? __BUILD_TIME__ : 0;

@@ -274,3 +274,32 @@
     justify-content: flex-start;
   }
 }
+
+.t-backup {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--lesson);
+  color: var(--ink);
+}
+.t-backup[hidden] {
+  display: none;
+}
+.t-backup h2 {
+  font-size: 1rem;
+  margin-bottom: 4px;
+}
+.t-backup p {
+  margin: 0 0 8px;
+}
+.t-foot {
+  margin: 12px 4px 0;
+  font-size: 0.9rem;
+  max-width: 80ch;
+}
+.t-wipe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

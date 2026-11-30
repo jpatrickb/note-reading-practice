@@ -8,10 +8,15 @@
 import type { KeyValueStore } from '../core/storage';
 import { normalizeSyncCode } from '../core/syncCode';
 
+/** Every key the teacher page uses starts with this. */
+export const TEACHER_PREFIX = 'nrp:teacher:';
 export const ROSTER_KEY = 'nrp:teacher:v1:roster';
+export const LIMITS_KEY = 'nrp:teacher:v1:limits';
 /** The unreadable roster, kept once so nothing is ever silently wiped. */
 export const ROSTER_BACKUP_KEY = 'nrp:teacher:v1:roster-unreadable';
 export const SEEN_KEY = 'nrp:teacher:v1:seen';
+/** ALL of them: "forget this device" removes exactly these (and anything else under the prefix). A new key goes here. */
+export const TEACHER_KEYS: readonly string[] = [ROSTER_KEY, ROSTER_BACKUP_KEY, SEEN_KEY, LIMITS_KEY];
 export const MAX_STUDENTS = 200;
 export const MAX_NAME_CHARS = 40;
 
@@ -29,6 +34,8 @@ export interface RosterLoad {
   dropped: number;
   /** The stored roster was not readable at all (a copy was kept). */
   corrupt: boolean;
+  /** A kept copy of an unreadable list is on this device (the page offers to recover or delete it). */
+  backup: boolean;
 }
 
 /** Highest level of an item the teacher has acknowledged: modeId -> itemId -> 1 (silver) or 2 (gold). */
@@ -64,26 +71,8 @@ function keepBackup(store: KeyValueStore, raw: string): void {
   }
 }
 
-export function loadRoster(store: KeyValueStore): RosterLoad {
-  let raw: string | null;
-  try {
-    raw = store.getItem(ROSTER_KEY);
-  } catch {
-    return { students: [], dropped: 0, corrupt: false };
-  }
-  if (raw === null) return { students: [], dropped: 0, corrupt: false };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    keepBackup(store, raw);
-    return { students: [], dropped: 0, corrupt: true };
-  }
-  const list = isObject(parsed) && Array.isArray(parsed.students) ? parsed.students : Array.isArray(parsed) ? parsed : null;
-  if (!list) {
-    keepBackup(store, raw);
-    return { students: [], dropped: 0, corrupt: true };
-  }
+/** Entries of a saved list, repaired: ones that cannot be read are counted, never silently lost. */
+export function repairList(list: unknown[]): { students: Student[]; dropped: number } {
   const students: Student[] = [];
   const codes = new Set<string>();
   const ids = new Set<string>();
@@ -100,9 +89,84 @@ export function loadRoster(store: KeyValueStore): RosterLoad {
     ids.add(id);
     students.push({ id, name: cleanName(e.name) || 'Student', code });
   }
-  dropped += Math.max(0, list.length - MAX_STUDENTS);
+  return { students, dropped: dropped + Math.max(0, list.length - MAX_STUDENTS) };
+}
+
+const listOf = (parsed: unknown): unknown[] | null => (isObject(parsed) && Array.isArray(parsed.students) ? parsed.students : Array.isArray(parsed) ? parsed : null);
+
+export function loadRoster(store: KeyValueStore): RosterLoad {
+  let raw: string | null;
+  try {
+    raw = store.getItem(ROSTER_KEY);
+  } catch {
+    return { students: [], dropped: 0, corrupt: false, backup: false };
+  }
+  const backup = hasBackup(store);
+  if (raw === null) return { students: [], dropped: 0, corrupt: false, backup };
+  let list: unknown[] | null;
+  try {
+    list = listOf(JSON.parse(raw));
+  } catch {
+    list = null;
+  }
+  if (!list) {
+    keepBackup(store, raw);
+    return { students: [], dropped: 0, corrupt: true, backup: true };
+  }
+  const { students, dropped } = repairList(list);
   if (dropped > 0) keepBackup(store, raw);
-  return { students, dropped, corrupt: false };
+  return { students, dropped, corrupt: false, backup: backup || dropped > 0 };
+}
+
+function hasBackup(store: KeyValueStore): boolean {
+  try {
+    return store.getItem(ROSTER_BACKUP_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Delete the kept copy of an unreadable list (it holds names and codes). */
+export function deleteBackup(store: KeyValueStore): void {
+  try {
+    store.removeItem(ROSTER_BACKUP_KEY);
+  } catch {
+    // Nothing to remove.
+  }
+}
+
+/**
+ * Try to get students back from the kept copy: read it as a list if it still parses, else pick out
+ * anything shaped like a sync code (named "Student 1", ... for her to rename). Codes already on the
+ * roster are skipped. Does not delete the copy: the caller does that once the result is saved.
+ */
+export function recoverBackup(store: KeyValueStore, current: readonly Student[]): { students: Student[]; recovered: number; unreadable: number } {
+  let raw: string | null;
+  try {
+    raw = store.getItem(ROSTER_BACKUP_KEY);
+  } catch {
+    raw = null;
+  }
+  if (raw === null) return { students: [...current], recovered: 0, unreadable: 0 };
+  let found: Student[];
+  let unreadable = 0;
+  let list: unknown[] | null;
+  try {
+    list = listOf(JSON.parse(raw));
+  } catch {
+    list = null;
+  }
+  if (list) {
+    const r = repairList(list);
+    found = r.students;
+    unreadable = r.dropped;
+  } else {
+    const codes = [...new Set((raw.toLowerCase().match(/[a-z]{2,12}(?:-[a-z]{2,12}){2,4}-[0-9]{2}/g) ?? []).map((c) => normalizeSyncCode(c)).filter((c): c is string => c !== null))];
+    found = codes.map((code, i) => ({ id: newId(), name: `Student ${i + 1}`, code }));
+  }
+  const have = new Set(current.map((s) => s.code));
+  const add = found.filter((s) => !have.has(s.code)).slice(0, Math.max(0, MAX_STUDENTS - current.length));
+  return { students: [...current, ...add], recovered: add.length, unreadable };
 }
 
 /** Save the roster; false if the browser refused (storage full or blocked). */
@@ -172,5 +236,36 @@ export function saveSeen(store: KeyValueStore, seen: Record<string, SeenSnapshot
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Two lists as one, by code: the first list's entries (and names), then the second's that are not in it. */
+export function mergeByCode(base: readonly Student[], extra: readonly Student[]): Student[] {
+  const have = new Set(base.map((s) => s.code));
+  return [...base, ...extra.filter((s) => !have.has(s.code))].slice(0, MAX_STUDENTS);
+}
+
+/**
+ * Forget everything the teacher page keeps on this device: every key in TEACHER_KEYS, and (when the
+ * store can be listed, as localStorage can) anything else under the `nrp:teacher:` prefix.
+ */
+export function clearEverything(store: KeyValueStore & { length?: number; key?(i: number): string | null }): void {
+  const keys = new Set(TEACHER_KEYS);
+  try {
+    if (typeof store.length === 'number' && typeof store.key === 'function') {
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (k?.startsWith(TEACHER_PREFIX)) keys.add(k);
+      }
+    }
+  } catch {
+    // Not listable: the known keys are still removed.
+  }
+  for (const key of keys) {
+    try {
+      store.removeItem(key);
+    } catch {
+      // Blocked storage has nothing to remove.
+    }
   }
 }

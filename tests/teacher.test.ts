@@ -7,12 +7,14 @@ import { MODES } from '../src/ui/modes';
 import { MAX_BATCH_CODES, SYNC_CODE_HEADER, TIGHT_BATCH_CODES, type SyncRecord } from '../src/core/syncProtocol';
 import type { KeyValueStore } from '../src/core/storage';
 import { type ApiDeps, type Limits, freshLimits, loadBatch, loadLimits, lookupOne } from '../src/teacher/api';
-import { lastLabel, mergeSeen, newSince, practicedLabel, sortRows, summarize } from '../src/teacher/overview';
-import { MAX_NAME_CHARS, MAX_STUDENTS, ROSTER_BACKUP_KEY, ROSTER_KEY, SEEN_KEY, addStudent, cleanName, loadRoster, loadSeen, removeStudent, renameStudent, saveRoster } from '../src/teacher/roster';
-import { startTeacherPage } from '../src/teacher/main';
+import { itemNames, lastLabel, mergeSeen, newSince, practicedLabel, sortRows, summarize } from '../src/teacher/overview';
+import { MAX_NAME_CHARS, MAX_STUDENTS, ROSTER_BACKUP_KEY, ROSTER_KEY, SEEN_KEY, TEACHER_KEYS, TEACHER_PREFIX, addStudent, cleanName, clearEverything, loadRoster, loadSeen, removeStudent, renameStudent, saveRoster } from '../src/teacher/roster';
+import { type TeacherOptions, startTeacherPage } from '../src/teacher/main';
 import { DAY, HOUR, T0 } from './helpers';
 import { BUILD_TIME } from './syncFake';
-import { codeFor, fakeCode } from './teacherFixtures';
+import { classOf20, codeFor, fakeCode, makeProfile } from './teacherFixtures';
+import { decodeProfile, encodeProfile } from '../src/core/codec';
+import { dayIndex, daysThisWeek } from '../src/core/engine';
 
 const memory = (): KeyValueStore & { data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -42,7 +44,7 @@ describe('roster storage', () => {
       },
       removeItem: () => undefined,
     };
-    expect(loadRoster(broken)).toEqual({ students: [], dropped: 0, corrupt: false });
+    expect(loadRoster(broken)).toEqual({ students: [], dropped: 0, corrupt: false, backup: false });
     expect(saveRoster(broken, [])).toBe(false);
   });
 
@@ -50,7 +52,7 @@ describe('roster storage', () => {
     for (const bad of ['{not json', '"hello"', '42', '{"students":"x"}']) {
       const store = memory();
       store.setItem(ROSTER_KEY, bad);
-      expect(loadRoster(store)).toEqual({ students: [], dropped: 0, corrupt: true });
+      expect(loadRoster(store)).toEqual({ students: [], dropped: 0, corrupt: true, backup: true });
       expect(store.getItem(ROSTER_BACKUP_KEY)).toBe(bad);
       expect(store.getItem(ROSTER_KEY)).toBe(bad); // loading never rewrites it
     }
@@ -173,6 +175,33 @@ describe('summaries and "new since you last looked"', () => {
     expect(newSince(seenNow, after.snapshot, MODES)).toEqual([]);
     expect(mergeSeen(seenNow, before.snapshot)).toEqual(seenNow);
     expect(newSince(seenNow, before.snapshot, MODES)).toEqual([]);
+  });
+
+  it('shows the same days-this-week as the kids\' home screen for the same profile, and agrees with last practiced', () => {
+    for (const day of [0, 1, 2, 3, 5, 6]) {
+      const when = T0 + day * DAY; // every weekday, including week boundaries
+      for (const kid of classOf20()) {
+        const code = codeFor(kid.spec, when);
+        const home = daysThisWeek(Object.values(decodeProfile(code, when)), when); // app.ts: daysThisWeek(Object.values(profile), now)
+        const s = summarize(code, MODES, when, when);
+        if (typeof s === 'string') throw new Error(s);
+        expect(s.daysThisWeek).toBe(home);
+        // Practiced today (by the last answer) means at least one day this week.
+        if (s.last.kind === 'at' && practicedLabel(s.last.at, when) === 'Today') expect(s.daysThisWeek).toBeGreaterThanOrEqual(1);
+      }
+    }
+  });
+
+  it('names items apart: low D and high D, and the mode first outside Name It', () => {
+    const name = MODES.find((m) => m.id === 'name')!;
+    const labels = itemNames(name);
+    expect(labels.get('name:treble:D4')).toBe('low D (treble clef)');
+    expect(labels.get('name:treble:D5')).toBe('high D (treble clef)');
+    for (const m of MODES) {
+      const all = [...itemNames(m).values()];
+      expect(new Set(all).size, m.id).toBe(all.length); // no two items read the same
+      if (m.id !== 'name') expect(all.every((l) => l.startsWith(`${m.title}: `))).toBe(true);
+    }
   });
 
   it('labels days calmly', () => {
@@ -415,6 +444,23 @@ describe('batch client', () => {
 // ───────────── the page itself: HTML safety and "not found" ─────────────
 
 describe('the page', () => {
+  it('removes everything from this device in two steps', async () => {
+    const store = memory();
+    saveRoster(store, [{ id: 'a', name: 'Ava', code: fakeCode(1) }]);
+    store.setItem(SEEN_KEY, '{"a":{}}');
+    const { host } = start(store, new Map([[fakeCode(1), { progress: codeFor({ modes: { name: { silver: 1 } } }, T0), version: 1, updatedAt: T0 }]]));
+    await settle();
+    expect(host.textContent).toContain('shared or borrowed computer');
+    host.querySelector<HTMLButtonElement>('[data-testid="wipe"]')!.click();
+    expect(store.getItem(ROSTER_KEY)).not.toBeNull(); // the first tap deletes nothing
+    host.querySelector<HTMLButtonElement>('[data-testid="wipe-confirm"]')!.click();
+    expect([ROSTER_KEY, SEEN_KEY, ROSTER_BACKUP_KEY].map((k) => store.getItem(k))).toEqual([null, null, null]);
+    expect(host.querySelector('[data-testid="empty"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Ava');
+    host.remove();
+    clearEverything({ getItem: () => null, setItem: () => undefined, removeItem: () => { throw new Error('blocked'); } });
+  });
+
   const settle = () => new Promise((r) => setTimeout(r, 30));
   const start = (store: ReturnType<typeof memory>, recs: Map<string, SyncRecord>) => {
     const api = fakeApi(recs, () => T0);
@@ -484,5 +530,118 @@ describe('the page', () => {
     expect(host.querySelector('[data-testid="new"]')).toBeNull();
     expect(Object.keys(JSON.parse(store.getItem(SEEN_KEY)!) as object)).toEqual(['a']);
     host.remove();
+  });
+});
+
+// ───────────── shared computers, a kept copy of an unreadable list, two tabs, days and time zones ─────────────
+
+describe('forgetting, recovering, and several tabs', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const rec = (n = 1): SyncRecord => ({ progress: codeFor({ modes: { name: { silver: n } } }, T0), version: n, updatedAt: T0 });
+  const tab = (store: Storage | ReturnType<typeof memory>, recs: Map<string, SyncRecord>, win?: TeacherOptions['win']) => {
+    const api = fakeApi(recs, () => T0);
+    const host = document.createElement('div');
+    document.body.append(host);
+    startTeacherPage({ host, store: store as Storage, fetch: api.fetch, now: () => T0, buildTime: BUILD_TIME, win });
+    return { api, host };
+  };
+  const type = async (host: HTMLElement, name: string, code: string) => {
+    (host.querySelector('[data-testid="student-name"]') as HTMLInputElement).value = name;
+    (host.querySelector('[data-testid="student-code"]') as HTMLInputElement).value = code;
+    host.querySelector<HTMLButtonElement>('[data-testid="add-student"]')!.click();
+    await settle();
+  };
+  const teacherKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(TEACHER_PREFIX));
+
+  beforeEach(() => localStorage.clear());
+
+  it('"Remove everyone and forget this device" leaves no nrp:teacher: key, and every key the page writes is in TEACHER_KEYS', async () => {
+    localStorage.setItem(ROSTER_KEY, '{broken'); // makes the unreadable-list copy
+    const recs = new Map([[fakeCode(1), rec()]]);
+    const { host } = tab(localStorage, recs);
+    await settle();
+    await type(host, 'Ava', fakeCode(1));
+    host.querySelector<HTMLButtonElement>('[data-testid="refresh"]')!.click();
+    await settle();
+    const used = teacherKeys();
+    expect(used.length).toBeGreaterThanOrEqual(4); // roster, copy, seen, limits
+    for (const k of used) expect(TEACHER_KEYS).toContain(k);
+    localStorage.setItem(`${TEACHER_PREFIX}v9:future`, 'x'); // a key some later version adds
+    host.querySelector<HTMLButtonElement>('[data-testid="wipe"]')!.click();
+    expect(teacherKeys().length).toBeGreaterThan(0); // the first tap deletes nothing
+    host.querySelector<HTMLButtonElement>('[data-testid="wipe-confirm"]')!.click();
+    expect(teacherKeys()).toEqual([]);
+    expect(host.textContent).toContain('remove the list when you are done');
+    expect(host.textContent).not.toContain('Ava');
+    host.remove();
+  });
+
+  it('offers to recover or delete the kept copy, and says what could not be read', async () => {
+    localStorage.setItem(ROSTER_KEY, JSON.stringify({ students: [{ name: 'Ava', code: fakeCode(1) }, { name: 'No code' }, { name: 'Bad', code: 'x' }] }));
+    const first = tab(localStorage, new Map([[fakeCode(1), rec()]]));
+    await settle();
+    expect(first.host.querySelector('[data-testid="backup"]')!.textContent).toContain('2 saved entries could not be read');
+    first.host.remove();
+    // A list that no longer parses: recover what looks like a code, then the copy goes.
+    localStorage.clear();
+    localStorage.setItem(ROSTER_KEY, `{"students":[{"name":"Ben","code":"${fakeCode(2)}"},`);
+    const { host } = tab(localStorage, new Map([[fakeCode(2), rec()]]));
+    await settle();
+    expect(host.querySelector('[data-testid="backup"]')!.textContent).toContain('could not be read, so it started empty');
+    expect(localStorage.getItem('nrp:teacher:v1:roster-unreadable')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-testid="recover"]')!.click();
+    await settle();
+    expect(host.querySelectorAll('[data-testid="student-row"]')).toHaveLength(1);
+    expect(host.querySelector('[data-testid="backup-message"]')!.textContent).toContain('Recovered 1');
+    expect(localStorage.getItem('nrp:teacher:v1:roster-unreadable')).toBeNull();
+    host.remove();
+    // Delete without recovering.
+    localStorage.clear();
+    localStorage.setItem(ROSTER_KEY, 'nope');
+    const again = tab(localStorage, new Map());
+    await settle();
+    again.host.querySelector<HTMLButtonElement>('[data-testid="delete-backup"]')!.click();
+    expect(localStorage.getItem('nrp:teacher:v1:roster-unreadable')).toBeNull();
+    expect(again.host.querySelector('[data-testid="backup"]')!.textContent).toContain('deleted');
+    again.host.remove();
+  });
+
+  it('two tabs adding students keep both (merged by code), and a storage event brings the other tab\'s in', async () => {
+    const recs = new Map([[fakeCode(1), rec()], [fakeCode(2), rec()]]);
+    let fire: ((ev: Event) => void) | undefined;
+    const a = tab(localStorage, recs, { addEventListener: (_t: string, fn: unknown) => void (fire = fn as (ev: Event) => void) });
+    const b = tab(localStorage, recs, { addEventListener: () => undefined });
+    await settle();
+    await type(a.host, 'Ava', fakeCode(1));
+    await type(b.host, 'Ben', fakeCode(2)); // b never saw Ava
+    const saved = loadRoster(localStorage);
+    expect(saved.students.map((x) => x.name).sort()).toEqual(['Ava', 'Ben']);
+    // Tab A hears about it.
+    expect(a.host.querySelectorAll('[data-testid="student-row"]')).toHaveLength(1);
+    fire!(new StorageEvent('storage', { key: ROSTER_KEY, storageArea: localStorage }));
+    await settle();
+    expect(a.host.querySelectorAll('[data-testid="student-row"]')).toHaveLength(2);
+    // An unrelated key is ignored.
+    const calls = a.api.calls.length;
+    fire!(new StorageEvent('storage', { key: 'something-else', storageArea: localStorage }));
+    expect(a.api.calls.length).toBe(calls);
+    // Removing in one tab is not undone by the other tab's next save.
+    b.host.querySelector<HTMLButtonElement>('[data-testid="edit"]')!.click();
+    b.host.querySelector<HTMLButtonElement>('[data-testid="remove"]')!.click();
+    b.host.querySelector<HTMLButtonElement>('[data-testid="remove-confirm"]')!.click();
+    expect(loadRoster(localStorage).students).toHaveLength(1);
+    a.host.remove();
+    b.host.remove();
+  });
+
+  it('last practiced uses the recorded practice day, so it agrees with the days this week', () => {
+    // The last answer (a timestamp) is today by this computer's clock, but the student's device recorded the
+    // day before (another time zone): the label follows the recorded day, as the week count does.
+    const profile = makeProfile({ modes: { name: { silver: 2 } }, lastAgoHours: 1 }, T0);
+    for (const state of Object.values(profile)) state.practiceDays = [dayIndex(T0) - 1];
+    const s = summarize(encodeProfile(profile, T0), MODES, T0, T0);
+    if (typeof s === 'string') throw new Error(s);
+    expect(lastLabel(s.last, T0)).toBe('Yesterday');
+    expect(s.daysThisWeek).toBe(dayIndex(T0) - 1 >= dayIndex(T0) - ((dayIndex(T0) + 3) % 7) ? 1 : 0);
   });
 });
