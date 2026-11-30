@@ -165,6 +165,15 @@ body, and never stored unhashed. The API answers 503 until the `SYNC_PEPPER` sec
 request at most `TIGHT_BATCH_CODES` (10) at a time and honor `Retry-After`; if a chunk still gets 429, shrink
 the next one to 10 minus the misses (stale codes) already seen this hour.
 
+### Teacher page
+
+`teacher.html` (code in `src/teacher/`) is a second Vite page for the teacher: a roster in her own localStorage and a
+read-only class overview. It is not linked from the kids' app, carries `noindex`, and is online-only: `src/pwa/precache.ts`
+leaves `teacher.html` and `assets/teacher-*` out of the service worker's precache (code both pages share is in a shared
+chunk and is precached as before). `public/_headers` has `/teacher` and `/teacher.html` rules (noindex, no-cache, no
+Referer). The page only ever sends GET `/api/sync` and POST `/api/sync/batch` (never a PUT); student names never leave the
+browser. Run its e2e with `E2E_PORT=<port> NO_WEBKIT=1 npx playwright test e2e/teacher.spec.ts --project=desktop-chromium`.
+
 ## Local testing is light; CI is heavy
 
 Locally, run the unit tests (`npm test`) plus only the e2e specs related to your change, on

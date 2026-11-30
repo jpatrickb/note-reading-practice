@@ -34,7 +34,7 @@ export interface TeacherOptions {
   buildTime?: number;
 }
 
-const MAX_NEW_SHOWN = 6;
+const MAX_NEW_SHOWN = 4;
 const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 
 export function startTeacherPage(o: TeacherOptions): void {
@@ -54,7 +54,7 @@ export function startTeacherPage(o: TeacherOptions): void {
       ? { tone: 'warn', text: `${loaded.dropped} saved ${loaded.dropped === 1 ? 'entry' : 'entries'} could not be read and ${loaded.dropped === 1 ? 'was' : 'were'} left out.` }
       : null;
   let formMessage = '';
-  let editing: { id: string; mode: 'rename' | 'remove' } | null = null;
+  let editing: { id: string; mode: 'menu' | 'rename' | 'remove' } | null = null;
   const expanded = new Set<string>();
 
   const persistSeen = () => saveSeen(o.store, seen);
@@ -255,7 +255,7 @@ export function startTeacherPage(o: TeacherOptions): void {
     );
   }
 
-  const cell = (label: string, ...kids: (Node | string | null)[]) => h('div', { class: 't-cell' }, h('span', { class: 'k' }, label), ...kids);
+  const cell = (label: string, ...kids: (Node | string | null)[]) => h('div', { class: label === 'Silver and gold' ? 't-cell t-nowrap' : 't-cell' }, h('span', { class: 'k' }, label), ...kids);
 
   function medals(silver: number, gold: number): HTMLElement {
     return h(
@@ -281,8 +281,13 @@ export function startTeacherPage(o: TeacherOptions): void {
     return h(
       'div',
       { class: 't-new', 'data-testid': 'new' },
-      h('ul', {}, ...shown.map((n) => h('li', {}, h('b', { class: n.level }, n.level === 'gold' ? 'Gold' : 'Silver'), ` ${n.label} `, h('span', { class: 'muted' }, `(${n.modeTitle})`))), items.length > shown.length ? h('li', { class: 'muted' }, `and ${items.length - shown.length} more`) : null),
-      h('button', { class: 'secondary t-small', type: 'button', 'data-testid': 'got-it', 'aria-label': `Got it, I have seen what is new`, onClick: () => markSeen(id) }, 'Got it'),
+      h(
+        'ul',
+        {},
+        ...shown.map((n) => h('li', { title: n.modeTitle }, h('b', { class: n.level }, n.level === 'gold' ? 'Gold' : 'Silver'), ` ${n.label}`)),
+        items.length > shown.length ? h('li', { class: 'more' }, `+${items.length - shown.length} more`) : null,
+      ),
+      h('button', { class: 'secondary t-small', type: 'button', 'data-testid': 'got-it', 'aria-label': 'Got it, I have seen what is new', onClick: () => markSeen(id) }, 'Got it'),
     );
   }
 
@@ -372,12 +377,15 @@ export function startTeacherPage(o: TeacherOptions): void {
         ),
         h('button', { class: 'secondary t-small', type: 'button', onClick: () => ((editing = null), paint()) }, 'Keep'),
       );
-    } else {
-      if (e.state === 'notfound') box.append(h('button', { class: 'secondary t-small', type: 'button', 'data-testid': 'look-again', onClick: () => void refresh({ only: [s] }) }, 'Look again'));
+    } else if (editing?.id === s.id) {
       box.append(
         h('button', { class: 'link-btn t-small', type: 'button', 'data-testid': 'rename', 'aria-label': `Rename ${s.name}`, onClick: () => ((editing = { id: s.id, mode: 'rename' }), paint()) }, 'Rename'),
-        h('button', { class: 'link-btn t-small', type: 'button', 'data-testid': 'remove', 'aria-label': `Remove ${s.name}`, onClick: () => ((editing = { id: s.id, mode: 'remove' }), paint()) }, 'Remove'),
+        h('button', { class: 'link-btn t-small danger', type: 'button', 'data-testid': 'remove', 'aria-label': `Remove ${s.name}`, onClick: () => ((editing = { id: s.id, mode: 'remove' }), paint()) }, 'Remove'),
+        h('button', { class: 'link-btn t-small', type: 'button', 'aria-label': 'Close', onClick: () => ((editing = null), paint()) }, 'Close'),
       );
+    } else {
+      if (e.state === 'notfound') box.append(h('button', { class: 'secondary t-small', type: 'button', 'data-testid': 'look-again', onClick: () => void refresh({ only: [s] }) }, 'Look again'));
+      box.append(h('button', { class: 'link-btn t-small', type: 'button', 'data-testid': 'edit', 'aria-label': `Edit ${s.name}`, onClick: () => ((editing = { id: s.id, mode: 'menu' }), paint()) }, 'Edit'));
     }
     return box;
   }
