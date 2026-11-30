@@ -221,6 +221,10 @@ export type SimOptions<A extends string> = {
   sessionGapHours?: number;
   /** Questions per session (default SESSION_LENGTH). */
   sessionLength?: number;
+  /** Choose each session's lanes from the learner model (the gentle clef start); `groups` is then every lane that may be used. */
+  groupsFor?: (state: StudentState, session: number) => string[];
+  /** Called after every session with the model, to measure milestones (session numbers are 1-based). */
+  onSession?: (state: StudentState, session: number, now: number) => void;
   /** How the simulated person groups items into skills (default: Letter Math by distance moved). */
   skillOf?: (itemId: string) => string;
 } & ({ engine: Engine<PracticeItem, A>; mode?: undefined } | { mode: SessionMode<A>; engine?: undefined });
@@ -243,7 +247,7 @@ export function simulate<A extends string = Letter>(opts: SimOptions<A>): SimRes
   let now = opts.startTime ?? T0;
   let lastAnswerAt = now;
   for (let n = 1; n <= opts.sessions; n++) {
-    const session = startSession(opts.groups, opts.sessionLength ?? SESSION_LENGTH, mode);
+    const session = startSession(opts.groupsFor ? opts.groupsFor(state, n) : opts.groups, opts.sessionLength ?? SESSION_LENGTH, mode);
     const stats: SessionStats = { correct: 0, total: 0, silver: 0, gold: 0, unlocked: 0, maxStruggling: 0 };
     while (!isFinished(session)) {
       const q = nextQuestion(session, state, now, rng);
@@ -267,6 +271,7 @@ export function simulate<A extends string = Letter>(opts: SimOptions<A>): SimRes
       if (state.items[i.id]!.unlocked && !openedBy.has(i.id)) openedBy.set(i.id, n);
     }
     sessions.push(stats);
+    opts.onSession?.(state, n, lastAnswerAt);
     now += (opts.sessionGapHours ?? 24) * HOUR;
   }
   // NOTE: this slightly LOOSENS the honest-learner recall floor for subset-lane cases (a reviewer measured +0.06 to +0.1 over

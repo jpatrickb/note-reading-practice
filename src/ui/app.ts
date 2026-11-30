@@ -1,10 +1,11 @@
 import { Synth } from '../audio/synth';
 import { installUnlock } from '../audio/unlock';
 import { type DecodedCode, type Profile, ProgressCodeError, decodeProfileSections, encodeProfile, mergeImport } from '../core/codec';
-import { type MasteryEvent, WEEKLY_GOAL, daysThisWeek, isDusty, level, recall, stripStyle } from '../core/engine';
+import { type MasteryEvent, PARAMS, WEEKLY_GOAL, daysThisWeek, isDusty, level, recall, stripStyle } from '../core/engine';
 import { codeFromHash, codeFromPasted, scannableQr, syncCodeFromHash } from '../core/progress-qr';
 import type { Clef } from '../core/music';
 import { type PlacementRun, MAX_ANSWERS, applyPlacement, startPlacement } from '../core/placement';
+import { gentleClefs, joiningClef, openGentleStart } from '../core/gentleClef';
 import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
 import { type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
@@ -78,7 +79,7 @@ export class App {
 
   constructor(private root: HTMLElement) {
     this.profile = loadProfile(localStorage);
-    this.settings = loadSettings(localStorage);
+    this.settings = loadSettings(localStorage, undefined, this.profile);
     this.synth.muted = this.settings.muted;
     setCalm(!!this.settings.calm);
     this.debug = new URLSearchParams(location.search).has('debug');
@@ -297,7 +298,7 @@ export class App {
   private toast(text: string, kind: string): void {
     let host = document.querySelector('.toasts');
     if (!host) document.body.append((host = h('div', { class: 'toasts', 'aria-live': 'polite' })));
-    const badge = kind === 'gold' || kind === 'silver' ? medal(kind, 'toast__medal') : kind === 'polish' ? icon('sparkle', 'toast__icon') : kind === 'unlock' ? icon('lock', 'toast__icon') : null;
+    const badge = kind === 'gold' || kind === 'silver' ? medal(kind, 'toast__medal') : kind === 'polish' ? icon('sparkle', 'toast__icon') : kind === 'unlock' ? icon('lock', 'toast__icon') : kind === 'clef' ? icon('note', 'toast__icon') : null;
     const t = h('div', { class: `toast toast--${kind}` }, badge, h('span', {}, text));
     host.append(t);
     window.setTimeout(() => t.classList.add('toast--out'), 2600);
@@ -479,18 +480,32 @@ export class App {
   // ───────────────────────── play ─────────────────────────
 
   /** Start practice. A mode that opts in offers placement first, on a lane with no progress only. */
-  private startPlay(mode: UiMode, offer = true): void {
+  private startPlay(mode: UiMode, offer = true, offerBoth = false): void {
     this.synth.unlock();
-    const clefs = lanesFor(this.settings, mode.id);
+    // Both starts gently (#137): the clefs practiced now come from progress; an explicit Treble or Bass is used as chosen.
+    const chosen = lanesFor(this.settings, mode.id);
+    const state = this.profile[mode.core.id];
+    const clefs = mode.lanes ? gentleClefs(chosen, mode.core.engine.set, state, this.profile['name']) : chosen;
+    const joining = mode.lanes ? joiningClef(chosen, mode.core.engine.set, state, this.profile['name']) : null;
     this.active = { mode, clefs };
     this.placing = null;
-    const lane = offer && mode.placement ? placementLane(mode.core.engine, this.profile[mode.core.id], mode.groups(clefs, this.profile)) : null;
+    const lane = offer && mode.placement ? placementLane(mode.core.engine, this.profile[mode.core.id], mode.groups(offerBoth ? chosen : clefs, this.profile)) : null;
     if (lane) {
       this.placing = { run: startPlacement(mode.core.engine, lane), lane, applied: false };
       return this.go('offer');
     }
+    // Both with one clef alone so far: open its first five notes (D104), like a lane that starts with five.
+    if (mode.lanes && chosen.length > 1 && clefs.length === 1 && state) openGentleStart(mode.core.engine.set, state, clefs[0]!);
     this.session = startSession(mode.groups(clefs, this.profile), undefined, mode.session);
     this.go('play');
+    // The other clef joins: a kind heads-up in the usual toast style (not a reward), once per clef per mode, shown
+    // right away so it is up before the first question and never lands in the middle of an answer.
+    const seenKey = joining && `${mode.id}:${joining}`;
+    if (joining && seenKey && !this.settings.clefsSeen?.includes(seenKey)) {
+      this.settings.clefsSeen = [...(this.settings.clefsSeen ?? []), seenKey];
+      saveSettings(localStorage, this.settings);
+      this.toast(`${joining === 'bass' ? 'Bass' : 'Treble'} clef notes are joining in!`, 'clef');
+    }
   }
 
   private renderPlay(): HTMLElement {
@@ -542,7 +557,9 @@ export class App {
 
   private renderPlaced(): HTMLElement {
     const { mode } = this.active!;
-    return renderPlacementResult({ mode, run: this.placing!.run, onGo: () => this.startPlay(mode, false) });
+    const { run } = this.placing!;
+    // A kid placed past the first notes may read the other clef too: offer it right away (only matters for Both).
+    return renderPlacementResult({ mode, run, onGo: () => this.startPlay(mode, run.lo >= PARAMS.initialUnlock, true) });
   }
 
   private onKey(e: KeyboardEvent): void {

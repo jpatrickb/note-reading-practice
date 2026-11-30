@@ -235,14 +235,14 @@ describe('migration from today\'s storage keys and settings', () => {
     store.setItem('nrp:v1:settings', JSON.stringify({ clefs: [], muted: 'yes', theme: 'glitter', calm: 1, lanes: [1] }));
     expect(loadSettings(store)).toEqual(DEFAULT_SETTINGS);
     store.setItem('nrp:v1:settings', JSON.stringify({ clefs: 'bass' }));
-    expect(loadSettings(store).clefs).toEqual(['treble']);
+    expect(loadSettings(store).clefs).toEqual(['treble', 'bass']); // a bad choice falls back to the default, now Both (#137)
   });
 });
 
 describe('per-mode clef choice', () => {
   it('remembers each mode\'s clefs, and a mode with no choice follows the last one made', () => {
     const settings = { ...DEFAULT_SETTINGS };
-    expect(lanesFor(settings, 'name')).toEqual(['treble']);
+    expect(lanesFor(settings, 'name')).toEqual(['treble', 'bass']); // the default is now Both (#137)
     setLanes(settings, 'name', ['bass']);
     expect(settings.clefs).toEqual(['bass']);
     expect(lanesFor(settings, 'name')).toEqual(['bass']);
@@ -262,8 +262,8 @@ describe('per-mode clef choice', () => {
     expect(back.lanes).toEqual({ name: ['treble', 'bass'], place: ['treble'] });
     store.setItem('nrp:v1:settings', JSON.stringify({ ...back, lanes: { name: ['alto'], place: 'bass', x: ['bass'] } }));
     expect(loadSettings(store).lanes).toEqual({ x: ['bass'] });
-    expect(setLanes(settings, 'name', []), 'an empty choice falls back to treble').toBeUndefined();
-    expect(lanesFor(settings, 'name')).toEqual(['treble']);
+    expect(setLanes(settings, 'name', []), 'an empty choice falls back to the default (Both)').toBeUndefined();
+    expect(lanesFor(settings, 'name')).toEqual(['treble', 'bass']);
   });
 });
 
