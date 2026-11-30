@@ -66,3 +66,21 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Pick mode (compose): a faint hollow head on every open line and space. The colour is the theme's `reveal`
+   (checked against the card in CONTRAST_CHECKS); the fade makes them decorative hints, the whole staff is the target. */
+.staff-input__open-head {
+  fill: var(--reveal);
+  opacity: 0.8; /* GHOST_ALPHA in src/core/themes.ts: contrast-checked as drawn */
+  pointer-events: none;
+}
+.staff-input__open .staff__ledger {
+  stroke: var(--reveal);
+}
+/* A short first-use pulse on the lowest open position (turned off by reduced motion, see styles.css). */
+.compose--first .staff-input__open--first .staff-input__open-head {
+  animation: open-pulse 1.1s ease-in-out 3;
+}
+@keyframes open-pulse {
+  50% { opacity: 0.3; }
+}

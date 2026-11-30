@@ -23,6 +23,11 @@ export interface StaffInputOptions {
   maxPlaced?: number;
   /** Called once with the placed positions (low → high) when `maxPlaced` notes are placed. Input then locks until reset(). */
   onAnswer: (positions: number[]) => void;
+  /**
+   * "Pick" mode (the compose sandbox): every tap on an open position calls `onPick` and nothing is kept on the
+   * staff or locked; a tap on a closed position calls `onClosed`. Closed positions are drawn muted with a mark.
+   */
+  pick?: { isOpen: (pos: number) => boolean; onPick: (pos: number) => void; onClosed: (pos: number) => void };
 }
 
 export interface StaffInput {
@@ -45,6 +50,11 @@ const LEDGER_OVERHANG = 8;
 const CLEF_END = Math.ceil(22 + Math.max(GLYPHS.gClef.bounds[2], GLYPHS.fClef.bounds[2]) * G.glyphScale) + 4;
 const GUTTER_X = CLEF_END + 10;
 const PIP_R = 6;
+/** Pick mode: each open position's faint head is this wide, in its own column this far apart (no overlap). */
+const GHOST_SCALE = 0.6;
+const GHOST_W = GLYPHS.noteheadWhole.bounds[2] * G.glyphScale * GHOST_SCALE;
+const GHOST_STEP = Math.ceil(GHOST_W) + 3;
+const GHOST_PAD = 14;
 const REVEAL_X = NOTE_X + HEAD_W * 2.4;
 /** Pointer slack (CSS px) outside the staff before a slide counts as "slid off" (cancel). */
 const SLIDE_OFF_SLACK = 36;
@@ -80,7 +90,10 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
 
   // ----- DOM -----
   const { top, bottom } = verticalBox(clef, low, high);
-  const vb = { x: 0, y: top, width: G.width, height: bottom - top };
+  // Pick mode lays the open positions out left to right (one column each), widening the drawing when many are open.
+  const openPos = opts.pick ? Array.from({ length: high - low + 1 }, (_, i) => low + i).filter((p) => opts.pick!.isOpen(p)) : [];
+  const W = Math.max(G.width, CLEF_END + 2 * GHOST_PAD + openPos.length * GHOST_STEP);
+  const vb = { x: 0, y: top, width: W, height: bottom - top };
 
   // The slider has presentational children for assistive tech, so the live region is its sibling.
   const wrap = document.createElement('div');
@@ -112,10 +125,10 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
   svg.style.setProperty('--staff-input-min-h', `${Math.ceil((vb.height * MIN_BAND_PX) / (G.space / 2))}px`);
 
   // The band goes first so it never tints the lines or the clef.
-  const highlight = el('rect', { x: CLEF_END, width: G.width - CLEF_END - 10, height: G.space / 2, class: 'staff-input__band', visibility: 'hidden' });
+  const highlight = el('rect', { x: CLEF_END, width: W - CLEF_END - 10, height: G.space / 2, class: 'staff-input__band', visibility: 'hidden' });
   svg.append(highlight);
   for (let line = 0; line <= 8; line += 2) {
-    svg.append(el('line', { x1: 10, x2: G.width - 10, y1: yOf(line), y2: yOf(line), class: 'staff__line' }));
+    svg.append(el('line', { x1: 10, x2: W - 10, y1: yOf(line), y2: yOf(line), class: 'staff__line' }));
   }
   svg.append(el('line', { x1: 10, x2: 10, y1: yOf(8), y2: yOf(0), class: 'staff__line' }));
   const c = CLEF_GLYPH[clef];
@@ -135,7 +148,7 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
       el('rect', {
         x: 0,
         y: y1,
-        width: G.width,
+        width: W,
         height: y2 - y1,
         class: 'staff-input__hit',
         fill: 'transparent',
@@ -177,6 +190,17 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     const chord = [...new Set([...fixedPos, ...placed])].sort((a, b) => a - b);
     const shift = shiftedHeads(chord);
     const xOf = (pos: number) => NOTE_X + (shift[chord.indexOf(pos)] ? HEAD_W : 0);
+
+    if (opts.pick) {
+      // Faint hollow heads on every OPEN position say "tap here"; a locked position draws nothing (its tap gives a hint).
+      openPos.forEach((p, i) => {
+        const x = CLEF_END + GHOST_PAD + GHOST_STEP * i + GHOST_STEP / 2;
+        const g = el('g', { class: `staff-input__open${i === 0 ? ' staff-input__open--first' : ''}`, 'data-pos': p });
+        for (const l of ledgerLines(p)) g.append(el('line', { x1: x - GHOST_W / 2 - 3, x2: x + GHOST_W / 2 + 3, y1: yOf(l), y2: yOf(l), class: 'staff__ledger' }));
+        g.append(el('path', { d: GLYPHS.noteheadWhole.path, transform: `translate(${x - GHOST_W / 2} ${yOf(p)}) scale(${G.glyphScale * GHOST_SCALE} ${-G.glyphScale * GHOST_SCALE})`, class: 'staff-input__open-head' }));
+        notes.append(g);
+      });
+    }
 
     for (const f of fixed) {
       const x = xOf(f.pos);
@@ -246,7 +270,7 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     highlight.setAttribute('visibility', 'visible');
     ghostLayer.append(head(NOTE_X, pos, 'staff-input__ghost'));
     // Pips at both gutters: a finger can cover the middle ghost but not both edges.
-    for (const x of [GUTTER_X, G.width - GUTTER_X]) {
+    for (const x of [GUTTER_X, W - GUTTER_X]) {
       ghostLayer.append(el('circle', { cx: x, cy: yOf(pos), r: PIP_R, class: 'staff-input__pip' }));
     }
     wrap.dataset.ghost = String(pos);
@@ -259,6 +283,16 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
   }
 
   function commit(pos: number) {
+    if (opts.pick) {
+      if (!opts.pick.isOpen(pos)) {
+        say(`The ${spokenPosition(pos)} is not open yet.`);
+        opts.pick.onClosed(pos);
+      } else {
+        say(`Added a note on the ${spokenPosition(pos)}.`);
+        opts.pick.onPick(pos);
+      }
+      return;
+    }
     const r = place(placed, pos, max, fixedPos);
     if (r.change === 'ignored') {
       say(fixedPos.includes(pos) ? `There's already a note on the ${spokenPosition(pos)}.` : '');
