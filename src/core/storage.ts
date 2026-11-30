@@ -35,7 +35,11 @@ export interface Settings {
   songsSeen?: string[];
 }
 
-export const DEFAULT_SETTINGS: Settings = { clefs: ['treble'], muted: false };
+/** New players choose Both, which starts gently: one clef first (see gentleClef.ts). */
+export const DEFAULT_SETTINGS: Settings = { clefs: ['treble', 'bass'], muted: false };
+
+/** The default before Both (#137): kept for a player who has progress but never saved a clef choice. */
+const LEGACY_CLEFS: readonly Clef[] = ['treble'];
 
 export interface KeyValueStore {
   getItem(key: string): string | null;
@@ -122,11 +126,13 @@ function cleanClefs(value: unknown): Clef[] | null {
  * Saved settings, repaired: a missing or malformed field takes its default, and a saved mode that is
  * not a known one (an old build's, or one this build no longer has) falls back to Name It.
  */
-export function loadSettings(store: KeyValueStore, modes: readonly CoreMode[] = CORE_MODES): Settings {
+export function loadSettings(store: KeyValueStore, modes: readonly CoreMode[] = CORE_MODES, profile?: Profile): Settings {
   const saved = readJson<Record<string, unknown>>(store, SETTINGS_KEY);
   const raw = typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? saved : {};
   const settings = { ...DEFAULT_SETTINGS, ...raw } as Settings;
-  settings.clefs = cleanClefs(raw.clefs) ?? DEFAULT_SETTINGS.clefs;
+  // No saved clef choice: a new player gets Both; someone who has already played keeps what they had (treble).
+  const played = !!profile && Object.values(profile).some((s) => s && Object.values(s.items).some((it) => it.n > 0));
+  settings.clefs = cleanClefs(raw.clefs) ?? [...(played ? LEGACY_CLEFS : DEFAULT_SETTINGS.clefs)];
   if (typeof settings.muted !== 'boolean') settings.muted = DEFAULT_SETTINGS.muted;
   if (typeof settings.mode !== 'string' || !modes.some((m) => m.id === settings.mode)) delete settings.mode;
   if (!isThemeId(settings.theme)) delete settings.theme; // e.g. a theme that was removed
@@ -155,12 +161,12 @@ export function saveSettings(store: KeyValueStore, settings: Settings): void {
 
 /** The clefs chosen for a mode: its own choice, else the clefs last chosen anywhere. */
 export function lanesFor(settings: Settings, modeId: ModeId): Clef[] {
-  return cleanClefs(settings.lanes?.[modeId]) ?? cleanClefs(settings.clefs) ?? DEFAULT_SETTINGS.clefs;
+  return cleanClefs(settings.lanes?.[modeId]) ?? cleanClefs(settings.clefs) ?? [...DEFAULT_SETTINGS.clefs];
 }
 
 /** Remember a mode's clef choice (and make it the default for modes that have none yet). */
 export function setLanes(settings: Settings, modeId: ModeId, clefs: readonly Clef[]): void {
-  const clean = cleanClefs(clefs) ?? DEFAULT_SETTINGS.clefs;
+  const clean = cleanClefs(clefs) ?? [...DEFAULT_SETTINGS.clefs];
   settings.lanes = { ...settings.lanes, [modeId]: clean };
   settings.clefs = clean;
 }
