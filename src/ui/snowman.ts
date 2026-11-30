@@ -163,6 +163,10 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
   };
 }
 
+/** Reward timing: a short block chord, then the same notes broken (last one rings), about 1.8 s in all. */
+export const BLOCK_S = 0.6;
+export const BROKEN_GAP_S = 0.22;
+
 export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<string> {
   const promptEl = h('div', { class: 'snow-question', 'data-testid': 'snow-question' });
   const revealHost = h('div', { class: 'snow-reveal', 'data-testid': 'snow-reveal' });
@@ -209,8 +213,8 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       if (when !== 'answer') return;
       const item = snowItem(id);
       const midis = snowmanNotes(clefOf(item.lane), item.root).map(midi);
-      synth.chord(midis, 0, 1.4);
-      if (outcome === 'correct') midis.forEach((m, i) => synth.note(440 * 2 ** ((m - 69) / 12), 1.6 + i * 0.35, 0.9, 0.3));
+      synth.chord(midis, 0, BLOCK_S);
+      if (outcome === 'correct') midis.forEach((m, i) => synth.note(440 * 2 ** ((m - 69) / 12), BLOCK_S + 0.1 + i * BROKEN_GAP_S, 0.9, 0.3));
     },
     feedback: ({ itemId, outcome: o, answer, isNew }) => {
       const item = snowItem(itemId);

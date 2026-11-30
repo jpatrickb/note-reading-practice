@@ -148,8 +148,8 @@ describe('Snowman: block chord, then the broken chord, then the next snowman', (
     click(x!);
     click(y!);
     expect(session.results[0]!.outcome).toBe('correct');
-    // The last broken-chord note starts at 1.6 + 2 * 0.35 s and is audible 0.5 s: 2.8 s of sound.
-    advance(2800 + AUDIO_TAIL_MS - 1);
+    // The last broken-chord note starts at 0.7 + 2 * 0.22 s and is audible 0.5 s: 1.64 s of sound.
+    advance(1640 + AUDIO_TAIL_MS - 1);
     expect(document.querySelector('.snow-reveal svg')).not.toBeNull(); // the old snowman is still up
     advance(1);
     expect(document.querySelector('.snow-reveal svg')).toBeNull();
