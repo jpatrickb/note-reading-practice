@@ -5,14 +5,16 @@ import { type Page, expect, test } from '@playwright/test';
 async function seed(page: Page, silver: string[], muted = false, clef = 'treble') {
   await page.addInitScript(
     ([ids, mute, cf]) => {
-      // Count every oscillator the synth starts, so a test can tell when sound stops.
+      // Count every note the synth starts (oscillator voice or piano sample), so a test can tell when sound stops.
       const w = window as unknown as { __starts: number };
       w.__starts = 0;
-      const start = OscillatorNode.prototype.start;
-      OscillatorNode.prototype.start = function (...a: Parameters<typeof start>) {
-        w.__starts++;
-        return start.apply(this, a);
-      };
+      for (const proto of [OscillatorNode.prototype, AudioBufferSourceNode.prototype]) {
+        const start = proto.start as (this: unknown, ...a: unknown[]) => void;
+        (proto as { start: unknown }).start = function (this: unknown, ...a: unknown[]) {
+          w.__starts++;
+          return start.apply(this, a);
+        };
+      }
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
       const rec = { unlocked: true, m: 2, s: 80, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 };

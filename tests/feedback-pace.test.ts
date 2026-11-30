@@ -2,6 +2,7 @@
 // Pace budget with the REAL synth (audio on, fake audio context): how long a right answer stays up before
 // the next question, per mode, and the shared skip-ahead rules (tap/key skips, guards, holds, top bar).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Sampler } from '../src/audio/sampler';
 import { Synth } from '../src/audio/synth';
 import { ITEMS } from '../src/core/items';
 import { startSession } from '../src/core/session';
@@ -12,9 +13,12 @@ import { type PlayHost, SKIP_GUARD_MS, SKIP_SETTLE_MS } from '../src/ui/playShel
 import { T0 } from './helpers';
 
 class FakeNode {
-  gain = { value: 1, setValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} };
+  gain = { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} };
   frequency = { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} };
   type = '';
+  playbackRate = { value: 1 };
+  Q = { value: 0 };
+  buffer: unknown = null;
   onended: (() => void) | null = null;
   connect<T>(to: T): T {
     return to;
@@ -38,6 +42,13 @@ class FakeCtx {
   }
   createOscillator() {
     return new FakeNode();
+  }
+  createBufferSource() {
+    return new FakeNode();
+  }
+  decodeAudioData(_d: ArrayBuffer, ok?: (b: unknown) => void) {
+    ok?.({});
+    return Promise.resolve({});
   }
 }
 
@@ -266,5 +277,39 @@ describe('skip-ahead after a right answer', () => {
     step(SKIP_SETTLE_MS);
     shell.answer(String(m.core.engine.answerOf(second)));
     expect(session.results).toHaveLength(2);
+  });
+});
+
+// ─── the same budgets with the piano sampler loaded (not just the oscillator fallback) ───
+
+describe('with the piano samples active', () => {
+  beforeEach(async () => {
+    const midis = Array.from({ length: 29 }, (_, i) => 24 + i * 3); // C1 to C8, like the shipped set
+    const fetchFn = vi.fn(async (url: string) =>
+      new Response(url.endsWith('manifest.json') ? JSON.stringify({ samples: midis.map((m) => ({ midi: m, file: `${m}.mp3` })) }) : 'x'),
+    );
+    const sampler = new Sampler({ baseUrl: 'https://x.test/', fetchFn: fetchFn as never, now: () => 0 });
+    ctx = new FakeCtx();
+    synth = new Synth({ createContext: () => ctx as unknown as AudioContext, keepAlive: { start() {}, stop() {}, touch() {} } as never, sampler });
+    synth.unlock();
+    for (let i = 0; i < 60; i++) await Promise.resolve();
+    expect(sampler.ready).toBe(true);
+  });
+
+  it('really plays samples here (buffer sources, not oscillators)', () => {
+    const spy = vi.spyOn(ctx, 'createBufferSource');
+    const osc = vi.spyOn(ctx, 'createOscillator');
+    synth.note(440);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(osc).not.toHaveBeenCalled();
+  });
+
+  it.each(MODES.map((m) => m.id))('%s: next question within its budget, answering after the sound and early', async (id) => {
+    if (id === 'melody') return;
+    for (const early of [false, true]) {
+      const ms = await rightAnswerMs(id, early);
+      expect(ms, `${id} early=${early}`).toBeGreaterThan(0);
+      expect(ms, `${id} early=${early}`).toBeLessThanOrEqual(id === 'snow' ? 2000 : id === 'echo' ? 1200 : BEFORE_MS[id]! + 400);
+    }
   });
 });

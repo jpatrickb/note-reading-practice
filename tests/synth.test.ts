@@ -56,7 +56,7 @@ class FakeContext {
 function setup() {
   const ctx = new FakeContext();
   const keepAlive = { start: vi.fn(), stop: vi.fn(), touch: vi.fn() } as unknown as SilentSwitchKeepAlive;
-  const synth = new Synth({ createContext: () => ctx as unknown as AudioContext, keepAlive });
+  const synth = new Synth({ createContext: () => ctx as unknown as AudioContext, keepAlive, sampler: null });
   synth.unlock();
   return { ctx, synth, keepAlive: keepAlive as unknown as Record<'start' | 'stop' | 'touch', ReturnType<typeof vi.fn>> };
 }
