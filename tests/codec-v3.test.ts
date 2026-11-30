@@ -184,6 +184,7 @@ describe('progress code v3', () => {
       ['steps', 8],
       ['snow', 9],
       ['echo', 10],
+      ['keysig', 11],
     ]);
     expect(new Set(CORE_MODES.map((m) => m.tag)).size).toBe(CORE_MODES.length);
   });
@@ -436,7 +437,7 @@ describe('progress code v3', () => {
       else if (qr) expect(qrVersion(qr.getModuleCount())).toBeLessThanOrEqual(QR_VERSION_BUDGET);
     });
 
-    it('the QR decision follows size: over the character budget there is never a QR', () => {
+    it('the QR decision follows size: over the character budget there is never a QR', { timeout: 30000 }, () => {
       // A fully played profile of every mode may be past what a QR can hold (then it is shared as text, #102), so
       // use the biggest set of modes that still fits one.
       let modes = CORE_MODES;

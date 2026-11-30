@@ -16,6 +16,7 @@ import { PARAMS, recall, type StudentState } from '../src/core/engine';
 import { CORE_MODES } from '../src/core/modes';
 import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
+import { KEY_SIG_MODE, keySigAnswerSpace } from '../src/core/keySignatures';
 import { SNOWMAN_MODE, buildAnswerSpace, spellAnswerSpace } from '../src/core/snowman';
 import { WORD_MODE, setNameItSource } from '../src/core/wordDecoder';
 import { WORD_LISTS } from '../src/core/words';
@@ -99,6 +100,8 @@ const CASES: Case[] = [
   { name: 'Word Decoder', mode: WORD_MODE, groups: ['treble', 'bass'], space: [...new Set([...WORD_LISTS.treble, ...WORD_LISTS.bass])], luckySilver: 0 },
   { name: 'Place It', mode: PLACE_IT_MODE, groups: ['treble', 'bass'], space: placeAnswerSpace('treble'), luckySilver: 0 },
   { name: 'Key to Staff', mode: KEY_TO_STAFF_MODE, groups: ['treble', 'bass'], space: keyAnswerSpace('treble'), luckySilver: 0 },
+  // The pad offers 7 letters x natural/sharp/flat (the sharp and flat keys are always on, so they hint at nothing).
+  { name: 'Key Signatures', mode: KEY_SIG_MODE, groups: ['treble', 'bass'], space: keySigAnswerSpace(), luckySilver: 0, itemAnswers: 9 },
   // Naturals phase: black keys are tips there, so the answers a kid chooses among are the white keys (29 scrolled, 21 iPad, 7 phone).
   { name: 'Note Catcher', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_WHITE_KEYS, luckySilver: 0 },
   { name: 'Note Catcher (visible window, phone)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_PHONE_VIEW.whites, luckySilver: 0 },
