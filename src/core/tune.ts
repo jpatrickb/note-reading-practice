@@ -313,69 +313,136 @@ export function formatTune(t: Tune): string {
 
 // ───────────────────────────── accompaniment ─────────────────────────────
 
-const rootPc = (root: string) => {
-  const n = parseNote(`${root}4`);
-  return ((midi(n) % 12) + 12) % 12;
-};
+const pcOf = (m: number) => ((m % 12) + 12) % 12;
+const rootPc = (root: string) => pcOf(midi(parseNote(`${root}4`)));
+const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+/** Pitch classes of a chord (root first). */
+export const chordPcs = (c: Pick<TuneChord, 'root' | 'quality'>): number[] => CHORD_INTERVALS[c.quality].map((i) => (rootPc(c.root) + i) % 12);
+
+/** Beats within a bar where a chord tone should sound (the strong beats). */
+function strongBeats(meter: readonly [number, number]): number[] {
+  const bar = barBeats(meter);
+  if (bar === 4) return [0, 2];
+  if (meter[1] === 8 && bar === 3) return [0, 1.5];
+  return [0];
+}
 
 /**
- * A simple I-IV-V accompaniment in the tune's key (C major if none), one chord per bar: the major triad that
- * fits the most melody (weighted by beats; ties prefer I, then V, then IV). The first and last bar are always I.
- * A malformed tune gets no chords.
+ * A simple accompaniment in the tune's key (C major if none) from I, IV, V and the minor ii and vi. One chord per
+ * half bar in 4/4 (per bar otherwise; a pickup bar is one chord), merged when the same chord repeats. A chord is
+ * scored by how much melody it holds (notes starting on a strong beat count triple; a strong-beat note that is NOT
+ * a chord tone is penalised), with a small lean to I and a small cost for changing chord. The tune ends on I when
+ * its last note belongs to I, otherwise on whatever fits. A malformed tune gets no chords.
  */
 export function autoChords(t: Tune): TuneChord[] {
   if (validateTune(t).length) return [];
-  const [one, four, five] = KEYS[t.key ?? 'C']!.chords;
-  const triads = [one, four, five].map((root) => ({ root, pcs: CHORD_INTERVALS.maj.map((i) => (rootPc(root) + i) % 12) }));
+  const key = KEYS[t.key ?? 'C']!;
+  const tonic = rootPc(key.chords[0]);
+  const names = key.flats && !key.sharps ? FLAT_NAMES : SHARP_NAMES;
+  const [one, four, five] = key.chords;
+  const spec: { chord: Pick<TuneChord, 'root' | 'quality'>; lean: number }[] = [
+    { chord: { root: one, quality: 'maj' }, lean: 0.6 },
+    { chord: { root: five, quality: 'maj' }, lean: 0.2 },
+    { chord: { root: four, quality: 'maj' }, lean: 0.1 },
+    { chord: { root: names[(tonic + 9) % 12]!, quality: 'min' }, lean: 0 },
+    { chord: { root: names[(tonic + 2) % 12]!, quality: 'min' }, lean: -0.1 },
+  ];
+  const cands = spec.map((c) => ({ ...c, pcs: chordPcs(c.chord) }));
   const bar = barBeats(t.meter);
   const total = tuneBeats(t);
+  const barBounds: number[] = [0];
+  for (let e = t.pickup ?? bar; e < total - 1e-9; e += bar) barBounds.push(e);
+  barBounds.push(total);
   const bounds: number[] = [0];
-  for (let e = t.pickup ?? bar; e < total - 1e-9; e += bar) bounds.push(e);
-  bounds.push(total);
+  for (let b = 0; b + 1 < barBounds.length; b++) {
+    const from = barBounds[b]!;
+    const to = barBounds[b + 1]!;
+    if (bar === 4 && to - from === 4) bounds.push(from + 2);
+    bounds.push(to);
+  }
   const starts = noteStarts(t);
-  const out: TuneChord[] = [];
+  const shift = t.pickup !== undefined ? t.pickup - bar : 0; // where a full bar would have started
+  const strong = strongBeats(t.meter);
+  const isStrong = (beat: number) => strong.some((s) => Math.abs((((beat - shift) % bar) + bar) % bar - s) < 1e-9);
+  const lastNote = [...t.notes].reverse().find((n) => !isRest(n))!;
+  const lastPc = pcOf(midi(parseNote(lastNote.pitch)));
+  const picks: number[] = [];
   for (let b = 0; b + 1 < bounds.length; b++) {
     const from = bounds[b]!;
     const to = bounds[b + 1]!;
-    const fit = triads.map(() => 0);
-    t.notes.forEach((n, i) => {
-      if (isRest(n)) return;
-      const overlap = Math.min(to, starts[i]! + n.beats) - Math.max(from, starts[i]!);
-      if (overlap <= 0) return;
-      const pc = ((midi(parseNote(n.pitch)) % 12) + 12) % 12;
-      triads.forEach((tr, k) => {
-        if (tr.pcs.includes(pc)) fit[k]! += overlap;
+    const scores = cands.map((c, k) => {
+      let sc = c.lean + (b === 0 && k === 0 ? 0.5 : 0) - (b > 0 && picks[b - 1] !== k ? 0.4 : 0);
+      t.notes.forEach((n, i) => {
+        if (isRest(n)) return;
+        const ov = Math.min(to, starts[i]! + n.beats) - Math.max(from, starts[i]!);
+        if (ov <= 1e-9) return;
+        const onsetStrong = starts[i]! >= from - 1e-9 && starts[i]! < to - 1e-9 && isStrong(starts[i]!);
+        const inChord = c.pcs.includes(pcOf(midi(parseNote(n.pitch))));
+        sc += inChord ? ov * (onsetStrong ? 3 : 1) : onsetStrong ? -2 * Math.min(ov, 1) : -0.2 * ov;
       });
+      return sc;
     });
     let best = 0;
-    for (const k of [2, 1]) if (fit[k]! > fit[best]! + 1e-9) best = k;
-    if (b === 0 || b === bounds.length - 2) best = 0;
-    out.push({ root: triads[best]!.root, quality: 'maj', beats: to - from });
+    scores.forEach((sc, k) => {
+      if (sc > scores[best]! + 1e-9) best = k;
+    });
+    // End on I when the last note is in it, unless a strong-beat note in this last stretch clashes with I.
+    const clashesI = t.notes.some((n, i) => !isRest(n) && starts[i]! >= from - 1e-9 && starts[i]! < to - 1e-9 && isStrong(starts[i]!) && !cands[0]!.pcs.includes(pcOf(midi(parseNote(n.pitch)))));
+    if (b === bounds.length - 2 && cands[0]!.pcs.includes(lastPc) && !clashesI) best = 0;
+    picks.push(best);
   }
+  const out: TuneChord[] = [];
+  picks.forEach((k, b) => {
+    const beats = bounds[b + 1]! - bounds[b]!;
+    const prev = out[out.length - 1];
+    const c = cands[k]!.chord;
+    if (prev && prev.root === c.root && prev.quality === c.quality) prev.beats += beats;
+    else out.push({ root: c.root, quality: c.quality, beats });
+  });
   return out;
 }
 
-/** MIDI numbers of a chord, voiced below the melody's usual range for the clef (root octave 3 treble, 2 bass). */
-export function chordMidis(c: TuneChord, clef: Clef, lowestMelody?: number): number[] {
-  const root = parseNote(`${c.root}${clef === 'treble' ? 3 : 2}`);
-  let base = midi(root);
-  // Under a high melody the chord moves up an octave rather than sit more than 1.5 octaves below it.
-  if (lowestMelody !== undefined && base < accompanimentFloor(lowestMelody)) base += 12;
-  return CHORD_INTERVALS[c.quality].map((i) => base + i);
+/** A chord as played under a melody: a bass note and the upper notes, as MIDI numbers. */
+export interface Voicing {
+  bass: number;
+  upper: number[];
 }
 
-/** No accompaniment note lower than this: 1.5 octaves under the melody's lowest note, and never below C2. */
-const accompanimentFloor = (lowestMelody: number) => Math.max(lowestMelody - 18, 36);
+/** Below this (C3), chord notes must be at least a perfect 4th apart: close thirds rumble on small speakers. */
+export const MUDDY_BELOW = 48;
+/** The lowest bass note (E2): lower is a rumble on an iPad speaker. */
+export const BASS_FLOOR = 40;
 
 /**
- * The bass note under a chord: its root one octave down, but never lower than 1.5 octaves under the melody's
- * lowest note, nor below C2 (rumble on small speakers). Too low: the root at the chord's own octave instead.
- * (Bug this fixed: D chords, e.g. V in G major, put the bass on D2, or D1 in bass clef.)
+ * Open voicing under a melody whose lowest note is `lowestMelody`: the bass is the root (or the fifth when the
+ * root would land on or above the melody), within 1.5 octaves under the melody and never below E2; the upper
+ * notes (fifth, third, plus the seventh for dom7) climb from the bass, each at least a perfect 4th above the one
+ * before while below C3. The bass never shares a pitch with an upper note.
  */
-export function bassMidi(c: TuneChord, clef: Clef, lowestMelody: number): number {
-  const root = chordMidis(c, clef, lowestMelody)[0]!;
-  const floor = accompanimentFloor(lowestMelody);
-  return root - 12 >= floor ? root - 12 : root;
+export function voiceChord(c: TuneChord, lowestMelody: number): Voicing {
+  const pcs = chordPcs(c);
+  const lo = Math.max(BASS_FLOOR, lowestMelody - 18);
+  const up = (pc: number, from: number) => from + ((((pc - from) % 12) + 12) % 12);
+  let bass = up(pcs[0]!, lo);
+  if (bass >= lowestMelody) {
+    const f = up(pcs[2]!, lo);
+    bass = f < lowestMelody ? f : bass - 12 >= BASS_FLOOR ? bass - 12 : bass;
+  }
+  const upperPcs = c.quality === 'dom7' ? [pcs[2]!, pcs[1]!, pcs[3]!] : [pcs[2]!, pcs[1]!];
+  // Sit the upper notes just under the melody; where that is not above the bass, go above the bass instead.
+  const ceiling = lowestMelody - 2;
+  const down = (pc: number) => ceiling - ((((ceiling - pc) % 12) + 12) % 12);
+  const placed = upperPcs.map((pc) => (down(pc) >= bass + 3 ? down(pc) : up(pc, bass + 3))).sort((x, y) => x - y);
+  const upper: number[] = [];
+  let cur = bass;
+  for (const m of placed) {
+    if (m - cur < (cur < MUDDY_BELOW ? 5 : 3)) continue; // low and close: leave the note out
+    upper.push(m);
+    cur = m;
+  }
+  return { bass, upper };
 }
 
 export interface TuneEvents {
@@ -417,11 +484,14 @@ export function tuneEvents(t: Tune, opts: { accompaniment?: boolean } = {}): Tun
   });
   if (opts.accompaniment && t.chords) {
     let at = 0;
-    const lowest = Math.min(...events.filter((e) => e.voice === 'melody').map((e) => e.midi));
+    const melody = events.filter((e) => e.voice === 'melody');
+    const lowest = Math.min(...melody.map((e) => e.midi));
     for (const c of t.chords) {
-      const m = chordMidis(c, t.clef, lowest);
-      for (const x of m) events.push({ midi: x, beat: at, beats: c.beats, voice: 'chord', vel: 0.45 });
-      events.push({ midi: bassMidi(c, t.clef, lowest), beat: at, beats: c.beats, voice: 'bass', vel: 0.6 });
+      const v = voiceChord(c, lowest);
+      // A note the melody starts on that very beat is not sounded twice (the melody already supplies it).
+      const free = (m: number) => !melody.some((e) => e.midi === m && Math.abs(e.beat - at) < 1e-9);
+      for (const x of v.upper) if (free(x)) events.push({ midi: x, beat: at, beats: c.beats, voice: 'chord', vel: 0.45 });
+      if (free(v.bass)) events.push({ midi: v.bass, beat: at, beats: c.beats, voice: 'bass', vel: 0.6 });
       at += c.beats;
     }
   }

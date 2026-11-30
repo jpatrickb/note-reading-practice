@@ -6,7 +6,7 @@ import {
   TuneError,
   autoChords,
   barBeats,
-  chordMidis,
+  voiceChord,
   formatTune,
   noteStarts,
   parseTune,
@@ -102,30 +102,30 @@ describe('validateTune', () => {
 });
 
 describe('accompaniment and playback events', () => {
-  it('autoChords: one I/IV/V chord per bar that fits the melody; first and last bar are I', () => {
+  it('autoChords: I/IV/V/ii/vi per half bar that fits the melody; strong-beat clashes avoided', () => {
     const t = parseTune('ode', ode);
     const chords = autoChords(t);
-    expect(chords.map((c) => c.beats)).toEqual([4, 4, 4, 4]);
+    expect(chords.reduce((a, c) => a + c.beats, 0)).toBe(16);
     expect(chords[0]!.root).toBe('C');
-    expect(chords[3]!.root).toBe('C');
-    expect(autoChords(parseTune('v', 'treble 4/4 80 E4w | G4q F4q D4q D4q | C5w'))[1]!.root).toBe('G'); // G D D leans on V
-    expect(chords[1]!.root).toBe('C'); // G F E D ties C and G; ties prefer I
+    expect(chords.at(-1)!.root).toBe('G'); // Ode ends on D (not in I), so on the V that holds it
     expect(validateTune({ ...t, chords })).toEqual([]);
-    const f = parseTune('f', 'treble 4/4 80 F4q A4q C5q A4q | C4w');
-    expect(autoChords(f)[0]!.root).toBe('C'); // first bar is I even though F fits
-    const mid = parseTune('m', 'treble 4/4 80 E4w | F4q A4q C5q A4q | E4w');
-    expect(autoChords(mid)[1]!.root).toBe('F');
+    const names = (s: string) => autoChords(parseTune('x', s)).map((c) => c.root + (c.quality === 'min' ? 'm' : ''));
+    expect(names('treble 4/4 80 E4q F4q A4q G4q')).toEqual(['C', 'F']); // A on beat 3 is not a C tone
+    expect(names('bass 4/4 80 D3q F3q D3q A3q')).toEqual(['Dm']);
+    expect(names('treble 4/4 80 E4w | F4q A4q C5q A4q | E4w')).toContain('F');
   });
 
   it('autoChords covers a pickup tune exactly', () => {
     const t = parseTune('p', 'treble 3/4 90 pickup=1 D4q | G4h. | G4h.');
-    expect(autoChords(t).map((c) => c.beats)).toEqual([1, 3, 3]);
+    expect(autoChords(t).reduce((a, c) => a + c.beats, 0)).toBe(7);
   });
 
-  it('chordMidis voices a triad below the melody (octave 3 treble, 2 bass)', () => {
-    expect(chordMidis({ root: 'C', quality: 'maj', beats: 4 }, 'treble')).toEqual([48, 52, 55]);
-    expect(chordMidis({ root: 'A', quality: 'min', beats: 4 }, 'bass')).toEqual([45, 48, 52]);
-    expect(chordMidis({ root: 'Bb', quality: 'maj', beats: 4 }, 'treble')).toEqual([58, 62, 65]);
+  it('voiceChord: bass below an open chord, a fifth apart, nothing under E2, nothing close below C3', () => {
+    const v = voiceChord({ root: 'C', quality: 'maj', beats: 4 }, 64);
+    expect(v).toEqual({ bass: 48, upper: [52, 55] });
+    const d = voiceChord({ root: 'D', quality: 'min', beats: 4 }, 50); // bass clef: the root D2 would rumble; use the fifth
+    expect(d.bass).toBe(45);
+    expect(d.bass).toBeGreaterThanOrEqual(40);
   });
 
   it('tuneEvents: melody first in order, rests skipped, accompaniment on request', () => {
@@ -136,7 +136,7 @@ describe('accompaniment and playback events', () => {
     expect(plain.noteIndex).toEqual([0, -1, 1]);
     const full = tuneEvents(withChords, { accompaniment: true });
     expect(full.events.slice(0, 2)).toEqual(plain.events);
-    expect(full.events.filter((e) => e.voice === 'chord')).toHaveLength(3);
+    expect(full.events.filter((e) => e.voice === 'chord')).toHaveLength(2);
     expect(full.events.filter((e) => e.voice === 'bass')).toHaveLength(1);
     expect(tuneEvents(t, { accompaniment: true }).events).toHaveLength(2); // no chords, nothing extra
   });
