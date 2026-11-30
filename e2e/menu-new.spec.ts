@@ -292,6 +292,58 @@ test.describe('the clef switch', () => {
   });
 });
 
+test.describe('the gentle start from the new menu (#137)', () => {
+  async function answerNext(page: Page): Promise<string> {
+    await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
+    const staff = page.locator('svg.staff');
+    const clef = (await staff.getAttribute('data-clef'))!;
+    await page.locator(`[data-answer="${(await staff.getAttribute('data-note'))![0]}"]`).click();
+    return clef;
+  }
+  const seedTreble = (page: Page, ids: string[]) =>
+    page.addInitScript((list) => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      const items = Object.fromEntries(list.map((id) => [`name:treble:${id}`, { unlocked: true, m: 2, s: 80, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 }]));
+      localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble', 'bass'], muted: true, songsSeen: ['x'] }));
+    }, ids);
+
+  test('a new player defaults to Both and the first session from the menu is treble only, with no toast', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.goto('/?menu=new');
+    await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await game(page, 'name').click();
+    await page.waitForTimeout(400);
+    if (await page.getByTestId('placement-skip').isVisible()) await page.getByTestId('placement-skip').click();
+    const clefs = new Set<string>();
+    for (let i = 0; i < 12; i++) clefs.add(await answerNext(page));
+    expect([...clefs]).toEqual(['treble']);
+    await expect(page.locator('.toast')).toHaveCount(0);
+  });
+
+  test('once treble is solid, bass joins from the menu with the same toast', async ({ page }) => {
+    await seedTreble(page, ['C4', 'E4', 'D4', 'F4', 'G4']);
+    await page.goto('/?menu=new');
+    await game(page, 'name').click();
+    await expect(page.getByTestId('placement-lane')).toContainText('Bass clef');
+    await page.waitForTimeout(400);
+    await page.getByTestId('placement-skip').click();
+    await expect(page.locator('.toast', { hasText: 'Bass clef notes are joining in!' })).toBeVisible();
+  });
+
+  test('a waiting clef is not a lock or a failure: nothing is greyed out for it, and nothing says "not open"', async ({ page }) => {
+    await seedTreble(page, ['C4', 'E4', 'D4']); // bass keeps waiting under Both
+    await page.goto('/?menu=new');
+    await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(game(page, 'name')).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(game(page, 'place')).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(page.locator('.nm-rows')).not.toContainText(/Not open in/);
+    await expect(page.locator('.nm-strip')).not.toContainText(/bass|fail/i);
+    await expect(page.locator('.nm-game--review .nm-game__note, .nm-game--fresh .nm-game__note')).not.toContainText(/bass/i);
+  });
+});
+
 test.describe('suggestions and Almost yours', () => {
   test('at most one review and one new game, an outline plus words, only on open games', async ({ page }) => {
     await seed(page, { silver: TREBLE, ago: 40 * DAY });

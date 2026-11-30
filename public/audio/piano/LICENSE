@@ -1,0 +1,16 @@
+Piano samples in this folder (*.mp3, manifest.json)
+
+Derived from "Salamander Grand Piano V3" (Yamaha C5) by Alexander Holm.
+Source:  https://archive.org/details/SalamanderGrandPianoV3  (Ogg Vorbis release)
+Licence: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+         https://creativecommons.org/licenses/by/3.0/
+         (stated by the author in the release README: "Licence: CC-by", and in the Internet Archive
+         record's license field)
+
+Changes made (as CC BY 3.0 requires us to say): one medium velocity layer (layer 8 of 16) was taken
+for A0 and every minor third from C1 to C8 (30 notes); each was mixed to mono, resampled to 44.1 kHz,
+trimmed to 3 seconds with a fade-out, level-normalized so all notes have the same loudness, and
+encoded as MP3. See scripts/build-piano-samples.sh in the repository for the exact steps.
+
+The rest of this repository's code is MIT licensed (see the top-level LICENSE). These sample files are
+NOT MIT: they are CC BY 3.0, so reuse them with the attribution above.

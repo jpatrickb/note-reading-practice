@@ -85,6 +85,11 @@ describe('the new menu clef switch', () => {
     for (const c of CLEF_CHOICES) expect(choiceOfClefs(clefsOfChoice(c))).toBe(c);
   });
 
+  it('follows the app default (Both, #137) until the switch is used', () => {
+    expect(choiceOfClefs(DEFAULT_SETTINGS.clefs)).toBe('both');
+    expect(loadMenuClef(memoryStore(), choiceOfClefs(loadSettings(memoryStore()).clefs))).toBe('both');
+  });
+
   it('uses the fallback until chosen, then remembers the choice under its own key', () => {
     const store = memoryStore();
     expect(loadMenuClef(store, 'treble')).toBe('treble');
@@ -114,7 +119,6 @@ describe('the new menu clef switch', () => {
     const after = loadSettings(store);
     expect(lanesFor(after, 'name')).toEqual(['bass']);
     expect(lanesFor(after, 'place')).toEqual(['treble', 'bass']);
-    expect(DEFAULT_SETTINGS.clefs).toEqual(['treble']); // the default is not this change's to move (#137)
   });
 
   it('says kindly when a game is not open in the chosen clef', () => {
