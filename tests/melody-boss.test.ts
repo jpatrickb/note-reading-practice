@@ -163,8 +163,18 @@ describe('canonical order (append-only)', () => {
   });
 
   it('lists every phrase exactly once (defineItemSet enforces it)', () => {
-    expect(new Set(CANONICAL_ORDER).size).toBe(ALL_PHRASES.length);
-    expect(MELODY_ITEMS.length).toBe(ALL_PHRASES.length);
+    expect(new Set(CANONICAL_ORDER).size).toBe(ALL_PHRASES.length + MELODY_SET.retired.length);
+    expect(MELODY_ITEMS.length).toBe(ALL_PHRASES.length + MELODY_SET.retired.length);
+  });
+
+  it('the straight stepwise starters are retired: never asked, but they keep their index', () => {
+    expect(MELODY_SET.retired.map((i) => i.id)).toEqual(['melody:treble:E4-F4-G4-A4', 'melody:bass:D3-E3-F3-G3']);
+    for (const r of MELODY_SET.retired) {
+      expect(CANONICAL_ORDER.indexOf(r.id)).toBe(r.clef === 'treble' ? 0 : 36);
+      expect(MELODY_SET.groups[r.clef]!.some((i) => i.id === r.id)).toBe(false);
+    }
+    expect(MELODY_SET.groups.treble!.slice(0, 5).map((i) => i.id)).toContain('melody:treble:E4-F4-A4-G4');
+    expect(MELODY_SET.groups.bass!.slice(0, 5).map((i) => i.id)).toContain('melody:bass:D3-E3-G3-F3');
   });
 });
 
@@ -232,7 +242,7 @@ describe('availability (the Name It gate)', () => {
 
 // ───────────────────────────── judging ─────────────────────────────
 
-describe('judging a played phrase: right means no "?" and at most floor(n / 6) slips', () => {
+describe('judging a played phrase: right means no "?" and at most one slip from 5 notes up', () => {
   const item = melodyItem('melody:treble:E4-F4-G4-A4');
   const long = melodyItem('melody:treble:C5-B4-A4-G4-F4-E4-D4-C4'); // 8 notes
   const right: NoteResult = { mark: 'right' };
@@ -246,8 +256,8 @@ describe('judging a played phrase: right means no "?" and at most floor(n / 6) s
     expect(grade(item, [right, right, right, right])).toBe('correct');
   });
 
-  it('allows no slip in 3-5 note phrases and one slip in 6-8 note phrases', () => {
-    expect([3, 4, 5, 6, 7, 8].map(allowedMisses)).toEqual([0, 0, 0, 1, 1, 1]);
+  it('allows no slip in 3-4 note phrases and one slip in 5-8 note phrases', () => {
+    expect([3, 4, 5, 6, 7, 8].map(allowedMisses)).toEqual([0, 0, 1, 1, 1, 1]);
     expect(grade(item, [right, right, right, wrong('B4')])).toBe('wrong');
     expect(grade(item, [wrong('D4'), right, right, right])).toBe('wrong');
     expect(submission(item, [right, wrong('G4'), right, right])).toBe('E4 G4 G4 A4');

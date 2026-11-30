@@ -3,6 +3,7 @@
 // TAGS ARE PERMANENT: a tag is written into every progress code, so never reuse, renumber or remove
 // one. A new mode appends one line with the next unused tag (see codec.ts for the v3 format).
 
+import { melodyEngine } from './melodyBoss';
 import { type Engine, nameEngine } from './engine';
 import { letterEngine } from './letters';
 import { keyToStaffEngine } from './keyToStaff';
@@ -35,6 +36,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'snow', tag: 9, engine: snowEngine },
   { id: 'echo', tag: 10, engine: echoEngine },
   { id: 'keysig', tag: 11, engine: keySigEngine },
+  { id: 'melody', tag: 12, engine: melodyEngine },
 ];
 
 /** A registered mode by id; throws on an unknown id (for a mode file looking up its own entry). */
