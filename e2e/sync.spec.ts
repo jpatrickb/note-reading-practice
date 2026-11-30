@@ -311,6 +311,37 @@ test.describe('optional sync', () => {
     await context.close();
   });
 
+  test('sync leaves settings (songsSeen, songsClean) and every other storage key alone', async ({ browser }) => {
+    const api = newApi();
+    const a = await device(browser, api, { name: true });
+    await a.page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('nrp:v1:settings') ?? '{}');
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ ...s, songsSeen: ['song-a', 'song-b'], songsClean: ['song-a'] }));
+      localStorage.setItem('nrp:v1:compose-draft', 'untouched');
+    });
+    const snapshot = () =>
+      a.page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((k) => !/^nrp:v1:(state|sync)/.test(k) && k !== 'nrp:test:seeded').sort().map((k) => [k, localStorage.getItem(k)])));
+    const before = await snapshot();
+    expect(before['nrp:v1:settings']).toContain('songsClean');
+    await openSave(a.page);
+    await a.page.getByTestId('sync-on').click();
+    await expect(a.page.getByTestId('sync-status')).toContainText('Synced');
+    const b = await device(browser, api, { letters: true });
+    const code = (await a.page.getByTestId('sync-code').textContent())!;
+    await openSave(b.page);
+    await b.page.getByTestId('sync-have').click();
+    await b.page.getByTestId('sync-code-input').fill(code);
+    await b.page.getByTestId('sync-join').click();
+    await expect(b.page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await a.page.getByTestId('sync-now').click();
+    await expect(a.page.getByTestId('sync-status')).toContainText('Synced');
+    expect(await snapshot()).toEqual(before);
+    // Nothing of settings reaches the server: only a progress code is stored.
+    expect(Object.keys(JSON.parse(api.requests.find((r) => r.method === 'PUT')!.body!)).sort()).toEqual(['baseVersion', 'progress']);
+    await a.context.close();
+    await b.context.close();
+  });
+
   test('the confirm screen warns to use only this same child’s other device, and the QR codes are labelled', async ({ browser }) => {
     const api = newApi();
     const a = await device(browser, api, { name: true });

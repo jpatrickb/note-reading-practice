@@ -32,6 +32,7 @@ import { renderPlacementOffer, renderPlacementResult } from './placementScreens'
 import { modeById, registeredModes } from './modes';
 import type { PlayHost, PlayShell } from './playShell';
 import { renderJoinScreen, renderSyncCard } from './syncCard';
+import { recordClean } from '../core/songPlay';
 import { newlyUnlocked, SONGS, type Song, songUnlocked } from '../core/songs';
 import { type SongScreen, renderSongLibrary, renderSongScreen } from './songs';
 import { renderThemePicker } from './themePicker';
@@ -126,7 +127,7 @@ export class App {
 
   /** Sync never swaps progress under a game, a placement round or a screen that is mid-decision. */
   private canSync(): boolean {
-    return !['play', 'offer', 'placed', 'import', 'join', 'song'].includes(this.root.dataset.screen ?? '');
+    return !['play', 'offer', 'placed', 'import', 'join', 'song', 'compose'].includes(this.root.dataset.screen ?? '');
   }
 
   private syncMessage(outcome: SyncOutcome | { kind: 'started' }): string | null {
@@ -450,7 +451,16 @@ export class App {
   }
 
   private renderSong(): HTMLElement {
-    const screen = renderSongScreen({ song: this.song!.song, synth: this.synth, onBack: () => this.go('songs'), muteButton: () => this.muteButton() });
+    const screen = renderSongScreen({ song: this.song!.song, synth: this.synth, onBack: () => this.go('songs'),
+      muteButton: () => this.muteButton(),
+      // Only a remembered clean play (per device, in Settings): no engine, medal or goal is touched (D10-D14).
+      onClean: (id) => {
+        const r = recordClean(this.settings.songsClean, id);
+        this.settings.songsClean = r.played;
+        saveSettings(localStorage, this.settings);
+        return r.first;
+      },
+    });
     this.song!.screen = screen;
     return screen.el;
   }
