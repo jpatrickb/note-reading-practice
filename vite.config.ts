@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -5,6 +6,21 @@ import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { themeBootScript } from './src/ui/themeBootScript.ts';
 import { buildServiceWorker, precacheList } from './src/pwa/precache.ts';
+
+/**
+ * When this code was committed (epoch ms), the anchor for which server dates sync believes. A commit date
+ * survives a wrong clock on the machine that builds (CI, deploy), and `git log -1` works in a shallow
+ * checkout (the HEAD commit is always there). Falls back to the build's own time when there is no git.
+ */
+function commitTime(): number {
+  try {
+    const secs = Number(execFileSync('git', ['log', '-1', '--format=%ct'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    if (Number.isFinite(secs) && secs > 1_600_000_000) return secs * 1000;
+  } catch {
+    // No git, or not a checkout.
+  }
+  return Date.now();
+}
 
 /** All files under `dir`, as paths relative to it. */
 function walk(dir: string, root = dir): string[] {
@@ -47,8 +63,8 @@ function themeBoot(): Plugin {
 
 export default defineConfig({
   base: './',
-  // The build's time: sync trusts a server date only if it is not before this (and not 5 years after).
-  define: { __BUILD_TIME__: JSON.stringify(Date.now()) },
+  // The commit date (else build time): sync trusts a server date only from 30 days before it to 5 years after.
+  define: { __BUILD_TIME__: JSON.stringify(commitTime()) },
   plugins: [themeBoot(), serviceWorker()],
   server: { allowedHosts: ['.trycloudflare.com'] },
   test: {

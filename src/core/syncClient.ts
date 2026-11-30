@@ -90,7 +90,7 @@ export interface SyncDeps {
   maxRounds?: number;
   /** Give up on a request that takes this long (default 15 s). */
   timeoutMs?: number;
-  /** Epoch ms of this build (default: injected at build time). A server date earlier than this is not believed. */
+  /** Epoch ms of this build's commit (default: injected at build time). A server date more than 30 days before it, or 5 years after it, is not believed. */
   buildTime?: number;
   /** Called with this device's progress just before a sync merge replaces it (keep one rolling copy: see `backupProfile`). */
   backup?(profile: Profile): void;
@@ -172,8 +172,10 @@ async function call(code: string | null, deps: SyncDeps, init: { method: 'GET' }
 // wrong server date would damage everyone's dates. It is believed only when it is plausible and, if it
 // disagrees with this device's clock, a second response agrees. Otherwise the round is dropped whole.
 
-/** A server date may be at most this far past the build (the app is not run for longer on one build). */
+/** A server date may be at most this far past the commit date (the app is not run for longer on one build). */
 export const MAX_BUILD_AGE_MS = 5 * 365.25 * 86_400_000;
+/** ...and at most this far before it: the commit date is a floor with room for a build from an older commit or a wrong clock. */
+export const BUILD_SLACK_MS = 30 * 86_400_000;
 /** Up to this far from the local clock, the server's date is believed as it is. */
 export const CLOCK_DISAGREE_MS = 24 * 3_600_000;
 /** Past that, a second response must agree within this. */
@@ -182,10 +184,10 @@ const RECORD_SLACK_MS = 5 * 60_000;
 
 const BUILD = typeof __BUILD_TIME__ === 'number' ? __BUILD_TIME__ : 0;
 
-/** Is this date one a real server could be sending: after the build, not 5 years past it, and not before the record it just served. */
+/** Is this date one a real server could be sending: within 30 days before the commit date and 5 years after it, and not before the record it just served. */
 export function plausibleServerDate(date: number | null, buildTime: number, updatedAt?: number): date is number {
   if (date === null || !Number.isFinite(date)) return false;
-  if (date < buildTime || date > buildTime + MAX_BUILD_AGE_MS) return false;
+  if (date < buildTime - BUILD_SLACK_MS || date > buildTime + MAX_BUILD_AGE_MS) return false;
   return updatedAt === undefined || !Number.isFinite(updatedAt) || date >= updatedAt - RECORD_SLACK_MS;
 }
 

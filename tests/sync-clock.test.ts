@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Profile, decodeProfile, decodeProfileSections, encodeProfile, mergeImport } from '../src/core/codec';
 import { CORE_MODES } from '../src/core/modes';
-import { BACKUP_KEY, MAX_BUILD_AGE_MS, type SyncDeps, backupProfile, plausibleServerDate, startSync, syncRound } from '../src/core/syncClient';
+import { BACKUP_KEY, BUILD_SLACK_MS, MAX_BUILD_AGE_MS, type SyncDeps, backupProfile, plausibleServerDate, startSync, syncRound } from '../src/core/syncClient';
 import { BUILD_TIME, type FakeServer, fakeServer, storeProfile } from './syncFake';
 import { DAY, HOUR, T0 } from './helpers';
 
@@ -52,8 +52,9 @@ const httpDate = (ms: number) => new Date(ms).toUTCString();
 
 const BAD_DATES: [string, string | null][] = [
   ['the epoch (0)', httpDate(0)],
+  ['60 days before the commit date', httpDate(BUILD_TIME - 60 * DAY)],
   ['2001', httpDate(Date.UTC(2001, 8, 9))],
-  ['the build plus 6 years', httpDate(BUILD_TIME + 6 * 365.25 * DAY)],
+  ['the commit date plus 6 years', httpDate(BUILD_TIME + 6 * 365.25 * DAY)],
   ['2099', httpDate(Date.UTC(2099, 0, 1))],
   ['garbage', 'not a date'],
   ['an empty value', ''],
@@ -176,9 +177,10 @@ describe('a server date that cannot be believed drops the whole round', () => {
 });
 
 describe('plausibleServerDate', () => {
-  it('needs a date after the build, within 5 years of it, and not before the record it served', () => {
+  it('needs a date from 30 days before the commit date to 5 years after it, and not before the record it served', () => {
     expect(plausibleServerDate(BUILD_TIME, BUILD_TIME)).toBe(true);
-    expect(plausibleServerDate(BUILD_TIME - 1, BUILD_TIME)).toBe(false);
+    expect(plausibleServerDate(BUILD_TIME - BUILD_SLACK_MS, BUILD_TIME)).toBe(true); // a build from a slightly older commit
+    expect(plausibleServerDate(BUILD_TIME - BUILD_SLACK_MS - 1, BUILD_TIME)).toBe(false);
     expect(plausibleServerDate(BUILD_TIME + MAX_BUILD_AGE_MS, BUILD_TIME)).toBe(true);
     expect(plausibleServerDate(BUILD_TIME + MAX_BUILD_AGE_MS + 1, BUILD_TIME)).toBe(false);
     expect(plausibleServerDate(T0, BUILD_TIME, T0 + 4 * 60_000)).toBe(true);
