@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Snowman Chords: spell a triad on the pad, build one on the staff by touch, and a wrong build reveals the answer.
 
@@ -50,7 +51,7 @@ test('spell a snowman: two letters, then the chord and a drawn snowman (no sound
 
 test('a right spelling stays on screen while the broken chord is still sounding, then moves on', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'wall-clock timing; slow CI WebKit cannot hold a 0.3 s margin (unit tests cover the logic)');
-  test.setTimeout(60_000);
+  test.setTimeout(budget(60_000));
   await start(page);
   let q = await question(page);
   for (let i = 0; i < 20 && q.lane !== 'spell'; i++) {
@@ -86,7 +87,7 @@ async function untilBuild(page: Page, after?: string): Promise<{ id: string; lan
 }
 
 test('build a snowman by touch; a wrong build shows the right notes beside it and waits', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await start(page);
   const tap = (pos: number) => page.locator(`.staff-input .staff-input__hit[data-pos="${pos}"]`).click();
   const q = await untilBuild(page);

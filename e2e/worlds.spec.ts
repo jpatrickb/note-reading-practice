@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Illustrated worlds + game feel, and the learning-science guardrails that keep them in check:
 // calm mode, reduced motion, reward size following real progress, wrong < right, and nothing moving
@@ -239,7 +240,7 @@ test('a wrong answer gets a smaller, gentler reaction than a correct one', async
 });
 
 test('new silver mastery gets the big celebration: confetti, a flying key and a cheer', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await seed(page, { theme: 'space' });
   await page.goto('/');
   await page.getByRole('button', { name: /Start/ }).click();
@@ -265,7 +266,7 @@ test('new silver mastery gets the big celebration: confetti, a flying key and a 
 });
 
 test('nothing moves over or behind the staff while a question is up (every theme)', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   for (const theme of THEMES) {
     await page.goto('/');
     await page.evaluate((t) => localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true, theme: t })), theme);
@@ -286,7 +287,7 @@ test('nothing moves over or behind the staff while a question is up (every theme
 });
 
 test('the summary celebrates, and the journey reaches its goal', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await seed(page, { theme: 'forest' });
   await page.goto('/');
   await page.getByRole('button', { name: /Start/ }).click();
