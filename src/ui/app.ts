@@ -1,4 +1,5 @@
 import { Synth } from '../audio/synth';
+import { installUnlock } from '../audio/unlock';
 import { type DecodedCode, type Profile, ProgressCodeError, decodeProfileSections, encodeProfile, mergeImport } from '../core/codec';
 import { type MasteryEvent, WEEKLY_GOAL, daysThisWeek, isDusty, level, recall, stripStyle } from '../core/engine';
 import { codeFromHash, codeFromPasted, scannableQr, syncCodeFromHash } from '../core/progress-qr';
@@ -73,7 +74,7 @@ export class App {
     this.debug = new URLSearchParams(location.search).has('debug');
     this.modes = registeredModes(this.debug);
     document.addEventListener('keydown', (e) => this.onKey(e));
-    document.addEventListener('pointerdown', () => this.synth.unlock(), { capture: true });
+    installUnlock(this.synth);
     void requestPersistence();
     this.syncDeps = {
       fetch: (input, init) => fetch(input, init),
