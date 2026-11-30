@@ -227,7 +227,8 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
         box = null;
       }
       if (!box || !box.width) return;
-      const w = Math.max(box.width + 12, 26);
+      const scale = svg.getBoundingClientRect().width / Number(svg.viewBox.baseVal.width) || 1;
+      const w = Math.max(box.width + 12, 44 / scale);
       const cx = box.x + box.width / 2;
       g.prepend(svgEl('rect', { x: cx - w / 2, y: -10, width: w, height: Number(svg.viewBox.baseVal.height) + Math.abs(svg.viewBox.baseVal.y) + 10, fill: 'transparent', class: 'staff-seq__hit', 'pointer-events': 'all' }));
       if (pieces[i]?.tie && groups[i + 1]) {

@@ -22,3 +22,15 @@
 .compose .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .compose__empty { max-width: 40rem; }
 @media (max-width: 700px) { .compose__work { grid-template-columns: 1fr; } .compose__label { min-width: 0; } }
+
+/* Compact enough to fit a 1280x720 screen without scrolling: the tune staff has a fixed height. */
+.compose__song .staff--seq { height: clamp(130px, 28dvh, 230px); width: auto; min-width: 0; max-width: none; display: block; margin: 0 auto; }
+.compose__song { padding: 2px 12px; min-height: 0; }
+.compose { gap: 6px; }
+.compose__tools { gap: 6px; padding: 8px 12px; }
+.compose__actions { gap: 6px; }
+.compose__actions .secondary, .compose__actions .primary { padding: 6px 12px; font-size: 0.95rem; }
+.compose__actions .seg { padding: 0 12px; }
+.compose__hint { font-size: 0.95rem; }
+.compose__input .staff-input { padding: 4px 8px; }
+.compose__input .staff-input__slider > .staff-input__svg { max-height: max(30dvh, 190px); }
