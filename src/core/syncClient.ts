@@ -29,6 +29,10 @@ export interface SyncSettings {
   code: string;
   /** Epoch ms of the last completed round; absent until the first one. */
   lastSyncedAt?: number;
+  /** No request may be sent before this (epoch ms): the server's Retry-After or our own backoff. Shared by every tab. */
+  nextAllowedAt?: number;
+  /** Rounds in a row that failed, so a backoff keeps growing across reloads. */
+  failures?: number;
 }
 
 export function loadSync(store: KeyValueStore): SyncSettings | null {
@@ -36,7 +40,12 @@ export function loadSync(store: KeyValueStore): SyncSettings | null {
     const raw = store.getItem(SYNC_KEY);
     const v = raw ? (JSON.parse(raw) as Partial<SyncSettings>) : null;
     if (!v || typeof v.code !== 'string' || v.code.length === 0) return null;
-    return { code: v.code, ...(typeof v.lastSyncedAt === 'number' ? { lastSyncedAt: v.lastSyncedAt } : {}) };
+    return {
+      code: v.code,
+      ...(typeof v.lastSyncedAt === 'number' ? { lastSyncedAt: v.lastSyncedAt } : {}),
+      ...(typeof v.nextAllowedAt === 'number' ? { nextAllowedAt: v.nextAllowedAt } : {}),
+      ...(typeof v.failures === 'number' ? { failures: v.failures } : {}),
+    };
   } catch {
     return null;
   }

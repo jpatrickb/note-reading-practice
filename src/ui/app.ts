@@ -582,6 +582,7 @@ export class App {
         { class: 'card' },
         h('h2', {}, 'Move your progress to another device'),
         h('p', { class: 'muted' }, 'Your progress is saved on this device. To continue on another one, scan the picture code with its camera, or copy the code below.'),
+        h('p', { class: 'qr-label', 'data-testid': 'progress-qr-label' }, 'Progress code (a one-time copy of your progress)'),
         qrHost,
         h('textarea', { class: 'code-output', readonly: true, rows: 3, 'aria-label': 'Your progress code', 'data-testid': 'progress-code', value: code }),
         h(

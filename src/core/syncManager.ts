@@ -3,7 +3,7 @@
 // retried later with a growing wait (and at least the server's Retry-After). Nothing here blocks
 // play: callers fire `request()` and forget it.
 
-import { type SyncDeps, type SyncOutcome, clearSync, loadSync, retryDelayMs, saveSync, syncRound } from './syncClient';
+import { type SyncDeps, type SyncOutcome, type SyncSettings, clearSync, loadSync, retryDelayMs, saveSync, syncRound } from './syncClient';
 import type { KeyValueStore } from './storage';
 
 export type SyncStatus =
@@ -13,7 +13,7 @@ export type SyncStatus =
   | { state: 'syncing' }
   | { state: 'synced'; at: number }
   /** The last round didn't finish (offline, server busy, ...); another is scheduled. `at` is the last good one. */
-  | { state: 'waiting'; why: 'offline' | 'busy' | 'problem'; at?: number };
+  | { state: 'waiting'; why: 'offline' | 'busy' | 'problem'; at?: number; /** No request before this (epoch ms). */ retryAt?: number };
 
 /** "just now", "5 minutes ago", "2 hours ago", "3 days ago". */
 export function ago(then: number, now: number): string {
@@ -36,10 +36,11 @@ export function describeStatus(s: SyncStatus, now: number): string {
       return 'Syncing…';
     case 'synced':
       return `Synced ✓ ${ago(s.at, now)}`;
-    case 'waiting':
-      return s.why === 'offline'
-        ? 'Offline. Your progress is safe on this device, and it will sync when you are back online.'
-        : 'Couldn’t sync right now. Your progress is safe on this device. It will try again soon.';
+    case 'waiting': {
+      if (s.why === 'offline') return 'Offline. Your progress is safe on this device, and it will sync when you are back online.';
+      const mins = s.retryAt && s.retryAt > now ? Math.ceil((s.retryAt - now) / 60_000) : 0;
+      return `Couldn’t sync right now. Your progress is safe on this device. ${mins > 0 ? `Try again in ${mins} minute${mins === 1 ? '' : 's'}.` : 'It will try again soon.'}`;
+    }
   }
 }
 
@@ -67,6 +68,9 @@ const realTimers: Timers = {
   clear: (h) => globalThis.clearTimeout(h as number),
 };
 
+/** A plain reload does not pull again when a round finished this recently. */
+export const RECENT_SYNC_MS = 5 * 60_000;
+
 export class SyncManager {
   private status_: SyncStatus;
   private listeners = new Set<(s: SyncStatus) => void>();
@@ -74,13 +78,19 @@ export class SyncManager {
   private running = false;
   /** A round was asked for while one ran, or during a game. */
   private pending = false;
-  private failures = 0;
   private readonly timers: Timers;
 
   constructor(private readonly o: SyncManagerOptions) {
     this.timers = o.timers ?? realTimers;
     const saved = loadSync(o.store);
-    this.status_ = !saved ? { state: 'off' } : saved.lastSyncedAt ? { state: 'synced', at: saved.lastSyncedAt } : { state: 'idle' };
+    const wait = saved ? this.waitMs(saved) : 0;
+    this.status_ = !saved
+      ? { state: 'off' }
+      : wait > 0
+        ? { state: 'waiting', why: 'busy', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt }
+        : saved.lastSyncedAt
+          ? { state: 'synced', at: saved.lastSyncedAt }
+          : { state: 'idle' };
   }
 
   get status(): SyncStatus {
@@ -102,10 +112,14 @@ export class SyncManager {
     for (const fn of this.listeners) fn(s);
   }
 
+  /** Milliseconds until a request is allowed. Read fresh from storage each time, so tabs share one backoff. */
+  private waitMs(saved: SyncSettings): number {
+    return Math.max(0, (saved.nextAllowedAt ?? 0) - this.o.deps.now());
+  }
+
   /** Remember a code that already works (just created, or just joined) and mark it synced now. */
   enable(code: string): void {
     this.cancel();
-    this.failures = 0;
     const at = this.o.deps.now();
     saveSync(this.o.store, { code, lastSyncedAt: at });
     this.set({ state: 'synced', at });
@@ -115,7 +129,6 @@ export class SyncManager {
   disable(): void {
     this.cancel();
     this.pending = false;
-    this.failures = 0;
     clearSync(this.o.store);
     this.set({ state: 'off' });
   }
@@ -125,18 +138,30 @@ export class SyncManager {
     this.timer = null;
   }
 
-  /** Ask for a round. Quick requests collapse into one; 'manual' runs now. Safe to call anytime. */
+  /**
+   * Ask for a round. Quick requests collapse into one. Every request first checks the shared backoff
+   * (a 429's Retry-After, or the wait after a failure): nothing is sent before it ends, from any tab.
+   * 'manual' (Sync now) sends now if allowed, and otherwise says when to try again.
+   */
   request(reason: SyncReason): void {
-    if (!this.code) return;
+    const saved = loadSync(this.o.store);
+    if (!saved) return;
+    const wait = this.waitMs(saved);
     if (reason === 'manual') {
+      if (wait > 0) {
+        this.set({ state: 'waiting', why: 'busy', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt });
+        return;
+      }
       this.cancel();
       void this.run();
       return;
     }
+    // A plain reload does not pull again right after a good round.
+    if (reason === 'start' && saved.lastSyncedAt !== undefined && this.o.deps.now() - saved.lastSyncedAt < RECENT_SYNC_MS) return;
     this.pending = true;
-    // A retry that is already waiting keeps its (longer) delay, unless the network just came back.
+    // A retry that is already waiting keeps its time, unless the network just came back.
     if (this.timer !== null && reason !== 'online') return;
-    this.schedule(reason === 'online' ? 0 : (this.o.debounceMs ?? 1500));
+    this.schedule(Math.max(wait, reason === 'online' ? 0 : (this.o.debounceMs ?? 1500)));
   }
 
   /** The game ended (or a screen that is not a game opened): run what was waiting for it. */
@@ -159,6 +184,14 @@ export class SyncManager {
       this.pending = true; // resume() picks it up
       return;
     }
+    // Another tab may have been told to wait since this was scheduled.
+    const wait = this.waitMs(saved);
+    if (wait > 0) {
+      this.pending = true;
+      this.set({ state: 'waiting', why: 'busy', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt });
+      this.schedule(wait);
+      return;
+    }
     this.running = true;
     this.pending = false;
     const before = this.status_;
@@ -178,48 +211,40 @@ export class SyncManager {
 
   private finish(outcome: SyncOutcome, before: SyncStatus): void {
     const lastAt = before.state === 'synced' ? before.at : before.state === 'waiting' ? before.at : undefined;
+    const now = this.o.deps.now();
+    const saved = loadSync(this.o.store)!;
+    const fail = (why: 'offline' | 'busy' | 'problem', min: number, extraWait = 0): void => {
+      const failures = Math.max((saved.failures ?? 0) + 1, min);
+      const wait = Math.max(extraWait, retryDelayMs(failures));
+      saveSync(this.o.store, { ...saved, nextAllowedAt: now + wait, failures });
+      this.set({ state: 'waiting', why, at: lastAt, retryAt: now + wait });
+      this.pending = true;
+      this.schedule(wait);
+    };
     switch (outcome.kind) {
       case 'synced': {
-        this.failures = 0;
-        const at = this.o.deps.now();
-        saveSync(this.o.store, { code: this.code!, lastSyncedAt: at });
-        this.set({ state: 'synced', at });
+        saveSync(this.o.store, { code: saved.code, lastSyncedAt: now });
+        this.set({ state: 'synced', at: now });
         if (outcome.changed) this.o.onChanged?.();
         if (this.pending) this.schedule(this.o.debounceMs ?? 1500);
         return;
       }
       case 'deferred':
-        // Progress changed under the round, or a game started: nothing was lost; go again once it is quiet.
+        // Progress changed under the round, or a game started: nothing was lost and nothing failed; go again once it is quiet.
         this.set({ state: 'waiting', why: 'busy', at: lastAt });
         this.pending = true;
         if (this.o.canSync()) this.schedule(this.o.debounceMs ?? 1500);
         return;
       case 'limited':
-        this.failures++;
-        this.set({ state: 'waiting', why: 'busy', at: lastAt });
-        this.retryIn(Math.max(outcome.retryAfterMs, retryDelayMs(this.failures)));
-        return;
+        return fail('busy', 1, outcome.retryAfterMs);
       case 'offline':
-        this.failures++;
-        this.set({ state: 'waiting', why: 'offline', at: lastAt });
-        this.retryIn(retryDelayMs(this.failures));
-        return;
+        return fail('offline', 1);
       case 'unavailable':
       case 'busy':
-        this.failures++;
-        this.set({ state: 'waiting', why: 'busy', at: lastAt });
-        this.retryIn(retryDelayMs(this.failures));
-        return;
+        return fail('busy', 1);
       default:
         // not_found / failed: retrying soon won't help; try again only at the longest wait.
-        this.failures = Math.max(this.failures + 1, 6);
-        this.set({ state: 'waiting', why: 'problem', at: lastAt });
-        this.retryIn(retryDelayMs(this.failures));
+        return fail('problem', 6);
     }
-  }
-
-  private retryIn(ms: number): void {
-    this.pending = true;
-    this.schedule(ms);
   }
 }

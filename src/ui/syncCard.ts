@@ -41,6 +41,7 @@ export function renderSyncCard(o: SyncCardOptions): HTMLElement {
       class: 'sync-input',
       type: 'text',
       'aria-label': 'Sync code',
+      id: 'sync-code-input',
       'data-testid': 'sync-code-input',
       placeholder: 'plum-tiger-river-kite-42',
       autocomplete: 'off',
@@ -73,7 +74,7 @@ export function renderSyncCard(o: SyncCardOptions): HTMLElement {
         h(
           'div',
           { class: 'sync-join' },
-          h('label', { class: 'muted', for: 'sync-code-input' }, 'Type the code from your other device:'),
+          h('label', { class: 'muted', for: 'sync-code-input' }, 'Type the code from this same child’s other device. Joining combines both progress records and can’t be undone.'),
           input,
           h(
             'button',
@@ -97,7 +98,7 @@ export function renderSyncCard(o: SyncCardOptions): HTMLElement {
 
   const on = (code: string, status: SyncStatus): (Node | false)[] => {
     const qr = syncQr(o.appUrl, code);
-    const qrHost = h('div', { class: 'sync-qr', 'data-testid': 'sync-qr', role: 'img', 'aria-label': 'QR code for joining sync on another device' });
+    const qrHost = h('div', { class: 'sync-qr', 'data-testid': 'sync-qr', role: 'img', 'aria-label': 'Sync code QR code: scan on this child’s other device' });
     qrHost.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
     return [
       h('p', { class: 'sync-status', 'data-testid': 'sync-status', 'data-state': status.state, role: 'status' }, describeStatus(status, o.now())),
@@ -110,7 +111,8 @@ export function renderSyncCard(o: SyncCardOptions): HTMLElement {
         h('button', { class: 'secondary', 'data-testid': 'sync-now', disabled: status.state === 'syncing' || null, onClick: () => o.manager.request('manual') }, 'Sync now'),
       ),
       h('p', { class: 'muted' }, 'Keep it secret, like a password: anyone who has this code can see and change this progress. Give it to your teacher if they ask.'),
-      h('p', { class: 'muted' }, 'On your other device, tap “I have a sync code” and type it, or scan this picture with its camera.'),
+      h('p', { class: 'muted' }, 'On this child’s other device, tap “I have a sync code” and type it, or scan this picture with its camera.'),
+      h('p', { class: 'qr-label', 'data-testid': 'sync-qr-label' }, 'Sync code: scan on this child’s other device'),
       qrHost,
       !stopping
         ? h('button', { class: 'secondary', 'data-testid': 'sync-stop', onClick: () => ((stopping = true), paint()) }, 'Stop syncing on this device')
@@ -191,7 +193,7 @@ export function renderJoinScreen(o: {
     h(
       'section',
       { class: 'card' },
-      h('p', {}, 'This link joins a sync code. Your progress here is combined with the progress saved under that code, and nothing is lost: the best level for each note is kept on both.'),
+      h('p', { 'data-testid': 'join-warning' }, h('strong', {}, 'Only use a code from this same child’s other device.'), ' Joining combines both progress records and can’t be undone.'),
       h('p', { class: 'sync-code', 'data-testid': 'join-code' }, o.code),
       o.switching && h('p', { class: 'warn' }, 'This device is already syncing with a different code. Joining switches it to this one.'),
       h('div', { class: 'row' }, go, h('button', { class: 'secondary', onClick: o.cancel }, 'Cancel')),

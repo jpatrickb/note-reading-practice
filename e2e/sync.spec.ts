@@ -262,18 +262,70 @@ test.describe('optional sync', () => {
     await context.close();
   });
 
-  test('a session end syncs, once, and never during the game', async ({ browser }) => {
+  test('a launch pulls once, but a plain reload soon after a good sync does not', async ({ browser }) => {
     const api = newApi();
     const { page, context } = await device(browser, api, { name: true });
     await openSave(page);
     await page.getByTestId('sync-on').click();
     await expect(page.getByTestId('sync-status')).toContainText('Synced');
-    await page.getByRole('button', { name: 'Back' }).click();
-    // A launch on a device that already syncs pulls at the start.
     api.requests.length = 0;
+    await page.reload();
+    await page.waitForTimeout(2500);
+    expect(api.requests).toHaveLength(0); // synced a moment ago
+    // An hour later (the last good sync is old), a launch pulls once.
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('nrp:v1:sync')!);
+      localStorage.setItem('nrp:v1:sync', JSON.stringify({ ...s, lastSyncedAt: Date.now() - 3_600_000 }));
+    });
     await page.reload();
     await expect.poll(() => api.requests.filter((r) => r.method === 'GET').length).toBe(1);
     expect(api.requests.every((r) => r.url.endsWith('/api/sync'))).toBe(true);
     await context.close();
+  });
+
+  test('a 429 with Retry-After 1800 stops every trigger, across reloads and Sync now', async ({ browser }) => {
+    const api = newApi();
+    const { page, context } = await device(browser, api, { name: true });
+    await openSave(page);
+    await page.getByTestId('sync-on').click();
+    await expect(page.getByTestId('sync-status')).toContainText('Synced');
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('nrp:v1:sync')!);
+      localStorage.setItem('nrp:v1:sync', JSON.stringify({ ...s, lastSyncedAt: Date.now() - 3_600_000 }));
+    });
+    api.failNext = { status: 429, headers: { 'retry-after': '1800' }, times: 100 };
+    await page.getByTestId('sync-now').click();
+    await expect(page.getByTestId('sync-status')).toContainText('safe on this device');
+    const sent = api.requests.length;
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('nrp:v1:sync')!).nextAllowedAt)).toBeGreaterThan(Date.now() + 25 * 60_000);
+    for (let i = 0; i < 3; i++) {
+      await page.reload();
+      await page.waitForTimeout(2200); // longer than the start debounce
+    }
+    await openSave(page);
+    await page.getByTestId('sync-now').click(); // says when, does not send
+    await expect(page.getByTestId('sync-status')).toContainText('Try again in');
+    await page.waitForTimeout(500);
+    expect(api.requests.length).toBe(sent); // not one more request
+    await context.close();
+  });
+
+  test('the confirm screen warns to use only this same child’s other device, and the QR codes are labelled', async ({ browser }) => {
+    const api = newApi();
+    const a = await device(browser, api, { name: true });
+    await openSave(a.page);
+    await a.page.getByTestId('sync-on').click();
+    await expect(a.page.getByTestId('sync-qr-label')).toContainText('Sync code: scan on this child’s other device');
+    await expect(a.page.getByTestId('progress-qr-label')).toContainText('Progress code');
+    const code = (await a.page.getByTestId('sync-code').textContent())!;
+    const b = await device(browser, api, {});
+    await b.page.goto('about:blank');
+    b.page = await b.context.newPage();
+    await b.page.goto(`/#sync=${code}`);
+    await expect(b.page.getByTestId('join-warning')).toContainText('Only use a code from this same child’s other device');
+    await expect(b.page.getByTestId('join-warning')).toContainText('can’t be undone');
+    await expect(b.page.locator('body')).not.toContainText('nothing is lost');
+    await a.context.close();
+    await b.context.close();
   });
 });

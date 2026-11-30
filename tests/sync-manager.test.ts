@@ -31,6 +31,9 @@ function fakeTimers() {
   };
   return {
     timers,
+    get elapsed() {
+      return now;
+    },
     get waiting() {
       return [...pending.values()].map((p) => p.at - now).sort((a, b) => a - b);
     },
@@ -58,7 +61,7 @@ function setup(over: { canSync?: () => boolean; server?: FakeServer } = {}) {
   let changed = 0;
   const m = new SyncManager({
     store,
-    deps: { fetch: server.fetch, now: () => T0, getProfile: () => profile, applyProfile: () => void 0 },
+    deps: { fetch: server.fetch, now: () => T0 + clock.elapsed, getProfile: () => profile, applyProfile: () => void 0 },
     canSync: over.canSync ?? (() => !playing),
     onChanged: () => changed++,
     timers: clock.timers,
@@ -80,7 +83,7 @@ describe('SyncManager', () => {
     const t = setup();
     expect(t.m.status).toEqual({ state: 'off' });
     expect(t.m.code).toBeNull();
-    t.request('start');
+    t.request('session-end');
     t.request('manual');
     await t.clock.advance(60_000);
     expect(t.server.log).toHaveLength(0);
@@ -97,15 +100,68 @@ describe('SyncManager', () => {
   it('a new manager picks the code up from storage (the next launch)', () => {
     const t = setup();
     t.m.enable(CODE);
-    const again = new SyncManager({ store: t.store, deps: {} as never, canSync: () => true, timers: t.clock.timers });
+    const again = new SyncManager({ store: t.store, deps: { now: () => T0 } as never, canSync: () => true, timers: t.clock.timers });
     expect(again.code).toBe(CODE);
     expect(again.status.state).toBe('synced');
+  });
+
+  it('a plain reload does not pull again right after a good round, but does after five minutes', async () => {
+    const t = setup();
+    t.m.enable(CODE);
+    t.request('start');
+    await t.clock.advance(5000);
+    expect(t.server.log).toHaveLength(0);
+    await t.clock.advance(5 * 60_000);
+    t.request('start');
+    await t.clock.advance(2000);
+    expect(t.server.log.filter((r) => r.method === 'GET')).toHaveLength(1);
+  });
+
+  it('every trigger checks the shared backoff, read fresh from storage (tabs share it)', async () => {
+    const t = setup();
+    t.m.enable(CODE);
+    // Another tab was told to wait 30 minutes.
+    const saved = JSON.parse(t.store.getItem(SYNC_KEY)!);
+    t.store.setItem(SYNC_KEY, JSON.stringify({ ...saved, nextAllowedAt: T0 + 30 * 60_000, lastSyncedAt: T0 - 3_600_000 }));
+    for (const r of ['start', 'online', 'session-end'] as const) t.request(r);
+    await t.clock.advance(60_000);
+    expect(t.server.log).toHaveLength(0);
+    // Sync now says when to try again instead of sending.
+    t.request('manual');
+    await settle();
+    expect(t.server.log).toHaveLength(0);
+    expect(t.m.status).toMatchObject({ state: 'waiting', retryAt: T0 + 30 * 60_000 });
+    expect(describeStatus(t.m.status, T0 + 60_000)).toContain('Try again in 29 minutes');
+    // A fresh manager (a reload, or another tab) also waits.
+    const again = new SyncManager({ store: t.store, deps: { fetch: t.server.fetch, now: () => T0 + t.clock.elapsed } as never, canSync: () => true, timers: t.clock.timers });
+    again.request('session-end');
+    again.request('manual');
+    await t.clock.advance(60_000);
+    expect(t.server.log).toHaveLength(0);
+    // After it, one round.
+    await t.clock.advance(30 * 60_000);
+    expect(t.server.log.filter((r) => r.method === 'GET').length).toBeGreaterThan(0);
+  });
+
+  it('persists the backoff: Retry-After survives a reload, and failures keep growing the wait', async () => {
+    const t = setup();
+    t.m.enable(CODE);
+    t.server.failWith(429, 1, { 'retry-after': '1800' });
+    t.request('session-end');
+    await t.clock.advance(1500);
+    expect(JSON.parse(t.store.getItem(SYNC_KEY)!)).toMatchObject({ nextAllowedAt: T0 + 1500 + 1_800_000, failures: 1 });
+    const reloaded = new SyncManager({ store: t.store, deps: { fetch: t.server.fetch, now: () => T0 + t.clock.elapsed } as never, canSync: () => true, timers: t.clock.timers });
+    expect(reloaded.status).toMatchObject({ state: 'waiting' });
+    reloaded.request('start');
+    reloaded.request('online');
+    await t.clock.advance(60_000);
+    expect(t.server.log).toHaveLength(1);
   });
 
   it('a start request waits a moment (debounced), then syncs once', async () => {
     const t = setup();
     t.m.enable(CODE);
-    t.request('start');
+    t.request('session-end');
     t.request('session-end');
     t.request('session-end');
     await t.clock.advance(1000);
@@ -147,7 +203,7 @@ describe('SyncManager', () => {
       const t = setup();
       t.m.enable(CODE);
       t.server.failWith('offline', 3);
-      t.request('start');
+      t.request('session-end');
       await t.clock.advance(1500);
       expect(t.m.status).toMatchObject({ state: 'waiting', why: 'offline' });
       expect(t.clock.waiting).toEqual([30_000]);
@@ -161,15 +217,17 @@ describe('SyncManager', () => {
       expect(t.clock.waiting).toEqual([]);
     });
 
-    it('the browser coming back online tries at once', async () => {
+    it('the browser coming back online tries as soon as the backoff allows', async () => {
       const t = setup();
       t.m.enable(CODE);
       t.server.failWith('offline', 1);
-      t.request('start');
+      t.request('session-end');
       await t.clock.advance(1500);
       expect(t.m.status.state).toBe('waiting');
-      t.request('online');
-      await t.clock.advance(0);
+      t.request('online'); // the 30 s wait after the failure still applies
+      await t.clock.advance(1000);
+      expect(t.server.log).toHaveLength(1);
+      await t.clock.advance(29_000);
       expect(t.m.status.state).toBe('synced');
     });
 
@@ -177,7 +235,7 @@ describe('SyncManager', () => {
       const t = setup();
       t.m.enable(CODE);
       t.server.failWith('offline', 1);
-      t.request('start');
+      t.request('session-end');
       await t.clock.advance(1500);
       t.setPlaying(true);
       await t.clock.advance(30_000);
@@ -192,9 +250,9 @@ describe('SyncManager', () => {
       const t = setup();
       t.m.enable(CODE);
       t.server.failWith('offline', 1);
-      t.request('start');
+      t.request('session-end');
       await t.clock.advance(1500);
-      expect(t.m.status).toEqual({ state: 'waiting', why: 'offline', at: T0 });
+      expect(t.m.status).toMatchObject({ state: 'waiting', why: 'offline', at: T0 });
     });
   });
 
@@ -203,7 +261,7 @@ describe('SyncManager', () => {
       const t = setup();
       t.m.enable(CODE);
       t.server.failWith(429, 1, { 'retry-after': '600' });
-      t.request('start');
+      t.request('session-end');
       await t.clock.advance(1500);
       expect(t.m.status).toMatchObject({ state: 'waiting' });
       expect(t.clock.waiting).toEqual([600_000]);
@@ -217,10 +275,10 @@ describe('SyncManager', () => {
       const t = setup();
       t.m.enable(CODE);
       t.server.failWith(429, 1, { 'retry-after': '600' });
-      t.request('start');
+      t.request('session-end');
       await t.clock.advance(1500);
       t.request('session-end');
-      t.request('start');
+      t.request('session-end');
       expect(t.clock.waiting).toEqual([600_000]);
     });
   });
@@ -229,7 +287,7 @@ describe('SyncManager', () => {
     const t = setup();
     t.m.enable(CODE);
     t.server.failWith(400, 1);
-    t.request('start');
+    t.request('session-end');
     await t.clock.advance(1500);
     expect(t.m.status).toMatchObject({ state: 'waiting', why: 'problem' });
     expect(t.clock.waiting).toEqual([900_000]);
@@ -255,7 +313,7 @@ describe('SyncManager', () => {
       const t = setup();
       t.m.enable(CODE);
       t.server.failWith('offline', 1);
-      t.request('start');
+      t.request('session-end');
       await t.clock.advance(1500);
       expect(t.clock.waiting.length).toBe(1);
       t.m.disable();
