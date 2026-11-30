@@ -4,7 +4,7 @@
 // WHAT AN ENGINE ITEM IS: one phrase (clef + notes). The kid's ANSWER is the whole phrase: the keys they
 // played, in order, as note ids joined by spaces ('E4 F4 G4'). The shared engine grades the whole answer, so:
 //  - there is NO partial credit beyond one slip: a phrase is `correct` only if no "?" was used and at most
-//    `allowedMisses(n)` = floor(n / 6) notes were wrong on the first try (0 for 3-5 notes, 1 for 6-8; see
+//    `allowedMisses(n)` (0 for 3-4 notes, 1 for 5-8) notes were wrong on the first try (see
 //    `submission`); more wrong keys make the whole phrase wrong; a "?" (and no excess miss) makes it "idk".
 //    The per-note record (`misses`) also feeds hints (a missed note shows the right one).
 //  - a guess is hopeless: a masher, or a guesser who knows which phrases are open, gets the one right answer
@@ -26,7 +26,7 @@ import { type StudentState, createEngine, level } from './engine';
 import { type ItemSet, defineItemSet } from './itemset';
 import { ITEMS } from './items';
 import { type Clef, type Note, noteId } from './music';
-import { PHRASES, type Phrase } from './phrases';
+import { PHRASES, type Phrase, RETIRED_PHRASES } from './phrases';
 import type { SessionMode } from './session';
 import { pitchesOf } from './tune';
 
@@ -74,6 +74,8 @@ export const CANONICAL_ORDER: readonly string[] = [
   'melody:bass:D3-B2-G2', 'melody:bass:G2-A2-B2-C3-D3', 'melody:bass:D3-C3-B2-A2-G2',
   'melody:bass:G3-A3-C4', 'melody:bass:E3-G3-C4', 'melody:bass:C3-E3-G3-C4',
   'melody:bass:C4-G3-E3-C3', 'melody:bass:C4-A3-G3-E3-C3',
+  // appended: the two new starters that replaced the straight stepwise runs (those two are retired, keeping their index)
+  'melody:treble:E4-F4-A4-G4', 'melody:bass:D3-E3-G3-F3',
 ];
 
 const items = (clef: Clef): MelodyItem[] => PHRASES[clef].map((phrase) => ({ id: phrase.id, clef, phrase, pitches: pitchesOf(phrase) }));
@@ -133,6 +135,8 @@ export const answerString = (pitches: readonly string[]) => pitches.join(' ');
 export const MELODY_SET: ItemSet<MelodyItem, string> = defineItemSet<MelodyItem, string>({
   id: 'melody',
   groups: { treble: items('treble'), bass: items('bass') },
+  // The stepwise starters keep their canonical index (saved codes still decode) but are never asked.
+  retired: RETIRED_PHRASES.map((phrase) => ({ id: phrase.id, clef: phrase.clef, phrase, pitches: pitchesOf(phrase) })),
   order: CANONICAL_ORDER,
   initialUnlock: INITIAL_OPEN,
   groupOf: (i) => i.clef,
@@ -158,11 +162,11 @@ export type NoteResult = { mark: 'right' } | { mark: 'wrong'; key: string } | { 
 
 /**
  * How many notes of a phrase may be missed (first try, each wrong key) and still count as right: one slip is
- * allowed from 6 notes up (`floor(n / 6)`: 0 for 3-5 notes, 1 for 6-8). Why: an honest reader who slips on 3%
+ * allowed from 5 notes up (0 for 3-4 notes, 1 for 5-8). Why: an honest reader who slips on 3%
  * of notes would get an 8-note phrase fully right only 78% of the time, below silver's bar, and the ladder
  * would stall. Never applies to a "?", which is "I don't know", not a slip.
  */
-export const allowedMisses = (noteCount: number) => Math.floor(noteCount / 6);
+export const allowedMisses = (noteCount: number) => (noteCount >= 5 ? 1 : 0);
 
 /**
  * What the play screen submits for a finished phrase (the engine does the grading):

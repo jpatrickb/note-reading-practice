@@ -1,0 +1,4 @@
+/* Key signature accidentals (src/render/keySignature.ts). Theme variables only, so every theme restyles them. */
+.staff__keysig-acc {
+  fill: var(--ink);
+}

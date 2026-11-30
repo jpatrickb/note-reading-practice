@@ -11,6 +11,7 @@ import { type LayoutMetrics, type NoteValue, layoutSequence } from '../core/staf
 import '../ui/staffSequence.css';
 import { GLYPHS } from './glyphs';
 import { ACCIDENTAL_GLYPH, HEIGHT, K, SP, el, glyph, yOf } from './geometry';
+import { keySignatureGroup, keySignatureWidth } from './keySignature';
 
 /** One thing to read: a single note, or a chord (notes stacked on the same beat). */
 export type StaffEvent = Note | readonly Note[];
@@ -23,6 +24,8 @@ export interface SequenceOptions {
   bars?: readonly number[];
   /** Reserve room after the clef for this many key-signature accidentals (filled in later by #50): see `.staff-seq__key-slot`. */
   keySignatureSlot?: number;
+  /** Draw a key signature after the clef: signed accidental count (+3 = three sharps, -2 = two flats), at most 6. */
+  keySignature?: number;
   /** Index of the event being read: highlighted. */
   cursor?: number;
   /** Answer state per event (default idle). Only answered events expose their note names in `aria-label`. */
@@ -31,6 +34,8 @@ export interface SequenceOptions {
   labels?: readonly (string | undefined)[];
   /** Widest viewBox (units) before the staff scrolls. Default 480: at the 1.8 minimum scale that is about 860px. */
   maxWidth?: number;
+  /** Stretch the note spacing (default 1): a short phrase can then fill a wide card, drawn larger. */
+  spacing?: number;
 }
 
 const KEY_ACC_WIDTH = 13;
@@ -56,7 +61,8 @@ export function renderStaffSequence(
   opts: SequenceOptions = {},
 ): SVGSVGElement {
   const groups = events.map(toNotes);
-  const keyW = opts.keySignatureSlot ? opts.keySignatureSlot * KEY_ACC_WIDTH + 6 : 0;
+  const sigW = opts.keySignature ? keySignatureWidth(opts.keySignature) + 10 : 0;
+  const keyW = sigW || (opts.keySignatureSlot ? opts.keySignatureSlot * KEY_ACC_WIDTH + 6 : 0);
   const metrics: LayoutMetrics = {
     headWidth: (v) => GLYPHS[HEAD_GLYPH[v]].bounds[2] * K,
     accWidth: (a: Accidental) => {
@@ -69,7 +75,7 @@ export function renderStaffSequence(
     maxWidth: opts.maxWidth ?? DEFAULT_MAX_WIDTH,
     minPad: 14,
     barPad: 16,
-    quarterGap: 44,
+    quarterGap: 44 * (opts.spacing ?? 1),
     accGap: 4,
     ledgerAccGap: 10,
     accPad: 2,
@@ -129,7 +135,8 @@ export function renderStaffSequence(
   svg.append(el('line', { x1: 10, x2: 10, y1: yOf(8), y2: yOf(0), class: 'staff__line' }));
   for (const x of layout.barXs) svg.append(el('line', { x1: x, x2: x, y1: yOf(8), y2: yOf(0), class: 'staff__line staff-seq__bar' }));
   svg.append(clef === 'treble' ? glyph('gClef', CLEF_X, yOf(2), 'staff__clef') : glyph('fClef', CLEF_X, yOf(6), 'staff__clef'));
-  if (opts.keySignatureSlot) {
+  if (opts.keySignature) svg.append(keySignatureGroup(opts.keySignature, clef, CLEF_X + GLYPHS.gClef.bounds[2] * K + 6));
+  else if (opts.keySignatureSlot) {
     const x = CLEF_X + GLYPHS.gClef.bounds[2] * K + 6;
     svg.append(
       el('g', { class: 'staff-seq__key-slot', 'data-count': opts.keySignatureSlot, 'data-x': Math.round(x), 'data-width': keyW - 6 }),
@@ -231,7 +238,7 @@ export interface MountedStaffSequence {
   /** Scrollable region to put in the page: keyboard-focusable, labelled, `overflow-x: auto`. */
   el: HTMLDivElement;
   svg: SVGSVGElement;
-  /** Moves the reading cursor (undefined clears it) and scrolls it into view (`behavior: 'auto'`, so no animation). */
+  /** Moves the reading cursor (undefined clears it) and scrolls it into view (smooth unless the kid prefers reduced motion). */
   setCursor(index: number | undefined): void;
   /** Re-draws with changed options (states, labels...), keeping the scroll position. */
   update(patch: Partial<SequenceOptions>): void;
@@ -274,7 +281,7 @@ export function mountStaffSequence(
       const margin = 24;
       if (left - margin >= region.scrollLeft && right + margin <= region.scrollLeft + view) return; // already visible
       const target = Math.max(0, (left + right) / 2 - view / 2);
-      if (typeof region.scrollTo === 'function') region.scrollTo({ left: target, behavior: 'auto' });
+      if (typeof region.scrollTo === 'function') region.scrollTo({ left: target, behavior: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       else region.scrollLeft = target;
     },
   };

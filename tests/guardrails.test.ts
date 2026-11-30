@@ -16,8 +16,10 @@ import { PARAMS, recall, type StudentState } from '../src/core/engine';
 import { CORE_MODES } from '../src/core/modes';
 import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
+import { KEY_SIG_MODE, keySigAnswerSpace } from '../src/core/keySignatures';
 import { SNOWMAN_MODE, buildAnswerSpace, spellAnswerSpace } from '../src/core/snowman';
 import { WORD_MODE, setNameItSource } from '../src/core/wordDecoder';
+import { MELODY_MODE, MELODY_SET, setNameItSource as setMelodyNameItSource } from '../src/core/melodyBoss';
 import { WORD_LISTS } from '../src/core/words';
 import { STEP_ANSWERS, STEP_SKIP_MODE } from '../src/core/stepSkip';
 import { MOVES, MOVE_MODE } from './fixtures/moves';
@@ -78,6 +80,14 @@ const CATCHER_PHONE_VIEW = visibleAround(7);
 const CATCHER_IPAD_VIEW = visibleAround(21);
 
 /**
+ * Melody Boss answers a kid can play from the keys in view: the library phrases whose notes all lie in the window.
+ * (A kid tapping keys at random matches a whole phrase far less often than that, so this is generous to a guesser.)
+ */
+function melodySpace(keys: readonly string[]): string[] {
+  return MELODY_SET.items.filter((i) => i.pitches.every((p) => keys.includes(p))).map((i) => MELODY_SET.answerOf(i));
+}
+
+/**
  * Echo's keyboard is the same one, and the kid taps any white key on it. The reference is centered, so a
  * phone shows about 7 keys around it (reference letters C G F D A in octave 4: modeled around F4) and an
  * iPad about 21. Echo's answers sit between C3 and A5, so the windows are modeled on the keys around F4.
@@ -99,6 +109,8 @@ const CASES: Case[] = [
   { name: 'Word Decoder', mode: WORD_MODE, groups: ['treble', 'bass'], space: [...new Set([...WORD_LISTS.treble, ...WORD_LISTS.bass])], luckySilver: 0 },
   { name: 'Place It', mode: PLACE_IT_MODE, groups: ['treble', 'bass'], space: placeAnswerSpace('treble'), luckySilver: 0 },
   { name: 'Key to Staff', mode: KEY_TO_STAFF_MODE, groups: ['treble', 'bass'], space: keyAnswerSpace('treble'), luckySilver: 0 },
+  // The pad offers 7 letters x natural/sharp/flat (the sharp and flat keys are always on, so they hint at nothing).
+  { name: 'Key Signatures', mode: KEY_SIG_MODE, groups: ['treble', 'bass'], space: keySigAnswerSpace(), luckySilver: 0, itemAnswers: 9 },
   // Naturals phase: black keys are tips there, so the answers a kid chooses among are the white keys (29 scrolled, 21 iPad, 7 phone).
   { name: 'Note Catcher', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_WHITE_KEYS, luckySilver: 0 },
   { name: 'Note Catcher (visible window, phone)', mode: NOTE_CATCHER_MODE, groups: ['treble', 'bass'], space: CATCHER_PHONE_VIEW.whites, luckySilver: 0 },
@@ -124,6 +136,12 @@ const CASES: Case[] = [
   { name: 'Snowman Chords (all lanes)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'bass'], space: spellAnswerSpace(), luckySilver: 0, itemAnswers: 7, recallFloor: 0.69 },
   // Interval numbers 2nd-8th: seven answers, all on screen from the first question (D63, #44). A 3-answer
   // step/skip/leap pad was the easy-to-game design this replaces.
+  // Melody Boss: the answer is the whole phrase as played (note ids joined by spaces). A kid tapping keys picks them
+  // from the keys in view (white keys: a black key is a tip, not an answer), so the space is every library phrase
+  // the library phrases whose notes are all in view (iPad 21 white keys, scrolled 29). There is no phone-window line: the first treble tunes reach A4, past the 7 keys a phone shows at first, so every kid on a phone scrolls (the scrolled line is theirs).
+  // The informed guesser (answers of the open phrases) runs below on every CORE_MODES entry.
+  { name: 'Melody Boss (visible window, iPad)', mode: MELODY_MODE, groups: ['treble', 'bass'], space: melodySpace(CATCHER_IPAD_VIEW.whites), luckySilver: 0 },
+  { name: 'Melody Boss (scrolled keyboard)', mode: MELODY_MODE, groups: ['treble', 'bass'], space: melodySpace(CATCHER_WHITE_KEYS), luckySilver: 0 },
   { name: 'Step or Skip', mode: STEP_SKIP_MODE, groups: ['treble', 'bass'], space: STEP_ANSWERS, luckySilver: 0 },
   // Echo's answer is the exact target key (C2-C6 white keys; a kid who never scrolls sees only the keys around the reference).
   { name: 'Echo (C3-A5, where every answer lies)', mode: ECHO_MODE, groups: ['echo'], space: ECHO_KEYS.slice(ECHO_KEYS.indexOf('C3'), ECHO_KEYS.indexOf('A5') + 1), luckySilver: 0 },
@@ -136,8 +154,14 @@ const SEEDS = [1, 2, 3, 4, 5];
 // Word Decoder's gate fails closed; open it with a Name It model whose every note is silver (made up).
 const allSilverName = newStudent();
 for (const i of ITEMS) Object.assign(allSilverName.items[i.id]!, { unlocked: true, best: 1, n: 6, c: 6 });
-beforeAll(() => setNameItSource(() => allSilverName));
-afterAll(() => setNameItSource(null));
+beforeAll(() => {
+  setNameItSource(() => allSilverName);
+  setMelodyNameItSource(() => allSilverName); // Melody Boss reads Name It too (its gate also fails closed)
+});
+afterAll(() => {
+  setNameItSource(null);
+  setMelodyNameItSource(null);
+});
 
 /**
  * Modes (by CORE_MODES id) that skip the suite, each with the reason. Empty is the goal: a new mode

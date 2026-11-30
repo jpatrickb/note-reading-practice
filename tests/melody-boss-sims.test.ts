@@ -66,7 +66,7 @@ describe('an honest learner with a 3% per-note slip rate: long phrases are reach
       return es.reduce((a, e) => a + e.silver, 0) / es.reduce((a, e) => a + e.total, 0);
     };
     const table = Object.fromEntries([...by.keys()].sort().map((l) => [l, +(by.get(l)!.silver / by.get(l)!.total).toFixed(2)]));
-    return { short: rate([3, 4]), long: rate([6, 7, 8]), table, unlocked: unlocked / RUNS, ladder: MELODY_SET.groups[clef]!.length };
+    return { short: rate([3, 4]), five: rate([5]), long: rate([6, 7, 8]), table, unlocked: unlocked / RUNS, ladder: MELODY_SET.groups[clef]!.length };
   }
 
   it('reaches silver on 6-8 note phrases about as often as on 3-4 note phrases, and the ladder does not stall', () => {
@@ -74,6 +74,7 @@ describe('an honest learner with a 3% per-note slip rate: long phrases are reach
       const t = lengthTable(0.03, clef);
       console.info(`slip 3% ${clef}: silver fraction by phrase length`, JSON.stringify(t.table), `opened ${t.unlocked.toFixed(1)} of ${t.ladder}`);
       expect(t.long, clef).toBeGreaterThanOrEqual(0.5 * t.short);
+      expect(t.five, clef).toBeGreaterThanOrEqual(0.5 * t.short); // 5 notes get their slip too (allowedMisses(5) = 1)
       expect(t.unlocked / t.ladder, clef).toBeGreaterThan(0.85);
     }
   }, 120_000);
@@ -105,14 +106,14 @@ const stepwiseFromFirst = (): Policy<string> => ({
 });
 
 describe('guessers that read the first note and the length earn nothing', () => {
-  const rate = (policy: () => Policy<string>, clef: ClefName) => {
+  const rate = (policy: () => Policy<string>, clef: ClefName, sessions = 30) => {
     openGate();
     const RUNS = 60;
     let silver = 0;
     let gold = 0;
     let unlocked = 0;
     for (let seed = 1; seed <= RUNS; seed++) {
-      const r = simulate({ mode: MELODY_MODE, groups: [clef], policy: policy(), sessions: 30, seed });
+      const r = simulate({ mode: MELODY_MODE, groups: [clef], policy: policy(), sessions, seed });
       silver += r.silver;
       gold += r.gold;
       unlocked += r.unlocked;
@@ -133,6 +134,14 @@ describe('guessers that read the first note and the length earn nothing', () => 
     console.info(`stepwise guesser ${clef}`, JSON.stringify(r));
     expect(r.silver).toBeLessThanOrEqual(0.03);
     expect(r.gold).toBeLessThanOrEqual(0.03);
+    expect(r.unlocked).toBeLessThanOrEqual(0.03);
+  }, 120_000);
+
+  it.each(CLEFS)('the stepwise guesser over 10 sessions stays at the informed-guesser bar, with the one-slip rule (%s)', (clef) => {
+    const r = rate(() => stepwiseFromFirst(), clef, 10);
+    console.info(`stepwise guesser, 10 sessions ${clef}`, JSON.stringify(r));
+    expect(r.silver).toBeLessThanOrEqual(0.05);
+    expect(r.gold).toBeLessThanOrEqual(0.05);
     expect(r.unlocked).toBeLessThanOrEqual(0.03);
   }, 120_000);
 });
