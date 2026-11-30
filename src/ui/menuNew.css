@@ -43,6 +43,10 @@
   align-items: center;
   gap: 10px;
   margin: 0;
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  background: var(--card); /* text never sits straight on the page's own scenery */
+  box-shadow: var(--shadow);
   font-size: 1.4rem;
   white-space: nowrap;
 }
@@ -62,8 +66,8 @@
 }
 .nm-seg {
   min-height: 44px;
-  min-width: 62px;
-  padding: 0 12px;
+  min-width: 56px;
+  padding: 0 10px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -82,7 +86,7 @@
   align-items: center;
   gap: 8px;
   min-height: 48px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
   border-radius: 999px;
   background: var(--card);
@@ -112,6 +116,11 @@
 }
 .nm-tools .weekly {
   gap: 8px;
+  padding: 0 10px;
+  min-height: 44px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--shadow);
   font-size: 0.9rem;
   white-space: nowrap;
 }
@@ -146,6 +155,15 @@
 .nm-row:nth-child(3) { --mix: 86%; }
 .nm-row:nth-child(4) { --mix: 93%; }
 .nm-row:nth-child(5) { --mix: 100%; }
+/* The last hill runs under the strip, so the page's own ground never peeks out between them. */
+.nm-row:last-child {
+  margin-bottom: -10px;
+  padding-bottom: 18px;
+}
+.nm-strip {
+  position: relative;
+  z-index: 2;
+}
 .nm-land {
   position: absolute;
   top: 0;
@@ -414,6 +432,12 @@
   }
   .nm-tool {
     background: var(--secondary);
+    box-shadow: none;
+    justify-content: flex-start;
+  }
+  .nm-tools .weekly {
+    padding: 0;
+    background: none;
     box-shadow: none;
     justify-content: flex-start;
   }
