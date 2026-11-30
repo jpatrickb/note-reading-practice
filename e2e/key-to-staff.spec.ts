@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Key to Staff: a key lights up on the piano; tap where it goes on the staff.
 
@@ -98,7 +99,7 @@ test('"?" shows the answer and waits for Got it', async ({ page }) => {
 });
 
 test('a perfect session across both clefs finishes with a summary and a Key to Staff map', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await start(page, 'Both');
   for (let i = 0; i < 20; i++) {
     const q = await question(page);
@@ -110,7 +111,7 @@ test('a perfect session across both clefs finishes with a summary and a Key to S
 });
 
 test('the keyboard scroll depends only on the lit key: middle C is in view whenever it fits, whatever the kid answered', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await start(page, 'Both');
   const seen = new Map<string, number>();
   for (let i = 0; i < 14; i++) {

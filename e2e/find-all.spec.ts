@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
+import { budget } from './support/budget';
 
 // Find All: tap every key with the named letter on the one C2-C6 keyboard.
 
@@ -31,7 +32,7 @@ test('the home screen offers Find All under Find keys', async ({ page }) => {
 });
 
 test('a perfect session: find every key for each letter, the counter counts', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await start(page);
   for (let i = 0; i < 20; i++) {
     const { letter, targets } = await asked(page);

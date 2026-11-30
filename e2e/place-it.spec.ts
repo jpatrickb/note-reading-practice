@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Place It: "Put a G on the staff". Tap a line or space; the answer is a position.
 
@@ -107,7 +108,7 @@ test('keyboard: arrows move the ghost, Enter places it', async ({ page, isMobile
 });
 
 test('a perfect session of correct taps finishes with a summary and a Place It map', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await start(page, 'Both');
   for (let i = 0; i < 20; i++) {
     const q = await question(page);

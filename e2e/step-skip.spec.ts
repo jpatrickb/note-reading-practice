@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Step or Skip: two notes on a staff, named 2nd to 8th on a seven-button pad.
 
@@ -42,7 +43,7 @@ test('shows two notes and all seven answers from the first question, with nothin
 });
 
 test('a perfect session ends with 20 of 20 right', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await steadyReactionTime(page);
   await start(page);
   for (let i = 0; i < 20; i++) await tap(page, (await nextQuestion(page)).answer);

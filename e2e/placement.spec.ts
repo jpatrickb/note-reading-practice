@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
+import { budget } from './support/budget';
 
 // The placement round (issue #32): offered on a fresh lane, low-pressure, and then a normal session.
 
@@ -12,7 +13,7 @@ async function startNameIt(page: Page) {
 
 /** Answer every placement question (right: the note's letter; else "?") until the result shows. */
 async function runRound(page: Page, answer: 'right' | 'idk') {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   const pad = page.locator('.pad__key:not([disabled])').first();
   for (let i = 0; i < 20; i++) {
     await expect(pad.or(result(page))).toBeVisible();
@@ -90,7 +91,7 @@ test('quitting the round leaves the lane fresh, so the offer comes back', async 
 });
 
 test('Letter Math offers placement too, and "?" all the way starts at the beginning', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await page.goto('/');
   await page.getByRole('radio', { name: /Letter Math/ }).click();
   await page.getByRole('button', { name: /Start/ }).click();
@@ -161,7 +162,7 @@ const catchAnswer: Answerer = async (page, how) => {
 };
 
 async function runModeRound(page: Page, answer: Answerer, how: 'right' | 'idk') {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   for (let i = 0; i < 20; i++) {
     await expect(page.getByTestId('placement-hint').or(result(page))).toBeVisible();
     if (await result(page).isVisible()) return;
