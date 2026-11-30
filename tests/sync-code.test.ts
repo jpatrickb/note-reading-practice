@@ -28,7 +28,7 @@ describe('the word list', () => {
     for (const bad of UNWANTED) expect(SYNC_WORDS, bad).not.toContain(bad);
   });
 
-  it('has no two words that are one letter apart or one a short extension of the other (hard to mix up)', () => {
+  it('has no two words that are one letter apart, and none that starts another (no fire next to firefly)', () => {
     const oneApart = (a: string, b: string) => {
       if (Math.abs(a.length - b.length) > 1) return false;
       let i = 0;
@@ -51,9 +51,14 @@ describe('the word list', () => {
     for (let x = 0; x < SYNC_WORDS.length; x++) {
       for (let y = x + 1; y < SYNC_WORDS.length; y++) {
         const [a, b] = [SYNC_WORDS[x]!, SYNC_WORDS[y]!];
-        expect(oneApart(a, b) || (b.startsWith(a) && b.length - a.length <= 2) || (a.startsWith(b) && a.length - b.length <= 2), `${a} / ${b}`).toBe(false);
+        expect(oneApart(a, b) || b.startsWith(a) || a.startsWith(b), `${a} / ${b}`).toBe(false);
       }
     }
+  });
+
+  it('has no word that sounds like another English word (a small denylist, not every homophone)', () => {
+    const HOMOPHONES = 'bear bare beach beech dew due reed read plum plumb whale wail rose rows bread bred moose mousse thyme time lyre liar berry bury bee be sundae sunday hare hair deer dear pear pair sail sale blue blew leek leak beet beat toad towed sea see sun son night knight right write ate eight flour flower cell sell steel steal tail tale mail male meet meat pail pale plain plane rain reign road rode sew sow soar sore stair stare tea tee toe tow vain vein wait weight weak week wood would yoke yolk heel heal hole whole lead led mane main none nun oar or peace piece peak peek pole poll ring wring sole soul sweet suite sight site cite sum some tide tied whine wine wrap rap maize maze cymbal symbol nose knows ball bawl brake break cent scent root route dough doe mist missed dye die guessed guest key quay'.split(' ');
+    for (const w of HOMOPHONES) expect(SYNC_WORDS, w).not.toContain(w);
   });
 
   it('never uses a note name as a word on its own', () => {
