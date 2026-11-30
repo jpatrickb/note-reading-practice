@@ -110,7 +110,8 @@ describe('themes', () => {
     const root = /:root\s*\{([^}]*)\}/.exec(css)![1]!;
     const declared = Object.fromEntries([...root.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]!.trim()]));
     expect(declared).toEqual(themeVars(getTheme('sunny')));
-    const users = css + THEMES.map((t) => t.backdrop).join(); // --sky is used by the backdrops
+    const menuCss = readFileSync(new URL('../src/ui/menuNew.css', import.meta.url), 'utf8'); // --land is the new menu's
+    const users = css + menuCss + THEMES.map((t) => t.backdrop).join(); // --sky is used by the backdrops
     for (const name of Object.keys(declared)) expect(users, name).toContain(`var(${name})`);
   });
 });
