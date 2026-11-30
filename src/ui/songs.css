@@ -1,0 +1,76 @@
+/* Song library and listening screen. Theme tokens only; text sits on --card / --secondary / --selected pairs
+   the contrast gate already checks. */
+
+.songs__intro {
+  margin: 0;
+}
+.song-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.song-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px; /* above the 44px touch target */
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  box-shadow: var(--shadow);
+}
+button.song-card {
+  cursor: pointer;
+}
+.song-card--locked {
+  opacity: 0.85;
+  box-shadow: none;
+  border: 2px dashed var(--muted);
+}
+.song-card__icon .icon {
+  width: 28px;
+  height: 28px;
+}
+.song-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.song-card__title {
+  font-weight: 800;
+}
+.song-card__sub {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.song__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.song__controls .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.song-status {
+  flex-basis: 100%;
+  margin: 0;
+  min-height: 1.2em;
+}
+.song__credit {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.9rem;
+}
+.home-banner--song {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
