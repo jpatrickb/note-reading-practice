@@ -1,6 +1,7 @@
 // A fake of the sync server's /api/sync for client tests: the same compare-and-set rules as the real
 // handlers (functions/_lib/handlers.ts), none of its limits. Records live in a Map keyed by sync code.
 
+import { T0 } from './helpers';
 import { type Profile, decodeProfile, encodeProfile } from '../src/core/codec';
 import { SYNC_CODE_HEADER, type SyncRecord, isProgressShape, isSyncCode } from '../src/core/syncProtocol';
 
@@ -27,7 +28,7 @@ export function fakeServer(): FakeServer {
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...(server.time === null ? {} : { date: new Date(server.time).toUTCString() }), ...headers } });
 
   const server: FakeServer = {
-    time: 1_795_546_800_000,
+    time: T0,
     records,
     log,
     failWith(reply, times = 1, headers = {}) {
