@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type NoteEvent } from '../src/audio/sequence';
-import { SilentSwitchKeepAlive, detectIPhone, silentWavDataUri } from '../src/audio/silentSwitch';
+import { SilentSwitchKeepAlive, detectIOS, detectIPhone, isIPadOSAsMac, silentWavDataUri } from '../src/audio/silentSwitch';
 import { LOOKAHEAD, MAX_VOICES, Synth } from '../src/audio/synth';
+import { UNLOCK_EVENTS, installUnlock } from '../src/audio/unlock';
 
 class FakeParam {
   value = 0;
@@ -405,7 +406,43 @@ describe('silent-switch keep-alive', () => {
     vi.restoreAllMocks();
   });
 
-  it('does nothing off iPhone (iPad, Android, desktop)', () => {
+  it('detects iOS incl. iPads reporting as Mac (MacIntel with touch); desktop Macs and Android do not qualify', () => {
+    expect(isIPadOSAsMac('MacIntel', 5)).toBe(true);
+    expect(isIPadOSAsMac('MacIntel', 0)).toBe(false);
+    expect(isIPadOSAsMac('Win32', 5)).toBe(false);
+    const ua = (s: string, platform: string, pts: number) => {
+      for (const [k, v] of Object.entries({ userAgent: s, platform, maxTouchPoints: pts })) {
+        Object.defineProperty(navigator, k, { value: v, configurable: true });
+      }
+    };
+    ua('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)', 'iPad', 5);
+    expect(detectIOS()).toBe(true);
+    ua('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15', 'MacIntel', 5);
+    expect(detectIOS()).toBe(true);
+    ua('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15', 'MacIntel', 0);
+    expect(detectIOS()).toBe(false);
+    ua('Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36', 'Linux armv81', 5);
+    expect(detectIOS()).toBe(false);
+    for (const k of ['userAgent', 'platform', 'maxTouchPoints']) delete (navigator as unknown as Record<string, unknown>)[k];
+  });
+
+  it('an iPad uses audioSession when present, and the silent element on older iPadOS; mute releases both', () => {
+    const session = { type: 'auto' };
+    const a = new SilentSwitchKeepAlive({ isIOS: () => true, isIPhone: () => false, session: () => session });
+    a.start();
+    expect(session.type).toBe('playback');
+    a.stop();
+    expect(session.type).toBe('auto');
+    const el = fakeEl();
+    const b = new SilentSwitchKeepAlive({ make: () => el, isIOS: () => true, isIPhone: () => false, session: () => undefined });
+    b.start();
+    expect(el.play).toHaveBeenCalledTimes(1);
+    b.stop();
+    expect(el.pause).toHaveBeenCalled();
+    expect(b.active).toBe(false);
+  });
+
+  it('does nothing off iOS (Android, desktop)', () => {
     const el = fakeEl();
     const session = { type: 'auto' };
     const ka = new SilentSwitchKeepAlive({ make: () => el, isIPhone: () => false, session: () => session });
@@ -521,5 +558,80 @@ describe('silent-switch keep-alive', () => {
     });
     expect(() => bad.start()).not.toThrow();
     expect(() => bad.stop()).not.toThrow();
+  });
+});
+
+describe('unlock gestures', () => {
+  function setup(state = 'suspended') {
+    const ctx = new FakeContext();
+    ctx.state = state;
+    const keepAlive = { start: vi.fn(), stop: vi.fn(), touch: vi.fn() } as unknown as SilentSwitchKeepAlive;
+    const synth = new Synth({ createContext: () => ctx as unknown as AudioContext, keepAlive });
+    return { ctx, synth, keepAlive };
+  }
+
+  it('listens on pointerdown, pointerup, touchend and click in the capture phase, and unlocks on each', () => {
+    const { synth, ctx } = setup();
+    const spy = vi.spyOn(document, 'addEventListener');
+    const off = installUnlock(synth);
+    for (const e of UNLOCK_EVENTS) expect(spy).toHaveBeenCalledWith(e, expect.any(Function), { capture: true });
+    expect([...UNLOCK_EVENTS]).toEqual(['pointerdown', 'pointerup', 'touchend', 'click']);
+    document.dispatchEvent(new Event('touchend'));
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    off();
+    ctx.state = 'suspended';
+    document.dispatchEvent(new Event('click'));
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it('a gesture sequence is idempotent: one context, no resume once running, nothing played', () => {
+    const { synth, ctx, keepAlive } = setup();
+    const made = vi.fn(() => ctx as unknown as AudioContext);
+    const s2 = new Synth({ createContext: made, keepAlive });
+    for (let i = 0; i < 4; i++) s2.unlock();
+    expect(made).toHaveBeenCalledTimes(1);
+    expect(ctx.resume).toHaveBeenCalledTimes(1); // state flips to running on the first
+    expect(ctx.oscs).toHaveLength(0);
+    synth.unlock();
+  });
+
+  it('retries resume while suspended or interrupted, e.g. after a phone call', () => {
+    const { synth, ctx } = setup('running');
+    synth.unlock();
+    expect(ctx.resume).not.toHaveBeenCalled();
+    ctx.state = 'interrupted';
+    synth.unlock();
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    ctx.state = 'suspended';
+    synth.unlock();
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+  });
+
+  it('a refused resume does not throw and is retried at the next gesture', () => {
+    const { synth, ctx } = setup();
+    ctx.resume.mockImplementationOnce(() => Promise.reject(new Error('not allowed')));
+    expect(() => synth.unlock()).not.toThrow();
+    synth.unlock();
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+  });
+
+  it('visibilitychange to visible tries to wake the context', () => {
+    const { synth, ctx } = setup();
+    synth.unlock();
+    ctx.state = 'suspended';
+    const off = installUnlock(synth);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(ctx.resume.mock.calls.length).toBeGreaterThanOrEqual(2);
+    off();
+  });
+
+  it('muted: no keep-alive start at unlock, and unmuting restarts it', () => {
+    const { synth, keepAlive } = setup();
+    synth.muted = true;
+    synth.unlock();
+    expect(keepAlive.start).not.toHaveBeenCalled();
+    synth.muted = false;
+    expect(keepAlive.start).toHaveBeenCalledTimes(1);
   });
 });
