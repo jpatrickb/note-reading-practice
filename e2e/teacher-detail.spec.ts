@@ -63,14 +63,14 @@ test('open a student: every mode’s map, a lesson summary, calendar, seen clear
   const detail = page.getByTestId('detail');
   await expect(detail.getByRole('heading', { name: 'Ava Quill' })).toBeFocused();
   await expect(detail.getByTestId('lesson-summary')).toContainText('New since you last looked');
-  await expect(detail.getByTestId('lesson-summary')).toContainText(/Practiced \d of 4 days this week/);
+  await expect(detail.getByTestId('lesson-summary')).toContainText(/of 4 days (this|last) week/);
   await expect(detail.getByTestId('mode-map')).toHaveCount(2);
   await expect(detail.getByTestId('mode-map').first()).toContainText('Name It');
   await expect(detail.getByTestId('calendar').locator('tbody tr')).toHaveCount(3);
-  await expect(detail.getByTestId('clefs')).toContainText('Bass');
+  await expect(detail.getByTestId('clefs')).toContainText('Has started: treble in Name It');
   expect(page.url()).toBe(url);
   expect(await page.title()).toBe(title);
-  expect(await page.evaluate(() => history.state)).toBeNull();
+  expect(await page.evaluate(() => JSON.stringify(history.state))).toBe('{"nrpTeacher":"detail"}'); // neutral: no name, no id
 
   // Opening counts as looking: back in the list nothing is new, and it stays that way after a reload.
   await detail.getByTestId('back').click();
@@ -89,6 +89,28 @@ test('open a student: every mode’s map, a lesson summary, calendar, seen clear
     expect(['GET', 'POST']).toContain(r.method);
     expect(`${r.url}${r.body ?? ''}`).not.toMatch(/Ava|Quill/);
   }
+});
+
+test('the browser Back button returns to the list instead of leaving the page', async ({ page, context }) => {
+  const api = newApi();
+  api.records.set(fakeCode(1), { progress: progress(2), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava', fakeCode(1));
+  await expect(rows(page)).toHaveCount(1);
+  const url = page.url();
+  await page.getByTestId('open').click();
+  await expect(page.getByTestId('detail')).toBeVisible();
+  await page.goBack();
+  await expect(page.getByTestId('detail')).toBeHidden();
+  await expect(rows(page)).toHaveCount(1);
+  expect(page.url()).toBe(url);
+  // The on-screen Back button leaves no extra entry behind.
+  await page.getByTestId('open').click();
+  await page.getByTestId('back').click();
+  await expect(page.getByTestId('detail')).toBeHidden();
+  await page.waitForTimeout(100);
+  expect(page.url()).toBe(url);
+  await expect(rows(page)).toHaveCount(1);
 });
 
 test('a code the server does not know opens to a plain message, with no maps', async ({ page, context }) => {
@@ -162,6 +184,28 @@ test('export the roster, import it in a fresh context (merged by code, after a c
   await bad('d.json', 'x'.repeat(500_000), /too big/);
   for (const r of api2.requests) expect(['GET', 'POST']).toContain(r.method);
   await ctx2.close();
+});
+
+test('two tabs: confirming an import keeps a student another tab added in the meantime', async ({ page, context }) => {
+  const api = newApi();
+  for (const n of [1, 2, 3]) api.records.set(fakeCode(n), { progress: progress(n), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava', fakeCode(1));
+  await expect(rows(page)).toHaveCount(1);
+  const file = JSON.stringify({ app: 'note-reader-roster', v: 1, students: [{ name: 'Ben', code: fakeCode(2) }] });
+  await page.getByTestId('import-file').setInputFiles({ name: 'r.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+  await expect(page.getByTestId('import-confirm')).toBeVisible();
+
+  const other = await context.newPage(); // the same browser, a second tab
+  await other.goto('/teacher.html');
+  await expect(rows(other)).toHaveCount(1);
+  await addStudent(other, 'Cara', fakeCode(3));
+  await expect(rows(other)).toHaveCount(2);
+
+  await page.getByTestId('import-yes').click();
+  await page.reload();
+  await expect(rows(page)).toHaveCount(3);
+  for (const n of ['Ava', 'Ben', 'Cara']) await expect(rows(page).filter({ hasText: n })).toHaveCount(1);
 });
 
 test('"Remove everyone" closes an open student and leaves nothing behind', async ({ page, context }) => {

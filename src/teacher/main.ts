@@ -15,7 +15,7 @@ import './teacher.css';
 import { MODES } from '../ui/modes';
 import { h, clear } from '../ui/dom';
 import { type Limits, type LookupResult, type ApiDeps, freshLimits, loadBatch, loadLimits, lookupOne } from './api';
-import { type Detail, detailOf, lessonSummary, polishList } from './detail';
+import { type Detail, POLISH_LINES, detailOf, lessonSummary, polishGroups, polishLine, startedLine } from './detail';
 import { BACKUP_FILE_NAME, type ImportPlan, exportRoster, importMessage, parseRosterFile, planImport, MAX_BACKUP_CHARS } from './backup';
 import { type ModeLite, type NewItem, type SortKey, type Summary, type Unreadable, lastLabel, mergeSeen, newSince, sortRows, summarize } from './overview';
 import { MAX_NAME_CHARS, TEACHER_KEYS, type Student, addStudent, clearEverything, deleteBackup, mergeByCode, recoverBackup, loadRoster, loadSeen, removeStudent, renameStudent, saveRoster, saveSeen } from './roster';
@@ -67,13 +67,18 @@ export function startTeacherPage(o: TeacherOptions): void {
   let wiping = false;
   let openId: string | null = null;
   let openNews: NewItem[] = [];
+  let pushedEntry = false;
   let pending: { plan: ImportPlan } | null = null;
   let toolsMsg = '';
 
   /** Save what has been seen, keeping what another tab saved in between (levels only go up). */
   const persistSeen = () => {
+    // What another tab saved is kept: for every student on this list AND on the list as it is on disk now
+    // (a student another tab just added has a first-look baseline there that this tab does not know yet).
     const disk = loadSeen(o.store);
-    for (const s of students) if (disk[s.id]) seen[s.id] = mergeSeen(seen[s.id], disk[s.id]!);
+    const onDisk = loadRoster(o.store);
+    const ids = new Set([...students, ...(onDisk.corrupt ? [] : onDisk.students)].map((x) => x.id));
+    for (const id of ids) if (disk[id]) seen[id] = mergeSeen(seen[id], disk[id]!);
     saveSeen(o.store, seen);
   };
   /** Change the list: re-read it first, so students another tab added are kept (merged by code), then save. */
@@ -317,6 +322,7 @@ export function startTeacherPage(o: TeacherOptions): void {
                   wiping = false;
                   openId = null;
                   openNews = [];
+                  leaveEntry();
                   pending = null;
                   toolsMsg = '';
                   backup = false;
@@ -425,11 +431,19 @@ export function startTeacherPage(o: TeacherOptions): void {
     openNews = e ? [...e.news] : [];
     openId = id;
     markSeen(id);
+    // A neutral history entry (no name or id in it), so the browser's Back button returns to the list.
+    try {
+      history.pushState({ nrpTeacher: 'detail' }, '');
+      pushedEntry = true;
+    } catch {
+      pushedEntry = false;
+    }
     paint();
     window.scrollTo?.(0, 0);
     detailBox.querySelector<HTMLElement>('h2')?.focus();
   }
 
+  /** Back to the list. If the browser's Back button did not already do it, take our history entry off. */
   function closeDetail(): void {
     const id = openId;
     if (id === null) return;
@@ -437,6 +451,23 @@ export function startTeacherPage(o: TeacherOptions): void {
     openNews = [];
     paint();
     list.querySelector<HTMLElement>(`[data-id="${id}"] [data-testid="open"]`)?.focus();
+    leaveEntry();
+  }
+  function leaveEntry(): void {
+    if (!pushedEntry) return;
+    pushedEntry = false;
+    try {
+      history.back();
+    } catch {
+      // Nothing to go back to.
+    }
+  }
+  // The browser's Back button (or an iPad swipe) while a student is open: show the list, stay on the page.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('popstate', () => {
+      pushedEntry = false;
+      if (openId !== null) closeDetail();
+    });
   }
 
   function calendarTable(d: Detail): HTMLElement {
@@ -509,11 +540,11 @@ export function startTeacherPage(o: TeacherOptions): void {
         { class: 'card', 'data-testid': 'tricky' },
         h('h3', {}, 'Worth a look'),
         det.tricky.length === 0
-          ? h('p', { class: 'muted' }, 'Nothing stands out. Notes appear here after many tries without a silver yet.')
-          : h('ul', {}, ...det.tricky.slice(0, 12).map((t) => h('li', {}, t.label, h('span', { class: 'muted' }, ` (${t.correct} of ${t.attempts} right)`))), more(det.tricky.length)),
+          ? h('p', { class: 'muted' }, 'Nothing stands out. Notes appear here after many tries without a silver yet, when they are still being missed.')
+          : h('ul', {}, ...det.tricky.slice(0, 12).map((t) => h('li', {}, t.label)), more(det.tricky.length)),
       ),
     );
-    const polish = polishList(det);
+    const polish = polishGroups(det);
     right.append(
       h(
         'section',
@@ -523,27 +554,10 @@ export function startTeacherPage(o: TeacherOptions): void {
           ? h('p', { class: 'muted' }, 'Unknown, because dates are hidden.')
           : polish.length === 0
             ? h('p', { class: 'muted' }, 'Nothing has faded.')
-            : h('ul', {}, ...polish.slice(0, 12).map((p) => h('li', {}, p.label)), more(polish.length)),
+            : h('ul', {}, ...polish.slice(0, POLISH_LINES).map((g) => h('li', {}, polishLine(g))), polish.length > POLISH_LINES ? h('li', { class: 'muted' }, `and ${polish.length - POLISH_LINES} more`) : null),
       ),
     );
-    const clefWords = { practicing: 'in practice', waiting: 'joins later (planned)', 'not-started': 'not started yet' } as const;
-    right.append(
-      h(
-        'section',
-        { class: 'card', 'data-testid': 'clefs' },
-        h('h3', {}, 'Clefs and starting points'),
-        det.clefs.length === 0
-          ? h('p', { class: 'muted' }, 'No clef practice yet.')
-          : h(
-              'ul',
-              {},
-              ...det.clefs.map((c) =>
-                h('li', {}, h('b', {}, c.modeTitle), ': ', c.lanes.map((l) => `${l.clef === 'treble' ? 'Treble' : 'Bass'} ${clefWords[l.status]}${l.placementOpen ? ', placement round not used yet' : ''}`).join('; ')),
-              ),
-            ),
-        h('p', { class: 'muted' }, 'A second clef joins in once the first is solid; waiting is planned, not a gap. Which clef a child chose is not part of the synced progress, so this shows progress only.'),
-      ),
-    );
+    right.append(h('section', { class: 'card', 'data-testid': 'clefs' }, h('h3', {}, 'Clefs'), h('p', {}, startedLine(det.clefs) || 'No clef practice yet.')));
     cols.append(left, right);
     detailBox.append(cols);
     // The mode maps (the same maps the kids see in My progress).
