@@ -34,3 +34,25 @@
 .compose__hint { font-size: 0.95rem; }
 .compose__input .staff-input { padding: 4px 8px; }
 .compose__input .staff-input__slider > .staff-input__svg { max-height: max(30dvh, 190px); }
+
+.compose [hidden] { display: none !important; }
+.compose__placeholder { display: none; }
+.compose__how { margin: 0 0 4px; font-weight: 800; font-size: 1.05rem; }
+.compose__caption { margin: 2px 0 0; font-size: 0.85rem; font-weight: 700; color: var(--muted); }
+.compose__left { min-width: 0; }
+
+/* Phone: keep the input staff and the tune together on screen; labels are dropped (the buttons say it). */
+@media (max-width: 700px) {
+  .screen.compose { padding-block: 8px; }
+  .compose .topbar { min-height: 44px; }
+  .compose .title { font-size: 1.3rem; margin: 0; }
+  .compose__label { display: none; }
+  .compose__tools { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  .compose__tools .compose__row { gap: 6px; }
+  .compose__input .staff-input__slider > .staff-input__svg { max-height: 150px; }
+  .compose__song .staff--seq { height: clamp(110px, 16dvh, 150px); }
+  .compose__seg .seg { padding: 0 10px; }
+  .compose__actions { gap: 4px; }
+  .compose__actions .secondary, .compose__actions .primary { padding: 4px 8px; font-size: 0.9rem; }
+  .compose__actions .seg { padding: 0 8px; }
+}

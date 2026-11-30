@@ -107,10 +107,41 @@ describe('saving', () => {
     const store = mem();
     store.setItem(SAVE_KEY, '{garbage');
     expect(saveComposition(store, build(['C4', 4])).ok).toBe(true);
-    expect(store.m.get(`${SAVE_KEY}:unreadable`)).toBe('{garbage');
+    expect(store.m.get(`${SAVE_KEY}:backup`)).toBe('{garbage');
     const throwing = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
     expect(loadSaved(throwing)).toEqual([]);
     expect(saveComposition(throwing, build(['C4', 4])).ok).toBe(false);
+  });
+  it('never destroys unreadable or future-format entries when saving or deleting', () => {
+    const store = mem();
+    const future = { id: 't2', text: 'treble 4/4 80 C4w', v: 2, extra: [1] };
+    const junk = { id: 't9', text: 'nonsense' };
+    const raw = [{ id: 't1', text: 'treble 4/4 80 C4w' }, future, 7, junk];
+    store.setItem(SAVE_KEY, JSON.stringify(raw));
+    const r = saveComposition(store, build(['D4', 4]));
+    expect(r.ok && r.id).toBe('t3'); // skips ids that unreadable entries hold
+    const after = JSON.parse(store.m.get(SAVE_KEY)!);
+    expect(after.slice(0, 4)).toEqual(raw);
+    expect(after).toHaveLength(5);
+    expect(store.m.get(`${SAVE_KEY}:backup`)).toBe(JSON.stringify(raw));
+    // replacing and deleting a readable tune leave the others untouched
+    saveComposition(store, build(['E4', 4]), 't1');
+    deleteSaved(store, 't3');
+    const end = JSON.parse(store.m.get(SAVE_KEY)!);
+    expect(end).toHaveLength(4);
+    expect(end.slice(1)).toEqual(raw.slice(1));
+    // deleting an unreadable entry's id does nothing
+    deleteSaved(store, 't9');
+    expect(JSON.parse(store.m.get(SAVE_KEY)!)).toEqual(end);
+  });
+  it('refuses to save when unreadable entries fill the slots, and keeps all of them', () => {
+    const store = mem();
+    const raw = Array.from({ length: MAX_SAVED + 2 }, (_, i) => ({ id: `x${i}`, text: 'bad' }));
+    store.setItem(SAVE_KEY, JSON.stringify(raw));
+    const r = saveComposition(store, build(['C4', 4]));
+    expect(r).toEqual({ ok: false, reason: `You have ${raw.length} tunes; delete one to save.` });
+    expect(JSON.parse(store.m.get(SAVE_KEY)!)).toEqual(raw);
+    expect(loadSaved(store)).toEqual([]);
   });
   it('keeps good tunes next to bad ones', () => {
     const store = mem();

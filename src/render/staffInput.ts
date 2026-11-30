@@ -184,11 +184,15 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     const xOf = (pos: number) => NOTE_X + (shift[chord.indexOf(pos)] ? HEAD_W : 0);
 
     if (opts.pick) {
+      // Faint hollow heads on every OPEN position say "tap here"; a locked position draws nothing (its tap gives a hint).
+      let first = true;
       for (let p = low; p <= high; p++) {
-        if (opts.pick.isOpen(p)) continue;
-        const t = el('text', { x: NOTE_X, y: yOf(p) + 7, 'text-anchor': 'middle', class: 'staff-input__closed', 'data-pos': p });
-        t.textContent = '×';
-        notes.append(t);
+        if (!opts.pick.isOpen(p)) continue;
+        const g = head(NOTE_X, p, 'staff-input__open-head');
+        g.classList.add('staff-input__open');
+        if (first) g.classList.add('staff-input__open--first');
+        first = false;
+        notes.append(g);
       }
     }
 

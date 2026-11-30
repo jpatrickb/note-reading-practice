@@ -121,15 +121,16 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
   let song: MountedStaffSequence | null = null;
 
   // ───────────────────────── pieces of the screen ─────────────────────────
-  const hint = h('p', { class: 'compose__hint', role: 'status', 'aria-live': 'polite', 'data-testid': 'compose-hint' }, 'Tap the staff to add a note.');
+  const hint = h('p', { class: 'compose__hint', role: 'status', 'aria-live': 'polite', 'data-testid': 'compose-hint' }, 'Tap a line or space to add a note.');
   const say = (text: string) => (hint.textContent = text);
+  const how = h('p', { class: 'compose__how', 'data-testid': 'compose-how' }, 'Tap a line or space to add a note');
   const inputHost = h('div', { class: 'compose__input' });
   const songHost = h('div', { class: 'compose__song', 'data-testid': 'compose-song' });
   const tools = h('div', { class: 'compose__tools' });
   const actions = h('div', { class: 'compose__actions' });
   const panelHost = h('div', { class: 'compose__panel-host' });
   const tunesBtn = h('button', { class: 'secondary', 'data-testid': 'compose-tunes', onClick: () => openPanel(panel === 'tunes' ? 'none' : 'tunes') }, icon('note', 'btn-icon'), h('span', {}, 'My tunes'));
-  root.append(top([tunesBtn]), h('div', { class: 'compose__work' }, inputHost, tools), songHost, hint, actions, panelHost);
+  root.append(top([tunesBtn]), h('div', { class: 'compose__work' }, h('div', { class: 'compose__left' }, how, inputHost), tools), songHost, hint, actions, panelHost);
 
   const stop = () => {
     handle?.stop();
@@ -202,13 +203,12 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       const piece = pieces[Number(g.dataset.index)];
       if (!piece) return;
       selected = selected === piece.source ? null : piece.source;
-      say(selected === null ? 'Tap the staff to add a note.' : `Selected ${spokenName(parseNote(piece.pitch))}, ${NAME_OF(comp.notes[piece.source]!.beats)}. Change it, move it or delete it.`);
+      say(selected === null ? 'Tap a line or space to add a note.' : `Selected ${spokenName(parseNote(piece.pitch))}, ${NAME_OF(comp.notes[piece.source]!.beats)}. Change it, move it or delete it.`);
       drawAll();
     });
-    songHost.replaceChildren(
-      ...(pieces.length === 0 ? [h('p', { class: 'compose__placeholder' }, 'Your tune will appear here.')] : []),
-      song.el,
-    );
+    songHost.replaceChildren(h('p', { class: 'compose__caption' }, pieces.length === 0 ? 'Your tune will appear here.' : 'Your tune'), song.el);
+    how.textContent = pieces.length === 0 ? 'Tap a line or space to add a note' : 'Tap a note below to change it';
+    root.classList.toggle('compose--first', pieces.length === 0);
     decorate();
     song.el.scrollLeft = song.el.scrollWidth;
   }
@@ -265,7 +265,7 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       ),
       h(
         'div',
-        { class: 'compose__row compose__edit', 'data-testid': 'compose-edit' },
+        { class: 'compose__row compose__edit', 'data-testid': 'compose-edit', hidden: sel ? undefined : '' },
         h('span', { class: 'compose__label' }, 'Selected note'),
         h('button', { class: 'secondary compose__btn', 'data-testid': 'compose-up', disabled: sel ? undefined : '', onClick: () => nudge(1) }, '▲', h('span', { class: 'vh' }, 'Higher')),
         h('button', { class: 'secondary compose__btn', 'data-testid': 'compose-down', disabled: sel ? undefined : '', onClick: () => nudge(-1) }, '▼', h('span', { class: 'vh' }, 'Lower')),
@@ -308,7 +308,7 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
     selected = null;
     savedId = undefined;
     buildInput();
-    say(`${clef === 'treble' ? 'Treble' : 'Bass'} clef. Tap the staff to add a note.`);
+    say(`${clef === 'treble' ? 'Treble' : 'Bass'} clef. Tap a line or space to add a note.`);
     drawAll();
   }
 
@@ -486,13 +486,13 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
     savedId = s.id;
     if (clefChanged || !input) buildInput();
     panel = 'none';
-    say('Opened. Tap the staff to add more notes.');
+    say('Opened. Tap a line or space to add more notes.');
     drawAll();
   }
 
   buildInput();
   drawAll();
-  say(`Tap the staff to add a note. Your tune can be up to ${MAX_BARS} bars.`);
+  say(`Your tune can be up to ${MAX_BARS} bars.`);
   return root;
 }
 

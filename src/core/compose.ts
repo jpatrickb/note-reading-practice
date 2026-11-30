@@ -207,28 +207,47 @@ export interface Store {
   setItem(key: string, value: string): void;
 }
 
-/** Everything a kid saved that still reads as a valid tune. Anything else (bad JSON, bad tunes) is skipped, never thrown. */
-export function loadSaved(store: Store): SavedTune[] {
-  let raw: unknown;
+/**
+ * The raw saved list, exactly as stored. An entry we cannot read (damaged, or written by a newer build) is kept as it
+ * is and counts toward the limit; it is never dropped by a later save. `damaged` = the value was not a list at all.
+ */
+function readRaw(store: Store): { items: unknown[]; damaged: boolean } {
   try {
     const text = store.getItem(SAVE_KEY);
-    raw = text ? JSON.parse(text) : [];
+    if (!text) return { items: [], damaged: false };
+    const raw: unknown = JSON.parse(text);
+    return Array.isArray(raw) ? { items: raw, damaged: false } : { items: [], damaged: true };
   } catch {
-    return [];
+    return { items: [], damaged: true };
   }
-  if (!Array.isArray(raw)) return [];
+}
+
+const entryId = (x: unknown): string | null => (typeof x === 'object' && x !== null && typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : null);
+
+/** The entry as a SavedTune if it is readable, else null. */
+function readable(x: unknown): SavedTune | null {
+  if (typeof x !== 'object' || x === null) return null;
+  const { id, text } = x as Record<string, unknown>;
+  if (typeof id !== 'string' || typeof text !== 'string' || !/^[\w-]{1,24}$/.test(id) || !readSaved(id, text)) return null;
+  return { id, text };
+}
+
+/** Every saved tune that still reads as a valid tune (anything else is skipped, never thrown, and never deleted). */
+export function loadSaved(store: Store): SavedTune[] {
   const out: SavedTune[] = [];
   const seen = new Set<string>();
-  for (const x of raw) {
-    if (typeof x !== 'object' || x === null) continue;
-    const { id, text } = x as Record<string, unknown>;
-    if (typeof id !== 'string' || typeof text !== 'string' || !/^[\w-]{1,24}$/.test(id) || seen.has(id) || !readSaved(id, text)) continue;
-    seen.add(id);
-    out.push({ id, text });
-    if (out.length >= MAX_SAVED) break;
+  for (const x of readRaw(store).items) {
+    const r = readable(x);
+    if (r && !seen.has(r.id)) {
+      seen.add(r.id);
+      out.push(r);
+    }
   }
   return out;
 }
+
+/** How many entries are stored, readable or not. */
+export const savedCount = (store: Store): number => readRaw(store).items.length;
 
 /** A saved tune's composition (the editor's view of it), or null if it is not valid. */
 export function readSaved(id: string, text: string): Composition | null {
@@ -239,17 +258,11 @@ export function readSaved(id: string, text: string): Composition | null {
   }
 }
 
-/** Writes the list. If the stored value was unreadable, keep a copy of it first so nothing is lost silently. */
-function writeSaved(store: Store, list: readonly SavedTune[]): boolean {
+/** Writes the list. The previous raw value is backed up first (always, when there was one), so nothing is lost silently. */
+function writeRaw(store: Store, list: readonly unknown[]): boolean {
   try {
     const before = store.getItem(SAVE_KEY);
-    if (before) {
-      try {
-        if (!Array.isArray(JSON.parse(before))) store.setItem(`${SAVE_KEY}:unreadable`, before);
-      } catch {
-        store.setItem(`${SAVE_KEY}:unreadable`, before);
-      }
-    }
+    if (before) store.setItem(`${SAVE_KEY}:backup`, before);
     store.setItem(SAVE_KEY, JSON.stringify(list));
     return true;
   } catch {
@@ -259,27 +272,29 @@ function writeSaved(store: Store, list: readonly SavedTune[]): boolean {
 
 export type SaveResult = { ok: true; id: string; saved: SavedTune[] } | { ok: false; reason: string };
 
-/** Save the composition: replaces the tune with `id` (the one being edited), else takes a free slot. */
+/** Save the composition: replaces the tune with `id` (the one being edited), else takes a free slot. Unreadable entries stay as they are. */
 export function saveComposition(store: Store, c: Composition, id?: string): SaveResult {
   const tune = toTune(c);
   if (!tune) return { ok: false, reason: 'Add a note first.' };
-  const list = loadSaved(store);
-  const at = id ? list.findIndex((s) => s.id === id) : -1;
+  const { items } = readRaw(store);
+  const at = id ? items.findIndex((x) => entryId(x) === id && readable(x)) : -1;
   let useId = id;
   if (at < 0) {
-    if (list.length >= MAX_SAVED) return { ok: false, reason: `You can keep ${MAX_SAVED} tunes. Delete one to save a new one.` };
-    for (let n = 1; !useId || list.some((s) => s.id === useId); n++) useId = `t${n}`;
+    if (items.length >= MAX_SAVED) return { ok: false, reason: `You have ${items.length} tunes; delete one to save.` };
+    const taken = new Set(items.map(entryId));
+    for (let n = 1; !useId || taken.has(useId); n++) useId = `t${n}`;
   }
   const entry: SavedTune = { id: useId!, text: formatTune({ ...tune, id: useId! }) };
-  const next = at >= 0 ? list.map((s, i) => (i === at ? entry : s)) : [...list, entry];
-  if (!writeSaved(store, next)) return { ok: false, reason: 'Could not save on this device.' };
-  return { ok: true, id: entry.id, saved: next };
+  const next = at >= 0 ? items.map((x, i) => (i === at ? entry : x)) : [...items, entry];
+  if (!writeRaw(store, next)) return { ok: false, reason: 'Could not save on this device.' };
+  return { ok: true, id: entry.id, saved: loadSaved(store) };
 }
 
 export function deleteSaved(store: Store, id: string): SavedTune[] {
-  const next = loadSaved(store).filter((s) => s.id !== id);
-  writeSaved(store, next);
-  return next;
+  const { items } = readRaw(store);
+  const next = items.filter((x) => !(entryId(x) === id && readable(x)));
+  if (next.length !== items.length) writeRaw(store, next);
+  return loadSaved(store);
 }
 
 // ───────────────────────────── sharing (URL fragment, no server) ─────────────────────────────
