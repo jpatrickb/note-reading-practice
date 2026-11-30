@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { themeBootScript } from './src/ui/themeBootScript.ts';
@@ -66,6 +67,8 @@ export default defineConfig({
   // The commit date (else build time): sync trusts a server date only from 30 days before it to 5 years after.
   define: { __BUILD_TIME__: JSON.stringify(commitTime()) },
   plugins: [themeBoot(), serviceWorker()],
+  // Two pages: the kids' app and the teacher page (teacher.html, #42). The teacher's own files are not precached (src/pwa/precache.ts).
+  build: { rollupOptions: { input: { index: fileURLToPath(new URL('./index.html', import.meta.url)), teacher: fileURLToPath(new URL('./teacher.html', import.meta.url)) } } },
   server: { allowedHosts: ['.trycloudflare.com'] },
   test: {
     include: ['tests/**/*.test.ts'],
