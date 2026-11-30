@@ -46,7 +46,8 @@ done
     f="${n/\#/s}.mp3"
     # RMS of the first 0.5 s of the encoded file, as the browser will decode it (checked by tests/sampler.test.ts).
     db=$(ffmpeg -nostdin -i "$OUT/$f" -af "atrim=0:0.5,astats=measure_perchannel=none:measure_overall=RMS_level" -f null - 2>&1 | awk '/RMS level dB/ {v=$NF} END {printf "%.1f", v}')
-    printf '    { "note": "%s", "midi": %d, "file": "%s", "rmsDb": %s }' "$n" "$midi" "$f" "$db"
+    pk=$(ffmpeg -nostdin -i "$OUT/$f" -af "astats=measure_perchannel=none:measure_overall=Peak_level" -f null - 2>&1 | awk '/Peak level dB/ {v=$NF} END {printf "%.1f", v}')
+    printf '    { "note": "%s", "midi": %d, "file": "%s", "rmsDb": %s, "peakDb": %s }' "$n" "$midi" "$f" "$db" "$pk"
   done
   echo
   echo '  ]'

@@ -17,8 +17,15 @@ export interface SampleManifest {
 
 /** Farthest a sample may be pitch-shifted (semitones). The shipped set is at most 1.5 away. */
 export const MAX_SHIFT = 2;
-/** Gain applied on top of the voice volume: the samples are normalized to about -19 dBFS RMS. */
-export const SAMPLE_GAIN = 2.5;
+/** Gain applied on top of the voice volume (samples are normalized to about -19 dBFS RMS). Sized so the
+ *  worst realistic mix (see tests/sampler.test.ts) peaks at or below 1.0 before the master limiter. */
+export const SAMPLE_GAIN = 1.6;
+/** The farthest shift a note may need for the piano to be used for it: what the complete set needs. */
+export const FULL_SET_SHIFT = 1.5;
+/** Samples decoded at once (decoding is CPU work that can stall an old iPad). */
+export const DECODE_AT_ONCE = 3;
+/** The range the app uses (C3 to C6) is loaded first. */
+export const CORE_RANGE: readonly [number, number] = [48, 84];
 /** Attack ramp (s): the samples start at silence, this only guards against a click on a late start. */
 export const ATTACK = 0.003;
 /** Fade (s) when a voice is stopped early (stopAll, polyphony steal, mute): in the 30-80 ms band, click-free. */
@@ -105,9 +112,20 @@ export class Sampler {
     this.now = deps.now ?? Date.now;
   }
 
-  /** True once any sample is decoded (notes near a decoded sample can already use it). */
+  /** True once any sample is decoded. */
   get ready(): boolean {
     return this.midis.length > 0;
+  }
+
+  /**
+   * Can the piano play all of these notes as well as the complete set would? The Synth asks this once per
+   * note, chord or sequence and uses the piano for all of it or none, so a tune never mixes timbres.
+   */
+  covers(midis: readonly number[]): boolean {
+    return midis.length > 0 && midis.every((m) => {
+      const p = pickSample(this.midis, m);
+      return p !== null && Math.abs(12 * Math.log2(p.rate)) <= FULL_SET_SHIFT + 1e-9;
+    });
   }
 
   /**
@@ -134,12 +152,15 @@ export class Sampler {
     if (!res.ok) throw new Error(`manifest: HTTP ${res.status}`);
     const manifest = (await res.json()) as SampleManifest;
     const todo = manifest.samples.filter((s) => !this.buffers.has(s.midi));
-    // Fetched in parallel, nearest middle C first (the region the app
-    // uses most), so those can sound before the rest has arrived.
-    const order = [...todo].sort((a, b) => Math.abs(a.midi - 60) - Math.abs(b.midi - 60));
+    // C3 to C6 first (nearest middle C first), then the rest, a few at a time.
+    const [lo, hi] = CORE_RANGE;
+    const core = (m: number) => (m >= lo && m <= hi ? 0 : 1);
+    const order = [...todo].sort((a, b) => core(a.midi) - core(b.midi) || Math.abs(a.midi - 60) - Math.abs(b.midi - 60));
     let failed = 0;
-    await Promise.all(
-      order.map(async (s) => {
+    let next = 0;
+    const worker = async () => {
+      while (next < order.length) {
+        const s = order[next++]!;
         try {
           const r = await this.fetchFn(this.base + s.file);
           if (!r.ok) throw new Error(`${s.file}: HTTP ${r.status}`);
@@ -149,8 +170,9 @@ export class Sampler {
         } catch {
           failed++;
         }
-      }),
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(DECODE_AT_ONCE, order.length) }, worker));
     this.done = failed === 0;
   }
 
@@ -168,6 +190,13 @@ export class Sampler {
       const level = volume * SAMPLE_GAIN;
       const release = Math.min(NATURAL_RELEASE, duration / 2);
       const end = t + duration;
+      /** The level the envelope below has at time `x` (for stops on browsers without cancelAndHoldAtTime). */
+      const envelopeAt = (x: number): number => {
+        if (x <= t) return 0;
+        if (x < t + ATTACK) return (level * (x - t)) / ATTACK;
+        if (x < end - release) return level;
+        return x >= end ? 0 : (level * (end - x)) / release;
+      };
       const out = ctx.createGain();
       out.gain.setValueAtTime(0, t);
       out.gain.linearRampToValueAtTime(level, t + ATTACK);
@@ -200,11 +229,14 @@ export class Sampler {
         kill: (at) => {
           if (gone || cleanup !== null) return;
           // Hold the level where it is (no jump), then a short linear fade to silence and stop.
-          const g = out.gain;
+          const g = out.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
           const now = Math.max(at, ctx.currentTime);
-          const current = Math.max(0, Math.min(level, g.value));
-          g.cancelScheduledValues(now);
-          g.setValueAtTime(current, now);
+          if (typeof g.cancelAndHoldAtTime === 'function') g.cancelAndHoldAtTime(now);
+          else {
+            // Older browsers: restart from the level our own envelope has at `now` (never a jump).
+            g.cancelScheduledValues(now);
+            g.setValueAtTime(envelopeAt(now), now);
+          }
           g.linearRampToValueAtTime(0, now + STOP_FADE);
           try {
             src.stop(now + STOP_FADE + 0.01);

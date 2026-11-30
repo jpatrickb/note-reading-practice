@@ -6,12 +6,12 @@ import { MAX_SHIFT, SAMPLE_GAIN, STOP_FADE, Sampler, freqToMidi, pickSample } fr
 import { type NoteEvent, midiToFreq } from '../src/audio/sequence';
 import type { SilentSwitchKeepAlive } from '../src/audio/silentSwitch';
 import { precacheList } from '../src/pwa/precache';
-import { Synth } from '../src/audio/synth';
+import { SYNTH_LEVEL, Synth } from '../src/audio/synth';
 
 const DIR = join(process.cwd(), 'public/audio/piano');
 const at = (f: string) => join(DIR, f);
 const manifest = JSON.parse(readFileSync(at('manifest.json'), 'utf8')) as {
-  samples: { note: string; midi: number; file: string; rmsDb: number }[];
+  samples: { note: string; midi: number; file: string; rmsDb: number; peakDb: number }[];
   maxBytes: number;
   license: string;
 };
@@ -274,11 +274,10 @@ describe('sample voice', () => {
     synth.note(midiToFreq(50), 0, 2, 0.35);
     ctx.advance(0.5);
     const gain = ctx.nodes.filter((n): n is FakeGain => n instanceof FakeGain).at(-1)!;
-    gain.gain.value = 0.6; // level the audio thread would report mid-note
     synth.stopAll();
     const calls = gain.gain.calls.slice(-3);
     expect(calls[0]).toEqual(['cancel', 10.5]);
-    expect(calls[1]).toEqual(['set', 0.6, 10.5]); // holds the current level, no jump
+    expect(calls[1]).toEqual(['set', expect.closeTo(0.35 * SAMPLE_GAIN, 10), 10.5]); // holds the envelope's level, no jump
     expect(calls[2]![0]).toBe('lin');
     expect(calls[2]![1]).toBe(0);
     const fade = calls[2]![2]! - 10.5;
@@ -290,6 +289,20 @@ describe('sample voice', () => {
     vi.advanceTimersByTime(200);
     expect(src.live).toBe(false);
     expect(gain.live).toBe(false);
+  });
+
+  it('uses cancelAndHoldAtTime where the browser has it', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    synth.note(midiToFreq(50), 0, 2, 0.35);
+    const gain = ctx.nodes.filter((n): n is FakeGain => n instanceof FakeGain).at(-1)!;
+    const hold = vi.fn();
+    (gain.gain as unknown as { cancelAndHoldAtTime: unknown }).cancelAndHoldAtTime = hold;
+    ctx.advance(0.5);
+    synth.stopAll();
+    expect(hold).toHaveBeenCalledWith(10.5);
+    expect(gain.gain.calls.some(([k]) => k === 'cancel')).toBe(false);
+    expect(gain.gain.calls.at(-1)).toEqual(['lin', 0, expect.closeTo(10.55, 10)]);
   });
 
   it('cleans up when a note ends by itself', async () => {
@@ -342,6 +355,122 @@ describe('sample voice', () => {
     synth.note(440);
     expect(ctx.oscs).toHaveLength(4);
     expect(ctx.sources).toHaveLength(0);
+  });
+});
+
+describe('one timbre per note, chord or sequence', () => {
+  it('uses the synth for the whole sequence when a note needs a sample that is not decoded yet', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    const seen: number[] = [];
+    const h = synth.playSequence([mel(48, 0), mel(51, 1), mel(80, 2)], { bpm: 120, onNote: (i) => seen.push(i) }); // 80 has no sample
+    for (let i = 0; i < 40; i++) { ctx.advance(0.05); vi.advanceTimersByTime(50); }
+    await h.done;
+    expect(ctx.sources).toHaveLength(0);
+    expect(ctx.oscs.length).toBeGreaterThan(0);
+    expect(seen).toEqual([0, 1, 2]);
+  });
+
+  it('does not switch to the piano in the middle of a sequence that started on the synth', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { ctx, synth } = setup(server({ 'c.mp3': () => gate.then(() => new Response('data')) }));
+    await flush(); // a.mp3 and b.mp3 decoded, c.mp3 pending
+    const h = synth.playSequence([mel(48, 0), mel(54, 1), mel(51, 2)], { bpm: 120 }); // needs 54: not ready
+    release();
+    await flush();
+    for (let i = 0; i < 60; i++) { ctx.advance(0.05); vi.advanceTimersByTime(50); }
+    await h.done;
+    expect(ctx.sources).toHaveLength(0);
+    synth.playSequence([mel(54, 0)], { bpm: 120 }); // next question: decoded now, piano
+    expect(ctx.sources).toHaveLength(1);
+  });
+
+  it('chords are all piano or all synth', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    synth.chord([48, 51, 90]);
+    expect(ctx.sources).toHaveLength(0);
+    expect(ctx.oscs.length).toBe(9);
+  });
+
+  it('covers() needs the same shift as the complete set (at most 1.5 semitones)', async () => {
+    const { sampler } = setup();
+    await flush();
+    expect(sampler.covers([48, 49, 50, 51, 52, 53, 54, 55])).toBe(true);
+    expect(sampler.covers([56])).toBe(false); // 2 away: allowed shift, but not as good as the full set
+    expect(sampler.covers([])).toBe(false);
+  });
+});
+
+describe('decoding', () => {
+  it('decodes at most 3 at a time, the C3-C6 range before the rest', async () => {
+    const midis = [21, 24, 36, 48, 51, 60, 72, 84, 96, 108];
+    const manifest = { samples: midis.map((m) => ({ midi: m, file: `${m}.mp3` })) };
+    const order: number[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const ctx = new FakeContext();
+    ctx.decodeAudioData.mockImplementation(((_d: ArrayBuffer, ok?: (b: unknown) => void) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      return new Promise((r) => setTimeout(() => { active--; ok?.({}); r({}); }, 5));
+    }) as never);
+    const fetchFn = vi.fn((url: string) => {
+      const f = url.split('/').pop()!;
+      if (f !== 'manifest.json') order.push(Number(f.replace('.mp3', '')));
+      return OK(f === 'manifest.json' ? manifest : 'x');
+    });
+    const sampler = new Sampler({ baseUrl: 'https://x.test/', fetchFn, now: () => 0 });
+    const p = sampler.load(ctx as unknown as AudioContext);
+    for (let i = 0; i < 40; i++) { await flush(); vi.advanceTimersByTime(5); }
+    await p;
+    expect(maxActive).toBeLessThanOrEqual(3);
+    expect(order.slice(0, 5).sort((a, b) => a - b)).toEqual([48, 51, 60, 72, 84]);
+    expect(order).toHaveLength(10);
+  });
+});
+
+describe('master limiter', () => {
+  it('puts a compressor between the master gain and the speakers when the context has one', () => {
+    const ctx = new FakeContext() as FakeContext & { createDynamicsCompressor?: () => unknown };
+    const comp = Object.assign(new FakeNode(), { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 } });
+    ctx.createDynamicsCompressor = () => comp;
+    const synth = new Synth({ createContext: () => ctx as unknown as AudioContext, keepAlive: { start: vi.fn(), stop: vi.fn(), touch: vi.fn() } as unknown as SilentSwitchKeepAlive, sampler: null });
+    synth.unlock();
+    expect(comp.connected.has(ctx.destination)).toBe(true);
+    expect(comp.threshold.value).toBeLessThan(0);
+    expect(comp.ratio.value).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe('no clipping in the worst realistic mix', () => {
+  // A new melody note (the loudest register the app uses), a 3-note chord, a bass note, and the kid's
+  // previously tapped note still ringing. Onsets add their sample's peak (worst case: all coherent);
+  // the ringing note adds its sustained level (RMS x 1.5 crest).
+  const lin = (db: number) => 10 ** (db / 20);
+  const of = (note: string) => manifest.samples.find((s) => s.note === note)!;
+  const peak = (note: string, vol: number) => lin(of(note).peakDb) * vol * SAMPLE_GAIN;
+  const ring = (note: string, vol: number) => lin(of(note).rmsDb) * 1.5 * vol * SAMPLE_GAIN;
+
+  it('sums to at most 1.0 before the limiter, for any register', () => {
+    for (const [melody, chord, bass] of [
+      ['C6', ['C4', 'D#4', 'F#4'], 'C2'],
+      ['C6', ['C5', 'D#5', 'F#5'], 'C3'],
+      ['A5', ['C3', 'D#3', 'F#3'], 'C2'],
+      ['C4', ['C4', 'D#4', 'F#4'], 'C2'],
+    ] as const) {
+      const sum = peak(melody, 0.35) + chord.reduce((a, c) => a + peak(c, 0.16), 0) + peak(bass, 0.24) + ring('C6', 0.35);
+      expect(sum, `${melody} ${chord.join()} ${bass}`).toBeLessThanOrEqual(1.0);
+    }
+  });
+
+  it('keeps the fallback synth at the piano level (no jump when switching)', async () => {
+    const withSampler = setup();
+    await flush();
+    withSampler.synth.note(midiToFreq(90), 0, 1, 0.35); // not covered: synth
+    const env = (withSampler.ctx.nodes.find((n) => n instanceof FakeGain && n.gain.calls.length > 0 && n !== withSampler.ctx.nodes[0]) as FakeGain).gain.calls;
+    expect(env[1]![1]).toBeCloseTo(0.35 * SYNTH_LEVEL, 10);
   });
 });
 
