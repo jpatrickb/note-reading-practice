@@ -82,7 +82,7 @@ export class Synth {
   private readonly createContext: () => AudioContext | null;
   private readonly keepAlive: SilentSwitchKeepAlive;
   private unlocked = false;
-  /** Audio-clock time when everything scheduled so far has stopped being audible. */
+  /** Wall-clock time (performance.now) when everything scheduled so far has stopped being audible. Not the audio clock: a stalled audio clock must never make anyone wait. */
   private audibleUntil = 0;
 
   constructor(deps: SynthDeps = {}) {
@@ -111,9 +111,8 @@ export class Synth {
    */
   pendingMs(): number {
     const ctx = this.ctx;
-    // A suspended context's clock does not move and nothing is heard: never make the kid wait for it.
     if (!ctx || this._muted || ctx.state !== 'running') return 0;
-    return Math.max(0, (this.audibleUntil - ctx.currentTime) * 1000);
+    return Math.max(0, this.audibleUntil - performance.now());
   }
 
   unlock(): void {
@@ -162,7 +161,7 @@ export class Synth {
 
     this.keepAlive.touch();
     const t0 = ctx.currentTime + START_DELAY;
-    this.audibleUntil = Math.max(this.audibleUntil, t0 + tl.total);
+    this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (START_DELAY + tl.total) * 1000);
     let next = 0; // next note to schedule
     let called = 0; // next note to announce via onNote
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -177,7 +176,7 @@ export class Synth {
       if (timer !== null) clearInterval(timer);
       timer = null;
       this.sequences.delete(stop);
-      if (silence) this.audibleUntil = Math.min(this.audibleUntil, ctx.currentTime);
+      if (silence) this.audibleUntil = Math.min(this.audibleUntil, performance.now());
       if (silence) for (const v of mine) this.killVoice(v);
       mine.clear();
       finish();
@@ -214,7 +213,7 @@ export class Synth {
 
   /** Silence everything now (call on screen change): live notes, queued notes and running sequences. */
   stopAll(): void {
-    if (this.ctx) this.audibleUntil = this.ctx.currentTime;
+    this.audibleUntil = 0;
     for (const stop of [...this.sequences]) stop();
     const ctx = this.ctx;
     if (!ctx) return;
@@ -233,7 +232,7 @@ export class Synth {
     if (!ctx || !master) return null;
 
     const now = ctx.currentTime;
-    this.audibleUntil = Math.max(this.audibleUntil, t + Math.min(duration, AUDIBLE_TAIL));
+    this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (t - now + Math.min(duration, AUDIBLE_TAIL)) * 1000);
     const live = [...this.voices].filter((v) => v.end > now);
     if (live.length >= MAX_VOICES) {
       const victim = pickVoiceToSteal(live, kind);
