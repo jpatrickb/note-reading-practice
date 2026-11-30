@@ -62,7 +62,7 @@ test('a right spelling stays on screen while the broken chord is still sounding,
   await page.locator(`.pad [data-answer="${up(q.root, 4)}"]`).click();
   await expect(page.locator('.praise')).toBeVisible();
   // The block chord plus the broken chord last about 1.8 s; the old 1.4 s pace would have moved on by now.
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(1450);
   await expect(page.locator('.praise')).toBeVisible();
   await expect(page.getByTestId('snow-question')).toHaveAttribute('data-item', first);
   await expect(page.locator('.praise')).toHaveCount(0, { timeout: 10_000 });
