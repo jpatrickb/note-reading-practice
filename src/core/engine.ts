@@ -460,8 +460,8 @@ export function createEngine<I extends PracticeItem, A extends string = Letter>(
   function newStudent(): StudentState {
     const items: Record<string, ItemState> = {};
     for (const item of set.items) items[item.id] = freshItem();
-    for (const lane of Object.values(set.groups)) {
-      for (const item of lane.slice(0, initialUnlock)) items[item.id]!.unlocked = true;
+    for (const [name, lane] of Object.entries(set.groups)) {
+      for (const item of lane.slice(0, set.laneInitialUnlock?.[name] ?? initialUnlock)) items[item.id]!.unlocked = true;
     }
     return { version: 1, items, rtBaseline: 0, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} };
   }
