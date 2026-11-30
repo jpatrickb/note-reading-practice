@@ -1,0 +1,196 @@
+import { readFileSync } from 'node:fs';
+import { type BrowserContext, type Page, type Route, expect, test } from '@playwright/test';
+import { codeFor, fakeCode } from '../tests/teacherFixtures';
+
+// Teacher page: student detail and roster backup (#43), with /api/* mocked (never the real service).
+// Read-only server: GET /api/sync, POST /api/sync/batch, GET /api/health. Every request is recorded.
+
+test.use({ serviceWorkers: 'block' });
+
+interface Api {
+  records: Map<string, { progress: string; version: number }>;
+  requests: { method: string; url: string; body: string | null }[];
+}
+
+async function mockApi(api: Api, context: BrowserContext): Promise<void> {
+  const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: JSON.stringify(body) });
+  await context.route('**/api/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    api.requests.push({ method: req.method(), url: req.url(), body: req.postData() });
+    if (url.pathname === '/api/health') return json(route, 200, { ok: true });
+    if (url.pathname === '/api/sync/batch' && req.method() === 'POST') {
+      const { codes } = JSON.parse(req.postData() ?? '{}') as { codes: string[] };
+      return json(route, 200, { records: codes.map((c) => (api.records.has(c) ? { ...api.records.get(c), updatedAt: Date.now() } : null)) });
+    }
+    if (url.pathname === '/api/sync' && req.method() === 'GET') {
+      const rec = api.records.get(req.headers()['x-sync-code'] ?? '');
+      return rec ? json(route, 200, { ...rec, updatedAt: Date.now() }) : json(route, 404, { error: 'not_found' });
+    }
+    return json(route, 405, { error: 'method_not_allowed' });
+  });
+}
+
+const newApi = (): Api => ({ records: new Map(), requests: [] });
+const progress = (silver: number) => codeFor({ modes: { name: { silver, learning: 2 } }, lastAgoHours: 6, daysAgo: [0, 1, 3] }, Date.now());
+const moreProgress = () => codeFor({ modes: { name: { silver: 4, gold: 1, learning: 2, faded: 1 }, letters: { silver: 2 } }, lastAgoHours: 20, daysAgo: [0, 1, 4, 8, 9] }, Date.now());
+const rows = (page: Page) => page.getByTestId('student-row');
+
+async function open(page: Page, api: Api, context: BrowserContext) {
+  await mockApi(api, context);
+  await page.goto('/teacher.html');
+}
+
+async function addStudent(page: Page, name: string, syncCode: string) {
+  await page.getByTestId('student-name').fill(name);
+  await page.getByTestId('student-code').fill(syncCode);
+  await page.getByTestId('add-student').click();
+}
+
+test('open a student: every mode’s map, a lesson summary, calendar, seen cleared, no names in the address, nothing written', async ({ page, context }) => {
+  const api = newApi();
+  api.records.set(fakeCode(1), { progress: progress(2), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava Quill', fakeCode(1));
+  await expect(rows(page)).toHaveCount(1);
+  api.records.set(fakeCode(1), { progress: moreProgress(), version: 2 });
+  await page.getByTestId('refresh').click();
+  await expect(page.getByTestId('new')).toBeVisible();
+  const url = page.url();
+  const title = await page.title();
+
+  await page.getByTestId('open').click();
+  const detail = page.getByTestId('detail');
+  await expect(detail.getByRole('heading', { name: 'Ava Quill' })).toBeFocused();
+  await expect(detail.getByTestId('lesson-summary')).toContainText('New since you last looked');
+  await expect(detail.getByTestId('lesson-summary')).toContainText(/Practiced \d of 4 days this week/);
+  await expect(detail.getByTestId('mode-map')).toHaveCount(2);
+  await expect(detail.getByTestId('mode-map').first()).toContainText('Name It');
+  await expect(detail.getByTestId('calendar').locator('tbody tr')).toHaveCount(3);
+  await expect(detail.getByTestId('clefs')).toContainText('Bass');
+  expect(page.url()).toBe(url);
+  expect(await page.title()).toBe(title);
+  expect(await page.evaluate(() => history.state)).toBeNull();
+
+  // Opening counts as looking: back in the list nothing is new, and it stays that way after a reload.
+  await detail.getByTestId('back').click();
+  await expect(page.getByTestId('open')).toBeFocused();
+  await expect(page.getByTestId('new')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId('new')).toHaveCount(0);
+
+  // Escape also goes back.
+  await page.getByTestId('open').click();
+  await expect(detail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toBeHidden();
+
+  for (const r of api.requests) {
+    expect(['GET', 'POST']).toContain(r.method);
+    expect(`${r.url}${r.body ?? ''}`).not.toMatch(/Ava|Quill/);
+  }
+});
+
+test('a code the server does not know opens to a plain message, with no maps', async ({ page, context }) => {
+  const api = newApi();
+  api.records.set(fakeCode(1), { progress: progress(2), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava', fakeCode(1));
+  await expect(rows(page)).toHaveCount(1);
+  api.records.clear();
+  await page.reload();
+  await expect(rows(page)).toHaveAttribute('data-state', 'notfound');
+  await page.getByTestId('open').click();
+  await expect(page.getByTestId('detail-status')).toContainText('Not found');
+  await expect(page.getByTestId('mode-map')).toHaveCount(0);
+});
+
+test('export the roster, import it in a fresh context (merged by code, after a confirmation); bad files are refused', async ({ page, context, browser }, info) => {
+  const api = newApi();
+  api.records.set(fakeCode(1), { progress: progress(3), version: 1 });
+  api.records.set(fakeCode(2), { progress: progress(2), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava', fakeCode(1));
+  await addStudent(page, 'Ben', fakeCode(2));
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByTestId('roster-tools-note')).toContainText('secret sync codes');
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export').click()]);
+  expect(download.suggestedFilename()).toBe('note-reader-roster.json');
+  const file = info.outputPath('roster.json');
+  await download.saveAs(file);
+  expect(readFileSync(file, 'utf8')).toContain('Keep it private');
+
+  // A fresh browser context (another device) with one of the two already in its list.
+  const ctx2 = await browser.newContext({ serviceWorkers: 'block' });
+  const page2 = await ctx2.newPage();
+  const api2 = newApi();
+  api2.records = api.records;
+  await open(page2, api2, ctx2);
+  await addStudent(page2, 'Ben (renamed here)', fakeCode(2));
+  await expect(rows(page2)).toHaveCount(1);
+
+  await page2.getByTestId('import-file').setInputFiles(file);
+  const confirm = page2.getByTestId('import-confirm');
+  await expect(confirm).toContainText('1 student');
+  await expect(confirm).toContainText('1 already is in your list');
+  await expect(rows(page2)).toHaveCount(1); // nothing happens until she says so
+  await page2.getByTestId('import-no').click();
+  await expect(rows(page2)).toHaveCount(1);
+
+  await page2.getByTestId('import-file').setInputFiles(file);
+  await page2.getByTestId('import-yes').click();
+  await expect(rows(page2)).toHaveCount(2);
+  await expect(rows(page2).filter({ hasText: 'Ava' })).toContainText('Today');
+  await expect(rows(page2).filter({ hasText: 'Ben (renamed here)' })).toHaveCount(1); // a name already on the list is kept
+  await expect(page2.getByTestId('student-name-text').filter({ hasText: /^Ben$/ })).toHaveCount(0);
+
+  // Importing the same file again changes nothing.
+  await page2.getByTestId('import-file').setInputFiles(file);
+  await expect(page2.getByTestId('tools-message')).toContainText('already in your list');
+  await expect(page2.getByTestId('import-confirm')).toHaveCount(0);
+
+  // Bad files: friendly messages, nothing added.
+  const bad = async (name: string, content: string, message: RegExp) => {
+    await page2.getByTestId('import-file').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(content) });
+    await expect(page2.getByTestId('tools-message')).toContainText(message);
+    await expect(rows(page2)).toHaveCount(2);
+  };
+  await bad('a.json', '{nope', /could not be read/);
+  await bad('b.json', JSON.stringify({ hello: 'world' }), /not a Note Reader roster backup/);
+  await bad('c.json', JSON.stringify({ app: 'note-reader-roster', v: 1, students: [{ name: '<img src=x onerror=alert(1)>', code: 'bad code' }] }), /not a name with a valid sync code/);
+  await bad('d.json', 'x'.repeat(500_000), /too big/);
+  for (const r of api2.requests) expect(['GET', 'POST']).toContain(r.method);
+  await ctx2.close();
+});
+
+test('"Remove everyone" closes an open student and leaves nothing behind', async ({ page, context }) => {
+  const api = newApi();
+  api.records.set(fakeCode(1), { progress: progress(2), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava', fakeCode(1));
+  await page.getByTestId('open').click();
+  await page.getByTestId('wipe').click();
+  await page.getByTestId('wipe-confirm').click();
+  await expect(page.getByTestId('detail')).toBeHidden();
+  await expect(page.getByTestId('empty')).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toMatch(/Ava|plum/);
+});
+
+test('the detail and the backup tools fit and are touchable at 1180x820 and 1280x720', async ({ page, context }) => {
+  const api = newApi();
+  api.records.set(fakeCode(1), { progress: moreProgress(), version: 1 });
+  await open(page, api, context);
+  await addStudent(page, 'Ava', fakeCode(1));
+  await expect(rows(page)).toHaveCount(1);
+  for (const size of [{ width: 1180, height: 820 }, { width: 1280, height: 720 }]) {
+    await page.setViewportSize(size);
+    await page.getByTestId('open').click();
+    await expect(page.getByTestId('detail')).toBeVisible();
+    const small = await page.getByTestId('detail').locator('button').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).length);
+    expect(small).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByTestId('back').click();
+    for (const id of ['export', 'import']) expect((await page.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+});

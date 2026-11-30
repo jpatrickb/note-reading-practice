@@ -366,15 +366,40 @@
 .t-map {
   overflow-x: auto;
 }
+/* The maps draw small inline icons that the kids' app sizes in its world stylesheet (not loaded here). */
+.t-map .icon {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -0.2em;
+}
+.t-map .icon .i-fill {
+  fill: currentColor;
+  stroke: none;
+}
+.t-map .legend__icon,
+.t-map .unlocked__icon,
+.t-map .lm-map__lock {
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+}
 .t-cal {
   border-collapse: separate;
   border-spacing: 4px;
   width: 100%;
 }
 .t-cal caption {
-  text-align: left;
-  font-weight: 700;
-  margin-bottom: 4px;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 .t-cal th {
   font-weight: 600;

@@ -526,7 +526,7 @@ export function startTeacherPage(o: TeacherOptions): void {
             : h('ul', {}, ...polish.slice(0, 12).map((p) => h('li', {}, p.label)), more(polish.length)),
       ),
     );
-    const clefWords = { practicing: 'in practice', waiting: 'waiting its turn (joins in once the first clef is solid; this is planned)', 'not-started': 'not started yet' } as const;
+    const clefWords = { practicing: 'in practice', waiting: 'joins later (planned)', 'not-started': 'not started yet' } as const;
     right.append(
       h(
         'section',
@@ -541,7 +541,7 @@ export function startTeacherPage(o: TeacherOptions): void {
                 h('li', {}, h('b', {}, c.modeTitle), ': ', c.lanes.map((l) => `${l.clef === 'treble' ? 'Treble' : 'Bass'} ${clefWords[l.status]}${l.placementOpen ? ', placement round not used yet' : ''}`).join('; ')),
               ),
             ),
-        h('p', { class: 'muted' }, 'Which clef a child chose is not part of the synced progress, so this shows progress only.'),
+        h('p', { class: 'muted' }, 'A second clef joins in once the first is solid; waiting is planned, not a gap. Which clef a child chose is not part of the synced progress, so this shows progress only.'),
       ),
     );
     cols.append(left, right);
@@ -614,7 +614,7 @@ export function startTeacherPage(o: TeacherOptions): void {
     const plan = pending?.plan;
     tools.append(
       h('h2', {}, 'Backup and move to another device'),
-      h('p', {}, 'The backup file contains your students’ names and their secret sync codes. Keep it private: do not share it or put it anywhere others can open it. It is only saved to, and read from, this device.'),
+      h('p', { 'data-testid': 'roster-tools-note' }, 'The backup file contains your students’ names and their secret sync codes. Keep it private: do not share it or put it anywhere others can open it. It is only saved to, and read from, this device.'),
       h(
         'div',
         { class: 'row' },
