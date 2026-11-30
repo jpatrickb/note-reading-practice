@@ -17,7 +17,7 @@ import { CORE_MODES } from '../src/core/modes';
 import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
 import { KEY_SIG_MODE, keySigAnswerSpace } from '../src/core/keySignatures';
-import { SNOWMAN_MODE, buildAnswerSpace, qualityAnswerSpace, spellAnswerSpace } from '../src/core/snowman';
+import { SNOWMAN, SNOWMAN_MODE, buildAnswerSpace, spellAnswerSpace } from '../src/core/snowman';
 import { WORD_MODE, setNameItSource } from '../src/core/wordDecoder';
 import { WORD_LISTS } from '../src/core/words';
 import { STEP_ANSWERS, STEP_SKIP_MODE } from '../src/core/stepSkip';
@@ -89,6 +89,9 @@ const echoWindow = (n: number) => {
   return ECHO_KEYS.slice(from, from + n);
 };
 
+/** The answers a masher or guesser can use in the major/minor combos: the spelling pairs, plus every item's answer (the full 441-pair quality pad is simulated in tests/snowman-quality.test.ts; here it would make the per-button masher loop take 20s+). */
+const QUALITY_COMBO_SPACE = [...new Set([...spellAnswerSpace(), ...SNOWMAN.items.map((i) => SNOWMAN.answerOf(i))])];
+
 const CASES: Case[] = [
   { name: 'Name It', mode: NAME_IT_MODE, groups: ['treble', 'bass'], space: LETTERS, luckySilver: 0 },
   { name: 'Letter Math', mode: LETTER_MATH_MODE, groups: [LETTER_GROUP], space: LETTERS, luckySilver: 0 },
@@ -129,8 +132,8 @@ const CASES: Case[] = [
   // Hear: three chords marked major/minor (8 strings, 6 item answers, all open). Both open after the natural spelling lane is silver,
   // so the realistic sessions are the clef combinations below with the two lanes added (the lanes alone, with the gate open,
   // and the context-aware guessers are in tests/snowman-quality.test.ts).
-  { name: 'Snowman Chords (spell + treble + quality + hear)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'quality', 'hear'], space: qualityAnswerSpace(), luckySilver: 0, itemAnswers: 14, recallFloor: 0.69, informedToo: true },
-  { name: 'Snowman Chords (spell + bass + quality + hear)', mode: SNOWMAN_MODE, groups: ['spell', 'bass', 'quality', 'hear'], space: qualityAnswerSpace(), luckySilver: 0, itemAnswers: 14, recallFloor: 0.69, informedToo: true },
+  { name: 'Snowman Chords (spell + treble + quality + hear)', mode: SNOWMAN_MODE, groups: ['spell', 'treble', 'quality', 'hear'], space: QUALITY_COMBO_SPACE, luckySilver: 0, itemAnswers: 14, recallFloor: 0.69, informedToo: true },
+  { name: 'Snowman Chords (spell + bass + quality + hear)', mode: SNOWMAN_MODE, groups: ['spell', 'bass', 'quality', 'hear'], space: QUALITY_COMBO_SPACE, luckySilver: 0, itemAnswers: 14, recallFloor: 0.69, informedToo: true },
   // Interval numbers 2nd-8th: seven answers, all on screen from the first question (D63, #44). A 3-answer
   // step/skip/leap pad was the easy-to-game design this replaces.
   { name: 'Step or Skip', mode: STEP_SKIP_MODE, groups: ['treble', 'bass'], space: STEP_ANSWERS, luckySilver: 0 },

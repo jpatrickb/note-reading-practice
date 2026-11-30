@@ -169,7 +169,7 @@ test('hear it: three named chords, Major or Minor for each; a wrong pattern mark
   await page.setViewportSize({ width: 1180, height: 820 });
   await seedMajorMinor(page, 'snow:hear:MmM');
   await start(page);
-  await expect(page.locator('.snow-chord')).toHaveCount(4);
+  await expect(page.locator('.snow-chord')).toHaveCount(3);
   const roots = await page.locator('.snow-chord__root').allTextContents();
   expect(new Set(roots.map((r) => r.trim()[0])).size).toBe(3); // three different named roots
   // Before the answer nothing says which chord is which.
