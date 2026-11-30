@@ -146,6 +146,25 @@ npm run tunnel       # HTTPS tunnel for testing on a real iPad (needs cloudflare
 npx vite --port 4196 # then open /dev/answer-input.html: harness for the accidental answer inputs (options in its header)
 ```
 
+### Sync API (Pages Functions + D1)
+
+The optional sync API lives in `functions/api/**` (handlers and SQL in `functions/_lib/`), its tables in
+`migrations/`, and its wire format in `src/core/syncProtocol.ts`. It never touches Cloudflare locally:
+
+```bash
+npm run api:migrate  # create the local D1 tables (.wrangler/, git-ignored) from migrations/
+npm run api:dev      # build, migrate, serve the app and /api/* on http://localhost:8788 (with a throwaway SYNC_PEPPER)
+npm test             # tests/sync-api.test.ts runs the handlers on in-memory SQLite and on a real local D1
+```
+
+A new migration is a new numbered file in `migrations/` (never edit an applied one). The sync code is a
+bearer secret: it travels in the `X-Sync-Code` header (never a URL), is never logged, never put in an error
+body, and never stored unhashed. The API answers 503 until the `SYNC_PEPPER` secret (32+ characters) is set; set
+`SYNC_HOST` to the custom domain in production so `*.pages.dev` is refused. Teacher-page clients
+(#42/#43): a batch of up to 60 codes is fine normally, but after a 429 (the guess counters are in "tight" mode)
+request at most `TIGHT_BATCH_CODES` (10) at a time and honor `Retry-After`; if a chunk still gets 429, shrink
+the next one to 10 minus the misses (stale codes) already seen this hour.
+
 ## Local testing is light; CI is heavy
 
 Locally, run the unit tests (`npm test`) plus only the e2e specs related to your change, on

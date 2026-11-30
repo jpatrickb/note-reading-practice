@@ -14,6 +14,7 @@ import { wordEngine } from './wordDecoder';
 import { snowEngine } from './snowman';
 import { stepSkipEngine } from './stepSkip';
 import { echoEngine } from './echo';
+import { keySigEngine } from './keySignatures';
 
 export interface CoreMode {
   /** Key of this mode's learner model in a profile. */
@@ -34,6 +35,7 @@ export const CORE_MODES: readonly CoreMode[] = [
   { id: 'steps', tag: 8, engine: stepSkipEngine },
   { id: 'snow', tag: 9, engine: snowEngine },
   { id: 'echo', tag: 10, engine: echoEngine },
+  { id: 'keysig', tag: 11, engine: keySigEngine },
   { id: 'melody', tag: 12, engine: melodyEngine },
 ];
 
