@@ -254,6 +254,35 @@ test.describe('the clef switch', () => {
     await expect(game(page, 'melody')).not.toHaveAttribute('aria-disabled', 'true'); // Both plays what is open
   });
 
+  test('Word Decoder and Snowman start with Bass chosen', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      const rec = { unlocked: true, m: 1.5, s: 6, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 };
+      const items = Object.fromEntries(['F3', 'G3', 'E3', 'A3', 'D3', 'C3', 'B2', 'G2', 'A2'].map((id) => [`name:bass:${id}`, rec]));
+      localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true }));
+    });
+    await page.goto('/?menu=new');
+    await page.getByRole('button', { name: 'Bass', exact: true }).click();
+    await expect(game(page, 'words')).not.toHaveAttribute('aria-disabled', 'true');
+    await game(page, 'words').click();
+    await expect(screen(page)).toHaveAttribute('data-screen', 'play');
+    await page.waitForTimeout(400);
+    await page.getByRole('button', { name: 'Stop and go home' }).click();
+    await game(page, 'snow').click();
+    await page.waitForTimeout(100);
+    if (await page.getByTestId('placement-skip').isVisible()) {
+      await expect(page.getByTestId('placement-lane')).toBeVisible();
+      await page.waitForTimeout(400);
+      await page.getByTestId('placement-skip').click();
+    }
+    await expect(screen(page)).toHaveAttribute('data-screen', 'play');
+    expect(errors).toEqual([]);
+  });
+
   test('Songs keep their own clef: the switch does not change them', async ({ page }) => {
     await page.goto('/?menu=new');
     await page.getByRole('button', { name: 'Bass', exact: true }).click();
@@ -395,6 +424,53 @@ test.describe('phones fold the tools into a Menu button', () => {
     await expect(tools.getByTestId('weekly-goal')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(tools).toBeHidden();
+  });
+});
+
+test.describe('small screens', () => {
+  for (const w of [390, 360]) {
+    test(`${w}px: the last row is not covered by the strip`, async ({ page, isMobile }) => {
+      test.skip(isMobile, 'phone-sized window on the iPad profile');
+      await page.setViewportSize({ width: w, height: 844 });
+      await page.goto('/?menu=new');
+      const tiles = await page.locator('.nm-row:last-child .nm-game').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
+      const strip = (await page.locator('.nm-strip').boundingBox())!;
+      for (const b of tiles) expect(b).toBeLessThanOrEqual(strip.y + 1);
+    });
+  }
+
+  test('a locked game on a phone is a lock with its reason in its name, and tapping says it', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'phone-sized window on the iPad profile');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?menu=new');
+    const words = game(page, 'words');
+    await expect(words).toHaveAttribute('aria-label', /Word Decoder\. Learn a few more notes in Name It first!/);
+    await words.click({ force: true });
+    await expect(page.getByRole('status')).toContainText('Word Decoder: Learn a few more notes');
+    await expect(screen(page)).toHaveAttribute('data-screen', 'home');
+  });
+
+  for (const w of [390, 360]) {
+    test(`${w}px: "Start here" covers neither its sign nor anything else`, async ({ page, isMobile }) => {
+      test.skip(isMobile, 'phone-sized window on the iPad profile');
+      await page.setViewportSize({ width: w, height: 844 });
+      await page.goto('/?menu=new');
+      const chip = (await page.locator('.nm-chip').boundingBox())!;
+      const sign = (await page.locator('.nm-row[data-group="read"] .nm-sign').boundingBox())!;
+      const tile = (await game(page, 'name').boundingBox())!;
+      expect(chip.y).toBeGreaterThanOrEqual(sign.y + sign.height - 1);
+      expect(chip.x).toBeGreaterThanOrEqual(tile.x);
+      expect(chip.x + chip.width).toBeLessThanOrEqual(tile.x + tile.width);
+    });
+  }
+
+  test('two unlocks share the whole strip', async ({ page }) => {
+    await seed(page, { silver: TREBLE });
+    await page.goto('/?menu=new');
+    const boxes = await page.locator('.nm-unlock').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
+    const strip = (await page.locator('.nm-unlocks').boundingBox())!;
+    expect(boxes.length).toBeGreaterThanOrEqual(1);
+    expect(boxes.at(-1)!.right).toBeGreaterThan(strip.x + strip.width - 4);
   });
 });
 

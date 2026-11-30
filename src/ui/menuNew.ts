@@ -147,10 +147,11 @@ export function renderNewMenu(opts: NewMenuOptions): HTMLElement {
       'button',
       {
         type: 'button',
-        class: `nm-game nm-game--${t.kind}`,
+        class: `nm-game nm-game--${t.kind}${t.chip ? ' nm-game--chip' : ''}`,
+        // The words are in the name, so a screen reader hears the reason or the suggestion even where a small screen hides them.
+        'aria-label': `${t.title}. ${t.note ? `${t.note}. ` : ''}${t.blurb}`,
         'data-game': t.id,
         'aria-disabled': locked ? 'true' : undefined,
-        'aria-describedby': t.note ? `nm-note-${t.id}` : undefined,
         onClick: () => (locked ? say(`${t.title}: ${t.note}`) : t.go?.()),
       },
       h('span', { class: 'nm-game__disc' }, locked ? strokeIcon(LOCK_PATH) : t.path ? strokeIcon(t.path) : mode ? modeIcon(mode) : null),
@@ -158,8 +159,7 @@ export function renderNewMenu(opts: NewMenuOptions): HTMLElement {
         'span',
         { class: 'nm-game__text' },
         h('span', { class: 'nm-game__name' }, t.title),
-        t.note && h('span', { class: 'nm-game__note', id: `nm-note-${t.id}` }, t.note),
-        h('span', { class: 'sr-only' }, `. ${t.blurb}`),
+        t.note && h('span', { class: 'nm-game__note' }, t.note),
       ),
       t.chip && h('span', { class: 'nm-chip', 'aria-hidden': 'true' }, t.chip),
     );

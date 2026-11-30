@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { CLEF_CHOICES, MENU_CLEF_KEY, choiceOfClefs, clefBlockedReason, clefsOfChoice, loadMenuClef, saveMenuClef } from '../src/core/menuClef';
 import { MENU_KEY, loadMenuOn, menuFromQuery, resolveMenuSwitch, saveMenuOn, stripMenuParam } from '../src/core/menuSwitch';
+import { nameEngine } from '../src/core/engine';
+import { TEACHING_ORDER } from '../src/core/items';
+import { snowEngine } from '../src/core/snowman';
+import { snowmanMode } from '../src/ui/snowman';
+import { wordDecoderMode } from '../src/ui/wordDecoder';
 import { DEFAULT_SETTINGS, SETTINGS_KEY, lanesFor, loadSettings, saveSettings, setLanes } from '../src/core/storage';
 
 const memoryStore = () => {
@@ -118,5 +123,25 @@ describe('the new menu clef switch', () => {
     expect(clefBlockedReason(['bass'], ['treble'])).toBe('Not open in Bass yet. Try Treble!');
     expect(clefBlockedReason(['treble'], ['bass'])).toBe('Not open in Treble yet. Try Bass!');
     expect(clefBlockedReason(['treble', 'bass'], [])).toBe('Not open in Treble or Bass yet.');
+  });
+});
+
+describe('Bass chosen on the new menu starts the clef-based games correctly', () => {
+  const silver = { unlocked: true, m: 2, s: 80, n: 8, c: 8, last: 0, rt: 1500, best: 1 as const, silverDay: 1 };
+  const name = nameEngine.newStudent();
+  for (const id of TEACHING_ORDER.bass.slice(0, 9)) name.items[`name:bass:${id}`] = { ...silver };
+  const profile = { name, letters: nameEngine.newStudent(), snow: snowEngine.newStudent() } as never;
+
+  it('Word Decoder plays its bass lane, and is not open in treble', () => {
+    expect(wordDecoderMode.availability(profile).ok).toBe(true);
+    expect(wordDecoderMode.clefOpen(profile, 'bass')).toBe(true);
+    expect(wordDecoderMode.clefOpen(profile, 'treble')).toBe(false);
+    expect(wordDecoderMode.groups(['bass'], profile)).toEqual(['bass']);
+  });
+
+  it('Snowman plays spelling plus the bass staff', () => {
+    expect(snowmanMode.availability(profile).ok).toBe(true);
+    expect(snowmanMode.clefOpen(profile, 'bass')).toBe(true);
+    expect(snowmanMode.groups(['bass'], profile)).toEqual(['spell', 'bass']);
   });
 });

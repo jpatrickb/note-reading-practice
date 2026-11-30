@@ -11,7 +11,7 @@ import { NAME_IT } from './items';
 import type { Clef } from './music';
 import { INITIAL_OPEN, MELODY_SET, SILVER_NEEDED as MELODY_SILVER, silverNoteIds, clefReady as melodyReady } from './melodyBoss';
 import { SNOWMAN } from './snowman';
-import { SONGS, missingNotes, songNotes, songUnlocked } from './songs';
+import { SONGS, missingNames, missingNotes, nameList, songNotes, songUnlocked } from './songs';
 import { SILVER_NEEDED as WORD_SILVER, WORD_SET, clefReady as wordReady, silverNotes } from './wordDecoder';
 
 export interface Unlock {
@@ -31,27 +31,23 @@ const CLEFS: readonly Clef[] = ['treble', 'bass'];
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fraction = (u: Unlock) => (u.of > 0 ? u.have / u.of : 0);
 
-/** "A", "A and B", "C, D and E". */
-const list = (items: readonly string[]) => (items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
-
 const isSilver = (s: StudentState | undefined, id: string) => {
   const it = s?.items[id];
   return !!it && (level(it) === 'silver' || level(it) === 'gold');
 };
 
-/** The nearest song that is still locked: the fewest notes missing, then the easiest. */
+/** The nearest song that is still locked: the fewest notes missing, then the highest fraction, then the easiest. */
 function nearestSong(name: StudentState | undefined): Unlock | null {
-  let best: Unlock | null = null;
+  let best: { u: Unlock; missing: number } | null = null;
   for (const song of SONGS) {
     if (songUnlocked(song, name)) continue;
     const total = songNotes(song).length;
-    const miss = missingNotes(song, name);
-    const letters = [...new Set(miss.map((n) => n[0]!))];
+    const missing = missingNotes(song, name).length;
     const clef = song.clef === 'bass' ? ' (bass clef)' : '';
-    const u: Unlock = { id: `song:${song.id}`, title: song.title, need: `learn ${list(letters)}${clef}`, have: total - miss.length, of: total };
-    if (!best || fraction(u) > fraction(best) + 1e-9) best = u;
+    const u: Unlock = { id: `song:${song.id}`, title: song.title, need: `learn ${nameList(missingNames(song, name))}${clef}`, have: total - missing, of: total };
+    if (!best || missing < best.missing || (missing === best.missing && fraction(u) > fraction(best.u) + 1e-9)) best = { u, missing };
   }
-  return best;
+  return best?.u ?? null;
 }
 
 /**

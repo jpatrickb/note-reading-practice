@@ -5,7 +5,7 @@ import { type StudentState, nameEngine } from '../src/core/engine';
 import { TEACHING_ORDER } from '../src/core/items';
 import { clefReady as melodyReady } from '../src/core/melodyBoss';
 import { closestUnlocks } from '../src/core/menuUnlocks';
-import { SONGS, songById, songUnlocked } from '../src/core/songs';
+import { SONGS, lockedMessage, missingNames, missingNotes, songById, songUnlocked } from '../src/core/songs';
 import { snowEngine } from '../src/core/snowman';
 import { clefReady as wordReady } from '../src/core/wordDecoder';
 
@@ -56,6 +56,32 @@ describe('songs', () => {
     const name = nameWith('treble', TEACHING_ORDER.treble); // treble songs all open
     const song = closestUnlocks(profile(name), 10).find((u) => u.id.startsWith('song:'));
     expect(song?.need).toContain('(bass clef)');
+  });
+});
+
+describe('song wording', () => {
+  it('names as many notes as are missing, saying low and high when a letter is needed twice', () => {
+    const minuet = songById('minuet')!; // uses both C4 and C5
+    const names = missingNames(minuet, undefined);
+    expect(names.length).toBe(missingNotes(minuet, undefined).length);
+    expect(names).toContain('low C');
+    expect(names).toContain('high C');
+    expect(lockedMessage(minuet, undefined)).toContain('low C');
+  });
+
+  it('is the same words in the library and on the menu', () => {
+    const name = nameWith('treble', ['C4', 'E4']);
+    const u = closestUnlocks(profile(name), 10).find((x) => x.id === 'song:hot-cross-buns')!;
+    expect(lockedMessage(songById('hot-cross-buns')!, name)).toBe(`Learn D in Name It to unlock`);
+    expect(u.need).toBe('learn D');
+  });
+
+  it('offers the song with the FEWEST notes missing, even when another has a higher fraction', () => {
+    // Everything but a single note of a long song, versus a short song that needs more notes.
+    const name = nameWith('treble', ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4']); // minuet needs only high C
+    const u = closestUnlocks(profile(name), 10).find((x) => x.id.startsWith('song:'))!;
+    const fewest = Math.min(...SONGS.filter((s) => !songUnlocked(s, name)).map((s) => missingNotes(s, name).length));
+    expect(u.of - u.have).toBe(fewest);
   });
 });
 

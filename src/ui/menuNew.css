@@ -22,11 +22,13 @@
 
 #app[data-layout='menu'] {
   --pad: 20px;
+  --rise: 34px;
 }
 
 /* ───────────── top bar ───────────── */
 .nm-top {
   position: relative;
+  z-index: 3; /* the first hill rises behind the bar, never over it */
   display: flex;
   align-items: center;
   /* If a wider font makes the bar too long, the tools drop to a second line instead of running off the screen. */
@@ -48,7 +50,7 @@
   border-radius: 999px;
   background: var(--card); /* text never sits straight on the page's own scenery */
   box-shadow: var(--shadow);
-  font-size: 1.4rem;
+  font-size: 1.3rem;
   white-space: nowrap;
 }
 .nm-games .nm-mascot {
@@ -67,8 +69,8 @@
 }
 .nm-seg {
   min-height: 44px;
-  min-width: 56px;
-  padding: 0 10px;
+  min-width: 52px;
+  padding: 0 9px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -115,11 +117,11 @@
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px 10px;
+  gap: 8px 6px;
 }
 .nm-tools .weekly {
   gap: 8px;
-  padding: 0 10px;
+  padding: 0 8px;
   min-height: 44px;
   border-radius: 999px;
   background: var(--card);
@@ -169,11 +171,12 @@
 }
 .nm-land {
   position: absolute;
-  top: 0;
+  /* Reaches up past the row, so its curve rises OVER the previous hill: one continuous landscape, sky only above the first. */
+  top: calc(-1 * var(--rise));
   bottom: 0;
   left: calc(-1 * var(--pad));
   width: calc(100% + 2 * var(--pad));
-  height: 100%;
+  height: calc(100% + var(--rise));
   pointer-events: none;
 }
 .nm-land path {
@@ -355,8 +358,7 @@
 }
 .nm-unlocks {
   flex: 1;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
   gap: 6px 22px;
   margin: 0;
   padding: 0;
@@ -367,6 +369,7 @@
 }
 .nm-unlock {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 5px;
   min-width: 0;
@@ -544,6 +547,11 @@
   .nm-row {
     min-height: 112px;
   }
+  .nm-row:last-child {
+    min-height: 124px;
+    margin-bottom: -6px;
+    padding-bottom: 14px;
+  }
   .nm-game {
     min-height: 76px;
     max-height: none;
@@ -568,24 +576,39 @@
   .nm-game__note {
     display: none;
   }
-  .nm-game:not(.nm-game--start) .nm-chip {
+  /* The corner chip sits INSIDE its tile, so it never covers the row's sign. */
+  .nm-game--chip {
+    padding-top: 17px;
+  }
+  .nm-game--chip .nm-game__disc {
+    width: 30px;
+    height: 30px;
+  }
+  .nm-game--chip .nm-game__disc .nm-icon {
+    width: 22px;
+    height: 22px;
+  }
+  .nm-game:not(.nm-game--start) .nm-chip,
+  .nm-game--start .nm-chip {
     display: block;
-    top: -8px;
-    right: 2px;
-    font-size: 0.64rem;
+    top: 2px;
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
     padding: 0 6px;
+    font-size: 0.62rem;
+    box-shadow: none;
   }
   .nm-game--start .nm-chip {
-    top: -11px;
-    right: 2px;
-    font-size: 0.75rem;
-    padding: 1px 8px;
+    font-size: 0.66rem;
+    padding: 0 7px;
   }
   .nm-unlocks {
-    grid-template-columns: 1fr;
+    flex-direction: column;
     gap: 6px;
   }
   .nm-unlock {
+    flex: none;
     flex-direction: row;
     align-items: center;
     gap: 10px;
@@ -604,6 +627,9 @@
   }
 }
 @media (max-width: 420px) {
+  .nm-title {
+    padding-left: 14px;
+  }
   .nm-title .logo {
     display: none; /* room for the title, sound and Menu on one line at 360px */
   }
