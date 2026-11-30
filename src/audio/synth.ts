@@ -111,7 +111,8 @@ export class Synth {
    */
   pendingMs(): number {
     const ctx = this.ctx;
-    if (!ctx || this._muted) return 0;
+    // A suspended context's clock does not move and nothing is heard: never make the kid wait for it.
+    if (!ctx || this._muted || ctx.state !== 'running') return 0;
     return Math.max(0, (this.audibleUntil - ctx.currentTime) * 1000);
   }
 
