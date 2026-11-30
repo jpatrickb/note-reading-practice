@@ -186,3 +186,19 @@ describe('share link', () => {
     }
   });
 });
+
+describe('playback with the accompaniment', () => {
+  it('autoChords covers any composition (both meters, odd lengths) and the events build without errors', async () => {
+    const { autoChords, tuneEvents, tuneBeats } = await import('../src/core/tune');
+    for (const meter of [[4, 4], [3, 4]] as const) {
+      for (const notes of [[['C4', 1]], [['C4', 1], ['E4', 2], ['G4', 4]], [['G4', 4], ['E4', 4], ['C4', 4]]] as [string, number][][]) {
+        const t = toTune({ ...build(...notes), meter })!;
+        const chords = autoChords(t);
+        expect(chords.reduce((a, c) => a + c.beats, 0), `${meter} ${JSON.stringify(notes)}`).toBeCloseTo(tuneBeats(t));
+        const ev = tuneEvents({ ...t, chords }, { accompaniment: true });
+        expect(ev.errors).toEqual([]);
+        expect(ev.events.some((e) => e.voice === 'chord')).toBe(true);
+      }
+    }
+  });
+});
