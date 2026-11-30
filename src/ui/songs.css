@@ -64,6 +64,7 @@ button.song-card {
   min-height: 1.2em;
 }
 .song__credit {
+  flex-basis: 100%;
   margin: 0;
   font-size: 0.9rem;
 }

@@ -165,8 +165,8 @@ export function renderSongScreen(o: SongScreenOptions): SongScreen {
       h('div', { class: 'segmented', role: 'group', 'aria-label': 'Tempo' }, ...tempoBtns),
       accBtn,
       status,
+      h('p', { class: 'muted song__credit' }, `Public domain: ${song.credit.source}. Our own simple arrangement.`),
     ),
-    h('p', { class: 'muted song__credit' }, `Public domain: ${song.credit.source}. Our own simple arrangement.`),
   );
   return { el, dispose: stop };
 }
