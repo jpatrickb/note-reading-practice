@@ -36,6 +36,10 @@ export interface SequenceOptions {
   maxWidth?: number;
   /** Stretch the note spacing (default 1): a short phrase can then fill a wide card, drawn larger. */
   spacing?: number;
+  /** Smallest drawn size (CSS px per viewBox unit); default MIN_SCALE. Songs on a phone go lower to fit 5-6 notes. */
+  minScale?: number;
+  /** Events to draw dimmed (about 35%): e.g. the notes outside the line being played. */
+  dim?: readonly boolean[];
 }
 
 const KEY_ACC_WIDTH = 13;
@@ -126,7 +130,7 @@ export function renderStaffSequence(
   if (layout.scroll) {
     svg.dataset.scroll = '';
   }
-  svg.style.setProperty('--staff-seq-w', `${Math.round(w * MIN_SCALE)}px`); // never drawn smaller than MIN_SCALE
+  svg.style.setProperty('--staff-seq-w', `${Math.round(w * (opts.minScale ?? MIN_SCALE))}px`); // never drawn smaller than MIN_SCALE
   if (opts.cursor !== undefined) svg.dataset.cursor = String(opts.cursor);
 
   for (let line = 0; line <= 8; line += 2) {
@@ -149,7 +153,7 @@ export function renderStaffSequence(
     const done = answered(state);
     const names = notes.map(spokenName).join(', ');
     const g = el('g', {
-      class: `staff-seq__group staff-seq__group--${state}${opts.cursor === i ? ' staff-seq__group--cursor' : ''}`,
+      class: `staff-seq__group staff-seq__group--${state}${opts.cursor === i ? ' staff-seq__group--cursor' : ''}${opts.dim?.[i] ? ' staff-seq__group--dim' : ''}`,
       role: 'img',
       'data-index': i,
       'data-note': notes.map(noteId).join(' '),
@@ -240,6 +244,8 @@ export interface MountedStaffSequence {
   svg: SVGSVGElement;
   /** Moves the reading cursor (undefined clears it) and scrolls it into view (smooth unless the kid prefers reduced motion). */
   setCursor(index: number | undefined): void;
+  /** Scrolls so this event sits near the left edge of the view (just after the clef is not kept: the line starts here). */
+  scrollToEvent(index: number): void;
   /** Re-draws with changed options (states, labels...), keeping the scroll position. */
   update(patch: Partial<SequenceOptions>): void;
 }
@@ -268,6 +274,14 @@ export function mountStaffSequence(
       const next = renderStaffSequence(events, clef, current);
       m.svg.replaceWith(next);
       m.svg = next;
+    },
+    scrollToEvent(index) {
+      const g = m.svg.querySelector(`.staff-seq__group[data-index="${index}"]`);
+      if (!g) return;
+      const left = g.getBoundingClientRect().left - region.getBoundingClientRect().left + region.scrollLeft;
+      const target = Math.max(0, left - 24);
+      if (typeof region.scrollTo === 'function') region.scrollTo({ left: target, behavior: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      else region.scrollLeft = target;
     },
     setCursor(index) {
       m.update({ cursor: index });

@@ -60,6 +60,15 @@ export interface PlayHost<A extends string = string> {
   /** Silence anything still sounding (synth.stopAll) when the screen closes. */
   stopSound(): void;
   /**
+   * Milliseconds until all sound started so far has finished (synth.pendingMs); 0 when muted or silent.
+   * The shell waits for it before showing the next question (decision: feedback audio never overlaps it).
+   */
+  audioPendingMs?(): number;
+  /** Fade out everything still sounding over `ms` (a skip-ahead). Falls back to stopSound. */
+  fadeSound?(ms: number): void;
+  /** The answer is in: fade what the question itself started, so only feedback sound paces the advance. */
+  fadeAskSound?(ms: number): void;
+  /**
    * A placement round instead of a normal session: the shell asks the round's questions and records
    * them as evidence only (no medals, no sounds, no feedback screens), then calls `done`.
    */
@@ -70,6 +79,20 @@ export interface PlayHost<A extends string = string> {
 export const PLACEMENT_ACK_MS = 450;
 
 export const MEDAL_MS = 1600;
+/** Quiet beat after the feedback sound ends, before the next question appears. */
+export const AUDIO_TAIL_MS = 150;
+/** Skip-ahead after a right answer: input is ignored this long after the answer (the answering tap), 500 ms with a medal. */
+export const SKIP_GUARD_MS = 250;
+export const SKIP_GUARD_MEDAL_MS = 500;
+/** After a skip the next question ignores input this long, so a double tap cannot answer it. */
+export const SKIP_SETTLE_MS = 300;
+/** Fade of the feedback sound on a skip. */
+export const SKIP_FADE_MS = 80;
+/** A press longer than this, or one that moves, is a hold or swipe: never a skip. */
+const TAP_MAX_MS = 400;
+const TAP_MAX_MOVE = 12;
+/** Never wait longer than this for audio, whatever it claims. */
+export const MAX_AUDIO_WAIT_MS = 8000;
 
 export class PlayShell<A extends string = string> {
   private phase: 'asking' | 'feedback' | 'lesson' = 'asking';
@@ -78,6 +101,19 @@ export class PlayShell<A extends string = string> {
   private lesson: string | null = null;
   private readonly input: AnswerInput<A>;
   private disposed = false;
+  /** performance.now() after which a tap or key skips the right-answer wait (0: not skippable now). */
+  private skipFrom = 0;
+  /** Input to answer a question is ignored until this performance.now() (after a skip). */
+  private settleUntil = 0;
+  private downAt: { t: number; x: number; y: number } | null = null;
+  /** Pointers currently pressed anywhere (id -> true). */
+  private pressed = new Set<number>();
+  /** Pointers that were already down when the current question appeared: their release must never answer it. */
+  private stale = new Set<number>();
+  private readonly onDocUp = (e: PointerEvent) => {
+    this.pressed.delete(e.pointerId);
+    if (this.stale.has(e.pointerId)) window.setTimeout(() => this.stale.delete(e.pointerId), 80); // the click after the release
+  };
   private el!: HTMLElement;
   private chrome!: PlayChrome;
   private banner!: HTMLElement;
@@ -101,12 +137,18 @@ export class PlayShell<A extends string = string> {
     this.banner = h('div', { class: 'banner' });
     this.card = h('div', { class: this.mode.cardClass }, this.banner, this.mode.promptEl);
     this.el = h('main', { class: `screen play${this.mode.screenClass ? ` ${this.mode.screenClass}` : ''}` }, this.chrome.topbar, this.card, this.chrome.coach, this.input.el);
+    this.el.addEventListener('pointerdown', (e) => this.onDown(e), true);
+    document.addEventListener('pointerup', this.onDocUp, true);
+    document.addEventListener('pointercancel', this.onDocUp, true);
+    this.el.addEventListener('pointerup', (e) => this.onUp(e), true);
     queueMicrotask(() => this.ask());
     return this.el;
   }
 
   dispose(): void {
     this.disposed = true;
+    document.removeEventListener('pointerup', this.onDocUp, true);
+    document.removeEventListener('pointercancel', this.onDocUp, true);
     window.clearTimeout(this.timer);
     this.input.dispose?.();
     this.host.stopSound();
@@ -158,6 +200,11 @@ export class PlayShell<A extends string = string> {
     this.isNew = state.items[qn.itemId]!.n === 0;
     if (this.isNew) this.banner.append(h('span', { class: 'badge' }, this.mode.newBadge));
     this.phase = 'asking';
+    this.stale = new Set(this.pressed); // a finger held across the advance never answers the new question
+    if (this.stale.size > 0) {
+      const mine = this.stale;
+      window.setTimeout(() => mine.clear(), 1500); // a lost pointerup must never lock the question
+    }
     this.mode.renderPrompt(qn.itemId);
     this.input.ask?.(qn.itemId);
     this.input.setEnabled(true);
@@ -170,16 +217,21 @@ export class PlayShell<A extends string = string> {
     const { session, state } = this.host;
     if (this.host.placement) return this.active() && this.phase === 'asking' ? this.answerPlacement(answer) : undefined;
     if (!this.active() || this.phase !== 'asking' || !session.current) return;
+    if (performance.now() < this.settleUntil) return; // the double tap of a skip
+    if (this.stale.size > 0) return; // released after the question changed: that press was for the last one
     const itemId = session.current.itemId;
     const target = String(session.mode.engine.answerOf(itemId));
     const res = submit(session, state, answer, this.host.now());
     this.host.save();
     this.phase = 'feedback';
     const { input } = this;
+    this.skipFrom = 0;
+    this.downAt = null;
     input.setEnabled(false);
     const targetBtn = input.markRight(itemId) ?? this.mode.promptEl;
     const wrongBtn = res.outcome === 'wrong' ? input.markWrong(itemId, answer!) : null;
     this.mode.reveal?.(itemId, res.outcome, target);
+    this.host.fadeAskSound?.(80);
     this.mode.play?.(itemId, 'answer');
     this.host.announce(res.events);
     const medal: Medal = res.events.some((e) => e.kind === 'gold') ? 'gold' : res.events.some((e) => e.kind === 'silver') ? 'silver' : null;
@@ -187,13 +239,17 @@ export class PlayShell<A extends string = string> {
 
     if (res.outcome === 'correct') {
       this.chrome.feedback.append(praise(medal, this.mode.praiseTarget ? target : ''));
-      this.timer = window.setTimeout(() => this.advance(), medal ? Math.max(MEDAL_MS, this.mode.correctMs) : this.mode.correctMs);
+      this.skipFrom = performance.now() + (medal ? SKIP_GUARD_MEDAL_MS : SKIP_GUARD_MS);
+      // The next question waits for the mode's pace, the medal, AND the feedback sound (plus a short tail).
+      const pending = Math.min(this.host.audioPendingMs?.() ?? 0, MAX_AUDIO_WAIT_MS);
+      const audioMs = pending > 0 ? pending + AUDIO_TAIL_MS : 0;
+      this.timer = window.setTimeout(() => this.advance(), Math.max(medal ? MEDAL_MS : 0, this.mode.correctMs, audioMs));
       return;
     }
 
     this.lesson = res.lesson;
     const hint = this.mode.feedback({ itemId, outcome: res.outcome, answer, target, isNew: this.isNew });
-    hint.append(h('button', { class: 'primary', 'data-testid': 'continue', onClick: () => this.advance() }, 'Got it →'));
+    hint.append(h('button', { class: 'primary', 'data-testid': 'continue', onClick: () => this.advance(true) }, 'Got it →'));
     this.chrome.feedback.append(hint);
     this.focusContinue();
   }
@@ -202,9 +258,13 @@ export class PlayShell<A extends string = string> {
     this.el.querySelector<HTMLElement>('[data-testid=continue]')?.focus();
   }
 
-  private advance(): void {
+  /** `skipped`: the student tapped Got it, so any feedback sound still ringing is faded out before the next picture. */
+  private advance(skipped = false): void {
     if (!this.active() || this.phase !== 'feedback') return;
     window.clearTimeout(this.timer);
+    this.skipFrom = 0;
+    this.downAt = null;
+    if (skipped) this.host.stopSound();
     if (this.host.placement) return this.askPlacement();
     if (this.lesson) return this.showLesson(this.lesson);
     if (isFinished(this.host.session)) return this.host.finish();
@@ -239,10 +299,41 @@ export class PlayShell<A extends string = string> {
     this.focusContinue();
   }
 
+  /** A tap anywhere (not the top bar's buttons) after a right answer skips the rest of the wait. */
+  private onDown(e: PointerEvent): void {
+    this.pressed.add(e.pointerId);
+    if (!this.skipFrom || performance.now() < this.skipFrom || this.chrome.topbar.contains(e.target as Node)) return;
+    this.downAt = { t: performance.now(), x: e.clientX, y: e.clientY };
+  }
+
+  private onUp(e: PointerEvent): void {
+    const d = this.downAt;
+    this.downAt = null;
+    if (!d || !this.skipFrom || this.phase !== 'feedback') return;
+    if (performance.now() - d.t > TAP_MAX_MS || Math.hypot(e.clientX - d.x, e.clientY - d.y) > TAP_MAX_MOVE) return;
+    this.skipAhead();
+  }
+
+  /** Right answer, reward still playing: fade it out (no click) and show the next question now. */
+  private skipAhead(): void {
+    if (!this.skipFrom || performance.now() < this.skipFrom) return;
+    this.skipFrom = 0;
+    window.clearTimeout(this.timer);
+    this.settleUntil = performance.now() + SKIP_SETTLE_MS;
+    if (this.host.fadeSound) this.host.fadeSound(SKIP_FADE_MS);
+    else this.host.stopSound();
+    this.advance();
+  }
+
   /** Desktop typing: letters answer, "?" or "/" for I don't know, Enter/Space for Got it. */
   onKey(e: KeyboardEvent): void {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (this.phase === 'feedback' && this.skipFrom && !e.repeat && !this.el.querySelector('[data-testid=continue]')) {
+      if (performance.now() >= this.skipFrom) this.skipAhead();
+      return;
+    }
     if (this.phase === 'asking') {
+      if (performance.now() < this.settleUntil || e.repeat) return;
       const a = this.input.fromKey(e);
       if (a !== undefined) {
         e.preventDefault();

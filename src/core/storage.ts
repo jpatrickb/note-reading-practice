@@ -35,6 +35,8 @@ export interface Settings {
   songsSeen?: string[];
   /** `<mode id>:<clef>` for each "clef notes are joining in" message already shown (#137), so it appears once per clef per mode. */
   clefsSeen?: string[];
+  /** Ids of the songs played start to finish with no wrong key at least once (the first-time celebration, #52). Per device. */
+  songsClean?: string[];
 }
 
 /** New players choose Both, which starts gently: one clef first (see gentleClef.ts). */
@@ -143,6 +145,8 @@ export function loadSettings(store: KeyValueStore, modes: readonly CoreMode[] = 
   else delete settings.songsSeen;
   if (Array.isArray(raw.clefsSeen)) settings.clefsSeen = [...new Set(raw.clefsSeen.filter((x): x is string => typeof x === 'string'))];
   else delete settings.clefsSeen;
+  if (Array.isArray(raw.songsClean)) settings.songsClean = [...new Set(raw.songsClean.filter((x): x is string => typeof x === 'string'))];
+  else delete settings.songsClean;
   const lanes: Record<ModeId, Clef[]> = {};
   if (typeof raw.lanes === 'object' && raw.lanes !== null && !Array.isArray(raw.lanes)) {
     for (const [id, value] of Object.entries(raw.lanes)) {

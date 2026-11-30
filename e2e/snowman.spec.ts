@@ -48,6 +48,27 @@ test('spell a snowman: two letters, then the chord and a drawn snowman (no sound
   await expect(page.locator('.snow-reveal svg')).toBeVisible();
 });
 
+test('a right spelling stays on screen while the broken chord is still sounding, then moves on', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'wall-clock timing; slow CI WebKit cannot hold a 0.3 s margin (unit tests cover the logic)');
+  test.setTimeout(60_000);
+  await start(page);
+  let q = await question(page);
+  for (let i = 0; i < 20 && q.lane !== 'spell'; i++) {
+    await page.locator('[data-answer="?"]:visible').first().click();
+    await page.getByTestId('continue').click();
+    q = await question(page);
+  }
+  const first = q.id;
+  await page.locator(`.pad [data-answer="${up(q.root, 2)}"]`).click();
+  await page.locator(`.pad [data-answer="${up(q.root, 4)}"]`).click();
+  await expect(page.locator('.praise')).toBeVisible();
+  // The block chord plus the broken chord last about 1.8 s; the old 1.4 s pace would have moved on by now.
+  await page.waitForTimeout(1450);
+  await expect(page.locator('.praise')).toBeVisible();
+  await expect(page.getByTestId('snow-question')).toHaveAttribute('data-item', first);
+  await expect(page.locator('.praise')).toHaveCount(0, { timeout: 10_000 });
+});
+
 /** Skip ahead with "?" until a treble build question is showing (the session mixes lanes, so never assume one). */
 async function untilBuild(page: Page, after?: string): Promise<{ id: string; lane: string; root: string }> {
   if (after) await expect(page.getByTestId('snow-question')).not.toHaveAttribute('data-item', after, { timeout: 5000 });

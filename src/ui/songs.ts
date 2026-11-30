@@ -6,8 +6,9 @@ import type { Synth, SequenceHandle } from '../audio/synth';
 import type { StudentState } from '../core/engine';
 import { SONGS, type Song, lockedMessage, noteOfEvent, songStaff, songUnlocked } from '../core/songs';
 import { tuneEvents } from '../core/tune';
-import { mountStaffSequence } from '../render/staffSequence';
+import { MIN_SCALE, mountStaffSequence } from '../render/staffSequence';
 import { h } from './dom';
+import { createPlayAlong, type PlayAlong } from './songPlay';
 import { icon } from './world/icons';
 import './songs.css';
 
@@ -68,17 +69,25 @@ export interface SongScreenOptions {
   synth: Synth;
   onBack: () => void;
   muteButton: () => HTMLElement;
+  /** A clean play-along ended (#52): remember it; true when it was this song's first clean play on this device. */
+  onClean?: (songId: string) => boolean;
 }
+
+/** Phones draw the song staff smaller so 5-6 notes fit at once (still 28px+ apart); bigger screens keep the full size. */
+export const PHONE_SCALE = 1.1;
+export const PHONE_MAX_WIDTH = 600;
+const staffScale = () => (typeof window !== 'undefined' && window.innerWidth <= PHONE_MAX_WIDTH ? PHONE_SCALE : MIN_SCALE);
 
 export function renderSongScreen(o: SongScreenOptions): SongScreen {
   const { song, synth } = o;
   const data = songStaff(song);
-  const staff = mountStaffSequence(data.notes, song.clef, { beats: data.beats, bars: data.bars }, `${song.title}, scrolls sideways`);
+  const staff = mountStaffSequence(data.notes, song.clef, { beats: data.beats, bars: data.bars, minScale: staffScale() }, `${song.title}, scrolls sideways`);
   let tempo: (typeof TEMPOS)[number] = TEMPOS[2];
   let accompaniment = true;
   let handle: SequenceHandle | null = null;
   let playing = false;
 
+  let along: PlayAlong | null = null;
   const status = h('p', { class: 'muted song-status', 'aria-live': 'polite', 'data-testid': 'song-status' });
   const playBtn = h('button', { class: 'primary big', 'data-testid': 'song-play', onClick: () => (playing ? stop() : start()) });
   const accBtn = h('button', { class: 'seg', 'data-testid': 'song-accompaniment', onClick: () => {
@@ -104,6 +113,30 @@ export function renderSongScreen(o: SongScreenOptions): SongScreen {
       b.className = `seg ${on ? 'seg--on' : ''}`;
       b.setAttribute('aria-pressed', String(on));
     });
+  }
+
+  const playAlongBtn = h('button', { class: 'primary big', 'data-testid': 'song-playalong', onClick: () => startAlong() }, icon('keyboard', 'btn-icon'), h('span', {}, 'Play it'));
+
+  function startAlong(): void {
+    stop();
+    synth.unlock();
+    along = createPlayAlong({
+      song,
+      synth,
+      staff,
+      onClean: (id) => o.onClean?.(id) ?? false,
+      onExit: () => {
+        along = null;
+        el.classList.remove('song--playing');
+        controls.hidden = false;
+        playSlot.hidden = true;
+        playSlot.replaceChildren();
+      },
+    });
+    el.classList.add('song--playing');
+    controls.hidden = true;
+    playSlot.hidden = false;
+    playSlot.replaceChildren(along.el);
   }
 
   function stop(): void {
@@ -147,6 +180,17 @@ export function renderSongScreen(o: SongScreenOptions): SongScreen {
   }
 
   drawControls();
+  const controls = h(
+    'section',
+    { class: 'card song__controls' },
+    playBtn,
+    playAlongBtn,
+    h('div', { class: 'segmented', role: 'group', 'aria-label': 'Tempo' }, ...tempoBtns),
+    accBtn,
+    status,
+    h('p', { class: 'muted song__credit' }, `Public domain: ${song.credit.source}. Our own simple arrangement.`),
+  );
+  const playSlot = h('section', { class: 'song__play', hidden: true });
   const el = h(
     'main',
     { class: 'screen song', 'data-song': song.id },
@@ -158,15 +202,15 @@ export function renderSongScreen(o: SongScreenOptions): SongScreen {
       o.muteButton(),
     ),
     h('section', { class: 'card song__staff' }, staff.el),
-    h(
-      'section',
-      { class: 'card song__controls' },
-      playBtn,
-      h('div', { class: 'segmented', role: 'group', 'aria-label': 'Tempo' }, ...tempoBtns),
-      accBtn,
-      status,
-      h('p', { class: 'muted song__credit' }, `Public domain: ${song.credit.source}. Our own simple arrangement.`),
-    ),
+    controls,
+    playSlot,
   );
-  return { el, dispose: stop };
+  return {
+    el,
+    dispose() {
+      stop();
+      along?.dispose();
+      along = null;
+    },
+  };
 }

@@ -321,6 +321,10 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
   };
 }
 
+/** Reward timing: a short block chord, then the same notes broken (last one rings), about 1.8 s in all. */
+export const BLOCK_S = 0.6;
+export const BROKEN_GAP_S = 0.22;
+
 export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<string> {
   const promptEl = h('div', { class: 'snow-question', 'data-testid': 'snow-question' });
   const revealHost = h('div', { class: 'snow-reveal', 'data-testid': 'snow-reveal' });
@@ -330,8 +334,8 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
 
   /** A block chord, then (when right) the same notes broken, one after another. */
   const playChord = (midis: readonly number[], at: number, broken: boolean) => {
-    synth.chord(midis, at, 1.4);
-    if (broken) midis.forEach((m, i) => synth.note(440 * 2 ** ((m - 69) / 12), at + 1.6 + i * 0.35, 0.9, 0.3));
+    synth.chord(midis, at, BLOCK_S);
+    if (broken) midis.forEach((m, i) => synth.note(440 * 2 ** ((m - 69) / 12), at + BLOCK_S + 0.1 + i * BROKEN_GAP_S, 0.9, 0.3));
   };
 
   return new PlayShell<string>(host, {
@@ -376,8 +380,8 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       if (item.lane === 'quality') {
         const right = chordMidis(item.root, item.quality!);
         const kids = outcome === 'wrong' && input?.entered() ? answerMidis(item.root, input.entered()!) : null;
-        if (kids) synth.chord(kids, 0, 1.2);
-        playChord(right, kids ? 1.6 : 0, outcome === 'correct');
+        if (kids) synth.chord(kids, 0, BLOCK_S);
+        playChord(right, kids ? BLOCK_S + 0.2 : 0, outcome === 'correct');
         return;
       }
       playChord(snowmanNotes(clefOf(item.lane), item.root).map(midi), 0, outcome === 'correct');
