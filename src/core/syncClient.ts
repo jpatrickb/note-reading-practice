@@ -35,16 +35,23 @@ export interface SyncSettings {
   failures?: number;
 }
 
-export function loadSync(store: KeyValueStore): SyncSettings | null {
+/** Most failures in a row that are remembered (the wait is capped at 15 minutes long before this). */
+export const MAX_FAILURES = 10;
+/** No stored wait may reach further than this past now, so a clock that jumped back cannot block sync for long. */
+export const MAX_STORED_WAIT_MS = 60 * 60_000;
+
+const sane = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+
+export function loadSync(store: KeyValueStore, now: number = Date.now()): SyncSettings | null {
   try {
     const raw = store.getItem(SYNC_KEY);
     const v = raw ? (JSON.parse(raw) as Partial<SyncSettings>) : null;
     if (!v || typeof v.code !== 'string' || v.code.length === 0) return null;
     return {
       code: v.code,
-      ...(typeof v.lastSyncedAt === 'number' ? { lastSyncedAt: v.lastSyncedAt } : {}),
-      ...(typeof v.nextAllowedAt === 'number' ? { nextAllowedAt: v.nextAllowedAt } : {}),
-      ...(typeof v.failures === 'number' ? { failures: v.failures } : {}),
+      ...(sane(v.lastSyncedAt) ? { lastSyncedAt: v.lastSyncedAt } : {}),
+      ...(sane(v.nextAllowedAt) ? { nextAllowedAt: Math.min(v.nextAllowedAt, now + MAX_STORED_WAIT_MS) } : {}),
+      ...(sane(v.failures) ? { failures: Math.min(Math.floor(v.failures), MAX_FAILURES) } : {}),
     };
   } catch {
     return null;
@@ -100,7 +107,7 @@ export type SyncOutcome =
   /** Something that retrying won't fix (a bad request, a code from a newer game). */
   | { kind: 'failed' };
 
-type Reply = { status: number; body: unknown; retryAfterMs: number };
+type Reply = { status: number; body: unknown; retryAfterMs: number; serverNow: number | null };
 
 const DEFAULT_RETRY_AFTER_MS = 60_000;
 export const MAX_RETRY_AFTER_MS = 60 * 60_000;
@@ -139,7 +146,9 @@ async function call(code: string, deps: SyncDeps, init: { method: 'GET' } | { me
     } catch {
       body = null;
     }
-    return { status: res.status, body, retryAfterMs: parseRetryAfter(res.headers.get('retry-after'), deps.now()) };
+    // The server's clock, from the standard Date header (whole seconds): the one clock every device shares.
+    const date = Date.parse(res.headers.get('date') ?? '');
+    return { status: res.status, body, retryAfterMs: parseRetryAfter(res.headers.get('retry-after'), deps.now()), serverNow: Number.isFinite(date) ? date : null };
   } catch {
     return 'offline';
   } finally {
@@ -166,22 +175,31 @@ function problem(reply: Reply | 'offline'): SyncOutcome {
 export async function syncRound(code: string, deps: SyncDeps, join = false): Promise<SyncOutcome> {
   const maxRounds = deps.maxRounds ?? 4;
   let local = deps.getProfile();
-  let localCode = encodeProfile(local, deps.now());
   let changed = false;
+  const clock: { serverNow: number | null } = { serverNow: null }; // newest server time seen this round; null = unknown, so nothing is clamped
+  const seen = (r: Reply | 'offline') => {
+    if (r !== 'offline' && r.serverNow !== null) clock.serverNow = r.serverNow;
+    return r;
+  };
 
-  const first = await call(code, deps, { method: 'GET' });
+  const first = seen(await call(code, deps, { method: 'GET' }));
   let record: SyncRecord | null = null;
   if (first !== 'offline' && first.status === 200 && isRecord(first.body)) record = first.body;
   else if (first === 'offline' || first.status !== 404) return problem(first);
 
+  // Every code of this round is written and read as of the server's time when it is known (the one clock
+  // all devices share), else as of this device's. Ages in a code are then in the same frame on every device.
+  const at = clock.serverNow ?? deps.now();
+  let localCode = encodeProfile(local, at);
+
   for (let round = 0; round < maxRounds; round++) {
     if (!record) {
       if (join) return { kind: 'not_found' };
-      const created = await call(code, deps, { method: 'PUT', body: { progress: localCode, baseVersion: 0 } });
+      const created = seen(await call(code, deps, { method: 'PUT', body: { progress: localCode, baseVersion: 0 } }));
       if (created !== 'offline' && (created.status === 201 || created.status === 200) && isPut(created.body)) return { kind: 'synced', changed };
       if (created !== 'offline' && created.status === 409) {
         // Someone created it in the meantime: pull it and merge.
-        const got = await call(code, deps, { method: 'GET' });
+        const got = seen(await call(code, deps, { method: 'GET' }));
         if (got !== 'offline' && got.status === 200 && isRecord(got.body)) {
           record = got.body;
           continue;
@@ -193,19 +211,19 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
 
     let remote: DecodedCode;
     try {
-      remote = decodeProfileSections(record.progress, deps.now());
+      remote = decodeProfileSections(record.progress, at);
     } catch {
       // A record this build can't read (a newer game wrote it): leave it alone.
       return { kind: 'failed' };
     }
     if (remote.unreadable > 0) return { kind: 'failed' };
 
-    const merged = mergeProfiles(local, remote, deps.now());
-    const mergedCode = encodeProfile(merged, deps.now());
+    const merged = mergeProfiles(local, remote, at, clock.serverNow);
+    const mergedCode = encodeProfile(merged, at);
     if (mergedCode !== localCode) {
       // Never swap progress under a game, or over progress that changed while we were talking to the server.
       if (deps.canApply && !deps.canApply()) return { kind: 'deferred' };
-      if (encodeProfile(deps.getProfile(), deps.now()) !== localCode) return { kind: 'deferred' };
+      if (encodeProfile(deps.getProfile(), at) !== localCode) return { kind: 'deferred' };
       deps.applyProfile(merged);
       local = merged;
       localCode = mergedCode;
@@ -213,10 +231,10 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     }
 
     // Already what the server holds (compared as this build would write it, so a record from another day matches): no write.
-    const theirs = encodeProfile(Object.fromEntries(remote.present.map((id) => [id, remote.profile[id]])), deps.now());
+    const theirs = encodeProfile(Object.fromEntries(remote.present.map((id) => [id, remote.profile[id]])), at);
     if (theirs === mergedCode) return { kind: 'synced', changed };
 
-    const put = await call(code, deps, { method: 'PUT', body: { progress: mergedCode, baseVersion: record.version } });
+    const put = seen(await call(code, deps, { method: 'PUT', body: { progress: mergedCode, baseVersion: record.version } }));
     if (put !== 'offline' && (put.status === 200 || put.status === 201) && isPut(put.body)) return { kind: 'synced', changed };
     if (put !== 'offline' && put.status === 409) {
       const current = (put.body as Partial<ConflictResponse> | null)?.current;
@@ -224,7 +242,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
         record = current;
         continue;
       }
-      const got = await call(code, deps, { method: 'GET' });
+      const got = seen(await call(code, deps, { method: 'GET' }));
       if (got !== 'offline' && got.status === 200 && isRecord(got.body)) {
         record = got.body;
         continue;

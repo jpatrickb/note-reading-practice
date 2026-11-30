@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type Profile, decodeProfileSections, encodeProfile } from '../src/core/codec';
 import { type StudentState, level } from '../src/core/engine';
 import { CORE_MODES } from '../src/core/modes';
-import { type SyncDeps, joinSync, parseRetryAfter, retryDelayMs, startSync, syncRound } from '../src/core/syncClient';
+import { MAX_FAILURES, MAX_STORED_WAIT_MS, SYNC_KEY, type SyncDeps, joinSync, loadSync, parseRetryAfter, retryDelayMs, startSync, syncRound } from '../src/core/syncClient';
 import { generateSyncCode } from '../src/core/syncCode';
 import { SYNC_CODE_HEADER } from '../src/core/syncProtocol';
 import { type FakeServer, fakeServer, storeProfile } from './syncFake';
@@ -385,5 +385,35 @@ describe('waits', () => {
   it('backs off 30 s, 1 min, 2 min ... up to 15 min', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 20].map(retryDelayMs)).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 900_000, 900_000, 900_000]);
     expect(retryDelayMs(0)).toBe(30_000);
+  });
+});
+
+describe('the stored backoff is capped when it is loaded', () => {
+  const store = (raw: string) => ({ getItem: () => raw, setItem: () => undefined, removeItem: () => undefined });
+  const saved = (extra: object) => JSON.stringify({ code: CODE, ...extra });
+
+  it('ignores values that are not finite, not numbers or negative', () => {
+    for (const bad of ['null', '"soon"', '-5', '-1e300', '[1]', '{}', 'true']) {
+      const got = loadSync(store(`{"code":"${CODE}","nextAllowedAt":${bad},"failures":${bad}}`), T0);
+      expect(got, bad).toEqual({ code: CODE });
+    }
+    expect(loadSync(store(`{"code":"${CODE}","nextAllowedAt":1e999,"failures":1e999}`), T0)).toEqual({ code: CODE });
+  });
+
+  it('clamps a huge wait to one hour from now, and failures to a sane maximum', () => {
+    const got = loadSync(store(saved({ nextAllowedAt: 9e15, failures: 9e15 })), T0)!;
+    expect(got.nextAllowedAt).toBe(T0 + MAX_STORED_WAIT_MS);
+    expect(got.failures).toBe(MAX_FAILURES);
+  });
+
+  it('a clock that jumped back cannot block sync for more than an hour', () => {
+    const got = loadSync(store(saved({ nextAllowedAt: T0 + 400 * DAY })), T0 - 365 * DAY)!;
+    expect(got.nextAllowedAt! - (T0 - 365 * DAY)).toBeLessThanOrEqual(3_600_000);
+  });
+
+  it('keeps ordinary values and survives garbage JSON', () => {
+    expect(loadSync(store(saved({ nextAllowedAt: T0 + 1000, failures: 3 })), T0)).toEqual({ code: CODE, nextAllowedAt: T0 + 1000, failures: 3 });
+    for (const raw of ['{', '{"code":"x","nextAllowedAt":NaN}', 'garbage', '[]', 'null', '{"code":""}', '{"code":5}', '']) expect(loadSync(store(raw), T0)).toBeNull();
+    void SYNC_KEY;
   });
 });

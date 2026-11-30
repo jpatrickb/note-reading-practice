@@ -13,6 +13,8 @@ export interface FakeServer {
   failWith: (reply: number | 'offline', times?: number, headers?: Record<string, string>) => void;
   /** Runs before each PUT is judged: a second device writing in between. */
   beforePut?: (code: string) => void;
+  /** The server's clock (sent as the Date header); null = no Date header at all. */
+  time: number | null;
 }
 
 export function fakeServer(): FakeServer {
@@ -22,9 +24,10 @@ export function fakeServer(): FakeServer {
   let nextVersion = 1000;
 
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
-    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...(server.time === null ? {} : { date: new Date(server.time).toUTCString() }), ...headers } });
 
   const server: FakeServer = {
+    time: 1_795_546_800_000,
     records,
     log,
     failWith(reply, times = 1, headers = {}) {

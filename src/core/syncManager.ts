@@ -82,7 +82,7 @@ export class SyncManager {
 
   constructor(private readonly o: SyncManagerOptions) {
     this.timers = o.timers ?? realTimers;
-    const saved = loadSync(o.store);
+    const saved = loadSync(o.store, o.deps.now());
     const wait = saved ? this.waitMs(saved) : 0;
     this.status_ = !saved
       ? { state: 'off' }
@@ -99,7 +99,7 @@ export class SyncManager {
 
   /** The code (a secret: show it on the Save screen, never log it), or null when sync is off. */
   get code(): string | null {
-    return loadSync(this.o.store)?.code ?? null;
+    return loadSync(this.o.store, this.o.deps.now())?.code ?? null;
   }
 
   subscribe(fn: (s: SyncStatus) => void): () => void {
@@ -144,7 +144,7 @@ export class SyncManager {
    * 'manual' (Sync now) sends now if allowed, and otherwise says when to try again.
    */
   request(reason: SyncReason): void {
-    const saved = loadSync(this.o.store);
+    const saved = loadSync(this.o.store, this.o.deps.now());
     if (!saved) return;
     const wait = this.waitMs(saved);
     if (reason === 'manual') {
@@ -178,7 +178,7 @@ export class SyncManager {
   }
 
   private async run(): Promise<void> {
-    const saved = loadSync(this.o.store);
+    const saved = loadSync(this.o.store, this.o.deps.now());
     if (!saved) return;
     if (this.running || !this.o.canSync()) {
       this.pending = true; // resume() picks it up
@@ -205,14 +205,14 @@ export class SyncManager {
       this.running = false;
     }
     // Sync was turned off, or switched to another code, while the round ran.
-    if (loadSync(this.o.store)?.code !== saved.code) return;
+    if (loadSync(this.o.store, this.o.deps.now())?.code !== saved.code) return;
     this.finish(outcome, before);
   }
 
   private finish(outcome: SyncOutcome, before: SyncStatus): void {
     const lastAt = before.state === 'synced' ? before.at : before.state === 'waiting' ? before.at : undefined;
     const now = this.o.deps.now();
-    const saved = loadSync(this.o.store)!;
+    const saved = loadSync(this.o.store, this.o.deps.now())!;
     const fail = (why: 'offline' | 'busy' | 'problem', min: number, extraWait = 0): void => {
       const failures = Math.max((saved.failures ?? 0) + 1, min);
       const wait = Math.max(extraWait, retryDelayMs(failures));

@@ -187,10 +187,10 @@ describe('clock skew', () => {
     ahead.practiceDays = [dayOf(T0) + 30];
     ahead.recentErrors = [{ itemId: id, answer: 'X', at: T0 + 30 * DAY }];
     const clamped = clampToNow(ahead, T0);
-    expect(clamped.items[id]!.last).toBe(T0 + CLOCK_TOLERANCE_MS);
-    expect(clamped.items[id]!.silverDay).toBe(dayOf(T0) + 1);
-    expect(clamped.practiceDays).toEqual([dayOf(T0) + 1]);
-    expect(clamped.recentErrors[0]!.at).toBe(T0 + CLOCK_TOLERANCE_MS);
+    expect(clamped.items[id]!.last).toBe(T0);
+    expect(clamped.items[id]!.silverDay).toBe(dayOf(T0));
+    expect(clamped.practiceDays).toEqual([dayOf(T0)]);
+    expect(clamped.recentErrors[0]!.at).toBe(T0);
     expect(clampToNow(clamped, T0)).toEqual(clamped);
     expect(ahead.items[id]!.last).toBe(T0 + 30 * DAY); // not mutated
   });
@@ -206,7 +206,9 @@ describe('clock skew', () => {
     const device = randomProfile(seededRng(8));
     const remote = randomProfile(seededRng(9));
     for (const id in remote.name.items) remote.name.items[id]!.last = remote.name.items[id]!.last + 30 * DAY;
-    const merged = mergeProfiles(device, decodeProfileSections(encodeProfile(remote, NOW + 30 * DAY), NOW + 30 * DAY), NOW);
+    const merged = mergeProfiles(device, decodeProfileSections(encodeProfile(remote, NOW + 30 * DAY), NOW + 30 * DAY), NOW, NOW);
+    const unclamped = mergeProfiles(device, decodeProfileSections(encodeProfile(remote, NOW + 30 * DAY), NOW + 30 * DAY), NOW, null);
+    expect(Math.max(...Object.values(unclamped.name.items).map((i) => i.last))).toBeGreaterThan(NOW + CLOCK_TOLERANCE_MS); // no server time: not clamped
     for (const id in merged.name.items) expect(merged.name.items[id]!.last).toBeLessThanOrEqual(NOW + CLOCK_TOLERANCE_MS);
   });
 });
