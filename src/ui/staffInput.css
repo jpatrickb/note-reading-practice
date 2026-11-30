@@ -66,3 +66,11 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Pick mode (compose): a position that is not open yet is a muted ×, still tappable for its hint. */
+.staff-input__closed {
+  fill: var(--muted, var(--ink));
+  opacity: 0.45;
+  font: 700 22px var(--font);
+  pointer-events: none;
+}

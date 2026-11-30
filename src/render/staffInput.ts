@@ -23,6 +23,11 @@ export interface StaffInputOptions {
   maxPlaced?: number;
   /** Called once with the placed positions (low → high) when `maxPlaced` notes are placed. Input then locks until reset(). */
   onAnswer: (positions: number[]) => void;
+  /**
+   * "Pick" mode (the compose sandbox): every tap on an open position calls `onPick` and nothing is kept on the
+   * staff or locked; a tap on a closed position calls `onClosed`. Closed positions are drawn muted with a mark.
+   */
+  pick?: { isOpen: (pos: number) => boolean; onPick: (pos: number) => void; onClosed: (pos: number) => void };
 }
 
 export interface StaffInput {
@@ -178,6 +183,15 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     const shift = shiftedHeads(chord);
     const xOf = (pos: number) => NOTE_X + (shift[chord.indexOf(pos)] ? HEAD_W : 0);
 
+    if (opts.pick) {
+      for (let p = low; p <= high; p++) {
+        if (opts.pick.isOpen(p)) continue;
+        const t = el('text', { x: NOTE_X, y: yOf(p) + 7, 'text-anchor': 'middle', class: 'staff-input__closed', 'data-pos': p });
+        t.textContent = '×';
+        notes.append(t);
+      }
+    }
+
     for (const f of fixed) {
       const x = xOf(f.pos);
       const g = head(x, f.pos, 'staff__note staff-input__fixed');
@@ -259,6 +273,16 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
   }
 
   function commit(pos: number) {
+    if (opts.pick) {
+      if (!opts.pick.isOpen(pos)) {
+        say(`The ${spokenPosition(pos)} is not open yet.`);
+        opts.pick.onClosed(pos);
+      } else {
+        say(`Added a note on the ${spokenPosition(pos)}.`);
+        opts.pick.onPick(pos);
+      }
+      return;
+    }
     const r = place(placed, pos, max, fixedPos);
     if (r.change === 'ignored') {
       say(fixedPos.includes(pos) ? `There's already a note on the ${spokenPosition(pos)}.` : '');
