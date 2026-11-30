@@ -17,9 +17,10 @@ export interface SampleManifest {
 
 /** Farthest a sample may be pitch-shifted (semitones). The shipped set is at most 1.5 away. */
 export const MAX_SHIFT = 2;
-/** Gain applied on top of the voice volume (samples are normalized to about -19 dBFS RMS). Sized so the
- *  worst realistic mix (see tests/sampler.test.ts) peaks at or below 1.0 before the master limiter. */
-export const SAMPLE_GAIN = 1.6;
+/** Gain applied on top of the voice volume (samples are normalized to about -19 dBFS RMS). Chosen from real
+ *  renders (e2e/piano-render.spec.ts) so a mid note is as loud as the old synth was; the master limiter and
+ *  its measured worst-case peaks keep chords under full scale. */
+export const SAMPLE_GAIN = 2.4;
 /** The farthest shift a note may need for the piano to be used for it: what the complete set needs. */
 export const FULL_SET_SHIFT = 1.5;
 /** Samples decoded at once (decoding is CPU work that can stall an old iPad). */
@@ -34,6 +35,23 @@ export const STOP_FADE = 0.05;
 export const NATURAL_RELEASE = 0.15;
 /** Retry a failed load no sooner than this (ms), on a later gesture. */
 export const RETRY_MS = 30_000;
+
+/**
+ * Low notes keep most of their energy in the fundamental, which small speakers (an iPad) barely play, so
+ * C2 to E3 sound much weaker there than the same level in the middle. A real render through a 250 Hz
+ * high-pass (a small speaker) shows C2-C3 about 6-8 dB below C4. So notes below LOW_BOOST_FROM get a gentle,
+ * broad peak at LOW_BOOST_HZ (the harmonics, not the fundamental), growing to LOW_BOOST_DB at LOW_BOOST_FULL.
+ */
+export const LOW_BOOST_FROM = 54; // F#3
+export const LOW_BOOST_FULL = 36; // C2
+export const LOW_BOOST_DB = 8;
+export const LOW_BOOST_HZ = 500;
+
+/** Boost in dB for a (fractional) MIDI note: 0 from F#3 up, LOW_BOOST_DB at C2 and below. */
+export function lowBoostDb(midi: number): number {
+  const x = (LOW_BOOST_FROM - midi) / (LOW_BOOST_FROM - LOW_BOOST_FULL);
+  return LOW_BOOST_DB * Math.min(1, Math.max(0, x));
+}
 
 export interface Pick {
   /** Index into the list of sample MIDI numbers. */
@@ -205,7 +223,16 @@ export class Sampler {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.playbackRate.value = pick.rate;
-      src.connect(out).connect(dest);
+      let tone: BiquadFilterNode | null = null;
+      const boost = lowBoostDb(freqToMidi(freq));
+      if (boost > 0.05 && typeof ctx.createBiquadFilter === 'function') {
+        tone = ctx.createBiquadFilter();
+        tone.type = 'peaking';
+        tone.frequency.value = LOW_BOOST_HZ;
+        tone.Q.value = 0.6;
+        tone.gain.value = boost;
+        src.connect(tone).connect(out).connect(dest);
+      } else src.connect(out).connect(dest);
       src.start(t);
       src.stop(end + 0.02);
 
@@ -218,6 +245,7 @@ export class Sampler {
         cleanup = null;
         try {
           src.disconnect();
+          tone?.disconnect();
           out.disconnect();
         } catch {
           /* already disconnected */

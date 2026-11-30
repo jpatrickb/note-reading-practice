@@ -16,7 +16,7 @@ export const TICK_MS = 25;
 /** Gap before a sequence starts, so the first note is scheduled rather than "now". */
 const START_DELAY = 0.06;
 /** The oscillator voices are scaled by this so a switch between synth and piano is not a jump in loudness. */
-export const SYNTH_LEVEL = 0.36;
+export const SYNTH_LEVEL = 0.82;
 /** Master limiter: catches the rare stack of simultaneous loud attacks (melody + chord + bass + a ringing note). */
 const LIMITER = { threshold: -6, knee: 6, ratio: 12, attack: 0.003, release: 0.15 };
 /** A killed voice is disconnected this long after (fade 8 ms + stop at 50 ms), even if `onended` never fires. */
@@ -68,6 +68,8 @@ export interface SynthDeps {
   keepAlive?: SilentSwitchKeepAlive;
   /** Real piano samples; `null` disables them (oscillators only). Default: the shipped Salamander set. */
   sampler?: Sampler | null;
+  /** The master limiter (default on). Off only for measuring how much it does. */
+  limiter?: boolean;
 }
 
 function defaultContext(): AudioContext | null {
@@ -84,12 +86,14 @@ export class Synth {
   private readonly createContext: () => AudioContext | null;
   private readonly keepAlive: SilentSwitchKeepAlive;
   private readonly sampler: Sampler | null;
+  private readonly useLimiter: boolean;
   private unlocked = false;
 
   constructor(deps: SynthDeps = {}) {
     this.createContext = deps.createContext ?? defaultContext;
     this.keepAlive = deps.keepAlive ?? new SilentSwitchKeepAlive();
     this.sampler = deps.sampler === undefined ? new Sampler() : deps.sampler;
+    this.useLimiter = deps.limiter ?? true;
   }
 
   get muted(): boolean {
@@ -109,7 +113,7 @@ export class Synth {
 
   /** A compressor acting as a limiter in front of the speakers (skipped where the context has none). */
   private limiter(ctx: AudioContext): AudioNode {
-    if (typeof ctx.createDynamicsCompressor !== 'function') return ctx.destination;
+    if (!this.useLimiter || typeof ctx.createDynamicsCompressor !== 'function') return ctx.destination;
     const c = ctx.createDynamicsCompressor();
     c.threshold.value = LIMITER.threshold;
     c.knee.value = LIMITER.knee;

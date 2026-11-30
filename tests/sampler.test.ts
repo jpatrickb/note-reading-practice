@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_SHIFT, SAMPLE_GAIN, STOP_FADE, Sampler, freqToMidi, pickSample } from '../src/audio/sampler';
+import { LOW_BOOST_DB, LOW_BOOST_HZ, MAX_SHIFT, SAMPLE_GAIN, STOP_FADE, Sampler, freqToMidi, lowBoostDb, pickSample } from '../src/audio/sampler';
 import { type NoteEvent, midiToFreq } from '../src/audio/sequence';
 import type { SilentSwitchKeepAlive } from '../src/audio/silentSwitch';
 import { precacheList } from '../src/pwa/precache';
@@ -118,7 +118,7 @@ class FakeNode {
   disconnect() { this.connected.clear(); this.live = false; }
 }
 class FakeGain extends FakeNode { gain = new FakeParam(); }
-class FakeFilter extends FakeNode { type = ''; frequency = new FakeParam(); }
+class FakeFilter extends FakeNode { type = ''; frequency = new FakeParam(); gain = new FakeParam(); Q = new FakeParam(); }
 class FakeOsc extends FakeNode {
   type = ''; frequency = new FakeParam(); startAt: number | null = null; stopAt: number | null = null; onended: (() => void) | null = null;
   start(t: number) { this.startAt = t; }
@@ -431,6 +431,31 @@ describe('decoding', () => {
   });
 });
 
+describe('low-register compensation', () => {
+  it('is zero from F#3 up, grows to the full amount at C2, and never below zero', () => {
+    expect(lowBoostDb(54)).toBe(0);
+    expect(lowBoostDb(72)).toBe(0);
+    expect(lowBoostDb(36)).toBe(LOW_BOOST_DB);
+    expect(lowBoostDb(24)).toBe(LOW_BOOST_DB);
+    expect(lowBoostDb(45)).toBeCloseTo(LOW_BOOST_DB / 2, 10);
+    expect(LOW_BOOST_DB).toBeLessThanOrEqual(8);
+  });
+
+  it('adds a broad peak on the harmonics (not the fundamental) for low notes only', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    const filters = () => ctx.nodes.filter((n): n is FakeFilter => n instanceof FakeFilter);
+    synth.note(midiToFreq(54));
+    expect(filters()).toHaveLength(0);
+    synth.note(midiToFreq(48)); // C3: below F#3, so it gets a partial boost
+    const f = filters()[0]!;
+    expect(f.type).toBe('peaking');
+    expect(f.frequency.value).toBe(LOW_BOOST_HZ);
+    expect(f.frequency.value).toBeGreaterThan(midiToFreq(36) * 2); // above the fundamental
+    expect(f.gain.value).toBeCloseTo(lowBoostDb(48), 10);
+  });
+});
+
 describe('master limiter', () => {
   it('puts a compressor between the master gain and the speakers when the context has one', () => {
     const ctx = new FakeContext() as FakeContext & { createDynamicsCompressor?: () => unknown };
@@ -444,27 +469,8 @@ describe('master limiter', () => {
   });
 });
 
-describe('no clipping in the worst realistic mix', () => {
-  // A new melody note (the loudest register the app uses), a 3-note chord, a bass note, and the kid's
-  // previously tapped note still ringing. Onsets add their sample's peak (worst case: all coherent);
-  // the ringing note adds its sustained level (RMS x 1.5 crest).
-  const lin = (db: number) => 10 ** (db / 20);
-  const of = (note: string) => manifest.samples.find((s) => s.note === note)!;
-  const peak = (note: string, vol: number) => lin(of(note).peakDb) * vol * SAMPLE_GAIN;
-  const ring = (note: string, vol: number) => lin(of(note).rmsDb) * 1.5 * vol * SAMPLE_GAIN;
-
-  it('sums to at most 1.0 before the limiter, for any register', () => {
-    for (const [melody, chord, bass] of [
-      ['C6', ['C4', 'D#4', 'F#4'], 'C2'],
-      ['C6', ['C5', 'D#5', 'F#5'], 'C3'],
-      ['A5', ['C3', 'D#3', 'F#3'], 'C2'],
-      ['C4', ['C4', 'D#4', 'F#4'], 'C2'],
-    ] as const) {
-      const sum = peak(melody, 0.35) + chord.reduce((a, c) => a + peak(c, 0.16), 0) + peak(bass, 0.24) + ring('C6', 0.35);
-      expect(sum, `${melody} ${chord.join()} ${bass}`).toBeLessThanOrEqual(1.0);
-    }
-  });
-
+describe('fallback level', () => {
+  // The mix level is measured on real renders in e2e/piano-render.spec.ts (limiter included).
   it('keeps the fallback synth at the piano level (no jump when switching)', async () => {
     const withSampler = setup();
     await flush();
