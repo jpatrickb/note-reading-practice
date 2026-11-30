@@ -488,3 +488,131 @@ describe('equal loudness across the range', () => {
     expect(Math.max(c2, c4, c6) - Math.min(c2, c4, c6)).toBeLessThanOrEqual(0.5);
   });
 });
+
+// ─── the shell-facing behaviors (fadeOut, fadeAsk, stopAll(fadeMs), pendingMs) treat piano voices like synth ones ───
+
+const fullSet = () => {
+  const samples = Array.from({ length: 29 }, (_, i) => ({ midi: 24 + i * 3, file: `${24 + i * 3}.mp3` }));
+  return vi.fn((url: string) => (url.endsWith('manifest.json') ? OK({ samples }) : OK('data')));
+};
+const flushMany = async () => { for (let i = 0; i < 600; i++) await Promise.resolve(); };
+const gainsOf = (ctx: FakeContext) => ctx.nodes.filter((n): n is FakeGain => n instanceof FakeGain).slice(1); // [0] is the master
+const lastRamp = (g: FakeGain) => g.gain.calls.filter(([k]) => k === 'lin').at(-1)!;
+
+describe('shell-facing behaviors with piano voices', () => {
+  async function ready() {
+    const s = setup(fullSet());
+    await flushMany();
+    expect(s.sampler.ready).toBe(true);
+    return s;
+  }
+
+  it('pendingMs: a long sampled note counts only its audible tail (0.5 s), like the synth', async () => {
+    const { synth, ctx } = await ready();
+    synth.note(midiToFreq(60), 0, 3); // a 3 s ring
+    expect(ctx.sources).toHaveLength(1);
+    expect(synth.pendingMs()).toBe(500);
+    vi.advanceTimersByTime(520);
+    expect(synth.pendingMs()).toBe(0);
+    // and the same notes with the oscillator voice give the same wait
+    const osc = setup(server(), false);
+    osc.synth.note(midiToFreq(60), 0, 3);
+    expect(osc.synth.pendingMs()).toBe(500); // the piano note above started at 500 too
+  });
+
+  it('stopAll(fadeMs) fades sampled voices over fadeMs, and pendingMs drops to the fade', async () => {
+    const { synth, ctx } = await ready();
+    synth.chord([60, 64, 67], 0, 2);
+    ctx.advance(0.2);
+    synth.stopAll(150);
+    for (const g of gainsOf(ctx)) expect(lastRamp(g)).toEqual(['lin', 0, expect.closeTo(ctx.currentTime + 0.15, 10)]);
+    expect(synth.pendingMs()).toBeLessThanOrEqual(150);
+    expect(synth.pendingMs()).toBeGreaterThan(0);
+    vi.advanceTimersByTime(400);
+    expect(ctx.sources.every((s) => !s.live)).toBe(true);
+  });
+
+  it('stopAll() with no fade still uses the short click-free fade', async () => {
+    const { synth, ctx } = await ready();
+    synth.note(midiToFreq(60), 0, 2);
+    ctx.advance(0.1);
+    synth.stopAll();
+    expect(lastRamp(gainsOf(ctx)[0]!)[2]! - ctx.currentTime).toBeCloseTo(STOP_FADE, 10);
+    expect(synth.pendingMs()).toBe(0);
+  });
+
+  it('fadeOut fades what is ringing now (the tapped key), not notes scheduled later', async () => {
+    const { synth, ctx } = await ready();
+    synth.note(midiToFreq(60), 0, 3); // tapped key, ringing
+    synth.note(midiToFreq(64), 1, 2); // scheduled later
+    ctx.advance(0.1);
+    synth.fadeOut(150);
+    const [tapped, later] = gainsOf(ctx);
+    expect(lastRamp(tapped!)).toEqual(['lin', 0, expect.closeTo(ctx.currentTime + 0.15, 10)]);
+    expect(tapped!.gain.calls.some(([k]) => k === 'cancel')).toBe(true);
+    expect(later!.gain.calls.some(([k]) => k === 'cancel')).toBe(false);
+    vi.advanceTimersByTime(300);
+    expect(ctx.sources[0]!.live).toBe(false);
+    expect(ctx.sources[1]!.live).toBe(true);
+  });
+
+  it('fadeAsk fades the question (a running sequence and chord pads) but leaves the tapped key alone', async () => {
+    const { synth, ctx } = await ready();
+    synth.note(midiToFreq(72), 0, 3); // the kid's tapped key
+    synth.chord([60, 64, 67], 0, 2); // a chord pad of the question
+    const seq = synth.playSequence([mel(60, 0, 4), mel(64, 2, 4)], { bpm: 60 });
+    vi.advanceTimersByTime(30);
+    ctx.advance(0.15);
+    const [tapped, ...rest] = gainsOf(ctx);
+    synth.fadeAsk(80);
+    expect(tapped!.gain.calls.some(([k]) => k === 'cancel')).toBe(false);
+    expect(rest.length).toBeGreaterThanOrEqual(4);
+    for (const g of rest.filter((x) => x.gain.calls.length > 0)) expect(lastRamp(g)[2]! - ctx.currentTime).toBeCloseTo(0.08, 10);
+    await seq.done; // the sequence was stopped
+    vi.advanceTimersByTime(200);
+    expect(ctx.sources[0]!.live).toBe(true);
+    expect(ctx.sources.slice(1).every((s) => !s.live)).toBe(true);
+    expect(synth.pendingMs()).toBeLessThanOrEqual(500);
+  });
+});
+
+describe('songs, play-along and compose use one timbre and do not leak', () => {
+  it('every song (with accompaniment) is played entirely by the piano once decoded, never mixed', async () => {
+    const { SONGS } = await import('../src/core/songs');
+    const { tuneEvents } = await import('../src/core/tune');
+    const { synth, ctx } = setup(fullSet());
+    await flushMany();
+    expect(SONGS.length).toBeGreaterThan(0);
+    for (const song of SONGS) {
+      const { events, errors } = tuneEvents(song, { accompaniment: true });
+      expect(errors).toEqual([]);
+      const h = synth.playSequence(events, { bpm: 300 });
+      for (let i = 0; i < 400 && ctx.sources.length + ctx.oscs.length < events.length; i++) { ctx.advance(0.1); vi.advanceTimersByTime(100); }
+      h.stop();
+      expect(ctx.oscs, song.id).toHaveLength(0);
+      expect(ctx.sources.length, song.id).toBeGreaterThan(0);
+      synth.stopAll();
+      vi.advanceTimersByTime(300);
+    }
+  });
+
+  it('a long song leaves no live nodes behind (sources, gains, filters, voices)', async () => {
+    const { SONGS } = await import('../src/core/songs');
+    const { tuneEvents } = await import('../src/core/tune');
+    const { synth, ctx } = setup(fullSet());
+    await flushMany();
+    const song = [...SONGS].sort((a, b) => b.notes.length - a.notes.length)[0]!;
+    const { events } = tuneEvents(song, { accompaniment: true });
+    const h = synth.playSequence(events, { bpm: song.bpm });
+    let done = false;
+    void h.done.then(() => (done = true));
+    for (let i = 0; i < 3000 && !done; i++) { ctx.advance(0.1); vi.advanceTimersByTime(100); }
+    await h.done;
+    ctx.advance(5);
+    vi.advanceTimersByTime(1000);
+    expect(ctx.sources.length).toBeGreaterThanOrEqual(events.length - 16); // the polyphony cap may drop a few
+    expect(ctx.oscs).toHaveLength(0);
+    expect(ctx.nodes.filter((n) => n.live && n !== ctx.nodes[0])).toHaveLength(0);
+    expect((synth as unknown as { voices: Set<unknown> }).voices.size).toBe(0);
+  });
+});

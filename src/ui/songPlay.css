@@ -1,0 +1,129 @@
+/* Song play-along (#52): the song staff over the shared piano. Theme variables only. */
+
+.song__controls[hidden],
+.song__play[hidden] {
+  display: none;
+}
+.play-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.play-along {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.play-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  min-height: 24px;
+}
+.play-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--secondary);
+  overflow: hidden;
+}
+.play-bar__fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--selected);
+  transition: width 0.2s;
+}
+.play-tip {
+  margin: 0;
+  min-height: 1.3em;
+  font-size: 0.95rem;
+}
+.play-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.play-actions[hidden],
+.play-reward[hidden],
+.play-actions .primary[hidden] {
+  display: none;
+}
+.play-actions .secondary,
+.play-actions .primary {
+  min-height: 48px;
+  padding: 8px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.play-actions .secondary[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--selected-ink);
+}
+.play-tip:empty {
+  display: none;
+}
+.play-reward {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px;
+  text-align: center;
+  border-radius: var(--radius);
+  background: var(--secondary);
+  color: var(--ink);
+}
+.play-reward--first {
+  border: 3px solid var(--selected);
+  animation: play-pop 0.5s ease-out;
+}
+.play-reward__head {
+  font-size: 1.2rem;
+}
+.play-stars {
+  display: flex;
+  gap: 8px;
+}
+.play-stars .icon {
+  width: 32px;
+  height: 32px;
+}
+@keyframes play-pop {
+  from {
+    transform: scale(0.9);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+html[data-calm='true'] .play-reward--first {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .play-reward--first {
+    animation: none;
+  }
+}
+
+/* One screen, no page scroll (1180x820 down to 360x640): shallower keys and a height-capped staff while playing. */
+.song--playing .piano__keys {
+  height: clamp(110px, 19dvh, 170px);
+}
+.song--playing .song__staff {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+@media (max-height: 700px) {
+  .song--playing.screen {
+    gap: 8px;
+  }
+  .song--playing .topbar {
+    min-height: 44px;
+  }
+}

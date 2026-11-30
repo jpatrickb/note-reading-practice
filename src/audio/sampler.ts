@@ -88,7 +88,7 @@ export function pickSample(sampleMidis: readonly number[], midi: number): Pick |
 /** A sounding sample note, as the Synth sees it. */
 export interface SampleVoice {
   /** Fade out from `at` (audio clock) and stop. Idempotent. */
-  kill(at: number): void;
+  kill(at: number, fadeSec?: number): void;
   /** Set by the caller; fires once when the nodes are gone (ended or killed). */
   onEnded: (() => void) | null;
 }
@@ -254,7 +254,8 @@ export class Sampler {
       };
       const voice: SampleVoice = {
         onEnded: null,
-        kill: (at) => {
+        kill: (at, fadeSec) => {
+          const fade = fadeSec !== undefined && fadeSec > 0 ? fadeSec : STOP_FADE;
           if (gone || cleanup !== null) return;
           // Hold the level where it is (no jump), then a short linear fade to silence and stop.
           const g = out.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
@@ -265,13 +266,13 @@ export class Sampler {
             g.cancelScheduledValues(now);
             g.setValueAtTime(envelopeAt(now), now);
           }
-          g.linearRampToValueAtTime(0, now + STOP_FADE);
+          g.linearRampToValueAtTime(0, now + fade);
           try {
-            src.stop(now + STOP_FADE + 0.01);
+            src.stop(now + fade + 0.01);
           } catch {
             /* already stopped */
           }
-          cleanup = setTimeout(teardown, KILL_CLEANUP_MS);
+          cleanup = setTimeout(teardown, KILL_CLEANUP_MS + Math.max(0, fade - STOP_FADE) * 1000);
         },
       };
       src.onended = teardown;

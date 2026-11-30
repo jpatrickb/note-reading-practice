@@ -76,6 +76,10 @@ export function staffOf(item: MelodyItem, width = 928) {
   return { events: notes.map((n) => parseNote(n.pitch)), beats: notes.map((n) => valueOf(n.beats)), bars, spacing, minWidth };
 }
 
+/** The kid's tapped note fades over this, then a pause, before the playback starts. */
+const FADE_MS = 150;
+const LEAD_MS = 600;
+
 /** How long a phrase plays, in ms, at its own tempo (accompaniment included: same length). */
 export const playbackMs = (item: MelodyItem): number => {
   const { events } = tuneEvents(item.phrase);
@@ -199,8 +203,11 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
   let handle: { stop(): void } | null = null;
   let lastMs = 0;
   let disposed = false;
+  let leadTimer: number | null = null;
 
   const stop = () => {
+    if (leadTimer !== null) window.clearTimeout(leadTimer);
+    leadTimer = null;
     handle?.stop();
     handle = null;
   };
@@ -209,9 +216,20 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
   function playBack(alive: boolean) {
     if (!cur || disposed) return;
     stop();
+    const { item } = cur;
+    // The kid's last tapped note is still ringing: fade it, breathe, then play.
+    synth.fadeOut(FADE_MS);
+    lastMs = LEAD_MS + playbackMs(item);
+    leadTimer = window.setTimeout(() => {
+      leadTimer = null;
+      if (!disposed && cur?.item === item) startPlayback(alive);
+    }, LEAD_MS);
+  }
+
+  function startPlayback(alive: boolean) {
+    if (!cur || disposed) return;
     const { item, mount, eventToNote } = cur;
     const { events } = tuneEvents(item.phrase, { accompaniment: alive });
-    lastMs = playbackMs(item);
     const seq = synth.playSequence(events, {
       bpm: item.phrase.bpm,
       onNote: (i) => {

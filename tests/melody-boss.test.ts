@@ -69,7 +69,7 @@ describe('the phrase library', () => {
         expect([1, 2, 4], p.id).toContain(n.beats);
         expect(TEACHING_ORDER[p.clef], `${p.id} ${n.pitch}`).toContain(n.pitch);
       }
-      for (const c of p.chords!) expect(['C', 'F', 'G'], p.id).toContain(c.root);
+      for (const c of p.chords!) expect(['C', 'D', 'E', 'F', 'G', 'A'], p.id).toContain(c.root);
     }
   });
 

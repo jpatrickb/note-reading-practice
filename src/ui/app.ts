@@ -20,12 +20,16 @@ import {
   saveState,
   setLanes,
 } from '../core/storage';
+import { parseShare } from '../core/compose';
+import type { Tune } from '../core/tune';
+import { renderCompose } from './compose';
 import { clear, h } from './dom';
 import { hasProgress, modeIcon, type UiMode } from './mode';
 import { renderModeChooser } from './modeChooser';
 import { renderPlacementOffer, renderPlacementResult } from './placementScreens';
 import { modeById, registeredModes } from './modes';
 import type { PlayHost, PlayShell } from './playShell';
+import { recordClean } from '../core/songPlay';
 import { newlyUnlocked, SONGS, type Song, songUnlocked } from '../core/songs';
 import { type SongScreen, renderSongLibrary, renderSongScreen } from './songs';
 import { renderThemePicker } from './themePicker';
@@ -37,7 +41,7 @@ import { renderMascot, setMood } from './world/mascots';
 import type { Medal } from './world/playChrome';
 import { setCalm, setWorldMode } from './world/world';
 
-type Screen = 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
+type Screen = 'compose' | 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
 type ClefChoice = 'treble' | 'bass' | 'both';
 
 const OFFSET_KEY = 'nrp:debug:clockOffset';
@@ -59,6 +63,8 @@ export class App {
   /** A placement round in progress (or just finished, for its result screen), and the lane it places. */
   private placing: { run: PlacementRun; lane: string; applied: boolean } | null = null;
   private readonly debug: boolean;
+  /** A tune opened from a #tune= link (read-only player on the Compose screen). */
+  private sharedTune: Tune | null = null;
   /** The song on the listening screen, and its live controls. */
   private song: { song: Song; screen: SongScreen | null } | null = null;
 
@@ -73,8 +79,10 @@ export class App {
     installUnlock(this.synth);
     void requestPersistence();
 
+    this.sharedTune = parseShare(location.hash);
     const linkedCode = codeFromHash(location.hash);
-    if (linkedCode) {
+    if (this.sharedTune) this.go('compose');
+    else if (linkedCode) {
       this.importCode = linkedCode;
       history.replaceState(null, '', location.pathname + location.search);
       this.go('import');
@@ -123,6 +131,7 @@ export class App {
     setWorldMode(screen);
     const render = {
       home: () => this.renderHome(),
+      compose: () => this.renderCompose(),
       play: () => this.renderPlay(),
       summary: () => this.renderSummary(),
       map: () => this.renderMap(),
@@ -145,6 +154,20 @@ export class App {
     }[screen];
     this.root.append(render());
     (this.root.querySelector('[data-autofocus]') as HTMLElement | null)?.focus();
+  }
+
+  private renderCompose(): HTMLElement {
+    return renderCompose({
+      name: this.profile.name,
+      synth: this.synth,
+      store: localStorage,
+      ...(this.sharedTune ? { shared: this.sharedTune } : {}),
+      onBack: () => {
+        if (this.sharedTune) history.replaceState(null, '', location.pathname + location.search);
+        this.sharedTune = null;
+        this.go('home');
+      },
+    });
   }
 
   // ───────────────────────── shared bits ─────────────────────────
@@ -259,6 +282,7 @@ export class App {
         navBtn('note', 'Songs', () => this.go('songs'), h('span', { class: 'pill', 'data-testid': 'songs-pill' }, `${SONGS.filter((x) => songUnlocked(x, this.profile['name'])).length}/${SONGS.length}`)),
         navBtn('star', 'My progress', () => this.go('map'), this.medalPill(totals.gold, totals.silver)),
         navBtn('save', 'Save / load progress', () => this.go('save')),
+        navBtn('note', 'Compose', () => this.go('compose')),
         navBtn('palette', 'Theme', () => this.go('theme')),
         this.debug && navBtn('wrench', 'Debug', () => this.go('debug')),
       ),
@@ -344,7 +368,16 @@ export class App {
   }
 
   private renderSong(): HTMLElement {
-    const screen = renderSongScreen({ song: this.song!.song, synth: this.synth, onBack: () => this.go('songs'), muteButton: () => this.muteButton() });
+    const screen = renderSongScreen({ song: this.song!.song, synth: this.synth, onBack: () => this.go('songs'),
+      muteButton: () => this.muteButton(),
+      // Only a remembered clean play (per device, in Settings): no engine, medal or goal is touched (D10-D14).
+      onClean: (id) => {
+        const r = recordClean(this.settings.songsClean, id);
+        this.settings.songsClean = r.played;
+        saveSettings(localStorage, this.settings);
+        return r.first;
+      },
+    });
     this.song!.screen = screen;
     return screen.el;
   }
@@ -389,6 +422,9 @@ export class App {
       quit: () => this.go('home'),
       finish: () => this.go('summary'),
       stopSound: () => this.synth.stopAll(),
+      audioPendingMs: () => this.synth.pendingMs(),
+      fadeSound: (ms) => this.synth.stopAll(ms),
+      fadeAskSound: (ms) => this.synth.fadeAsk(ms),
     };
     if (this.placing && !this.placing.applied) host.placement = { run: this.placing.run, done: () => this.finishPlacement() };
     this.play = mode.createPlay(host, { synth: this.synth, profile: this.profile });

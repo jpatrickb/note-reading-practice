@@ -19,6 +19,11 @@ const START_DELAY = 0.06;
 export const SYNTH_LEVEL = 0.82;
 /** Master limiter: catches the rare stack of simultaneous loud attacks (melody + chord + bass + a ringing note). */
 const LIMITER = { threshold: -6, knee: 6, ratio: 12, attack: 0.003, release: 0.15 };
+/**
+ * How long past its start a single note counts as "still sounding" for pacing (seconds). A note's
+ * written duration includes a long, very quiet decay; only this much of it can overlap the next question.
+ */
+export const AUDIBLE_TAIL = 0.5;
 /** A killed voice is disconnected this long after (fade 8 ms + stop at 50 ms), even if `onended` never fires. */
 const KILL_CLEANUP_MS = 120;
 
@@ -47,7 +52,7 @@ interface Voice {
   start: number;
   end: number;
   voice: VoiceKind;
-  kill(now: number): void;
+  kill(now: number, fadeSec?: number): void;
 }
 
 export interface SequenceOptions {
@@ -88,6 +93,10 @@ export class Synth {
   private readonly sampler: Sampler | null;
   private readonly useLimiter: boolean;
   private unlocked = false;
+  /** Wall-clock time (performance.now) when everything scheduled so far has stopped being audible. Not the audio clock: a stalled audio clock must never make anyone wait. */
+  private audibleUntil = 0;
+  /** Set only while stopAll(fadeMs) runs: the fade its kills use. */
+  private fadeSec: number | undefined;
 
   constructor(deps: SynthDeps = {}) {
     this.createContext = deps.createContext ?? defaultContext;
@@ -122,6 +131,16 @@ export class Synth {
     c.release.value = LIMITER.release;
     c.connect(ctx.destination);
     return c;
+  }
+
+  /**
+   * Milliseconds until everything scheduled (notes, chords, running sequences) has finished sounding.
+   * 0 when nothing plays, when muted, or without audio: callers can wait on this without extra delay.
+   */
+  pendingMs(): number {
+    const ctx = this.ctx;
+    if (!ctx || this._muted || ctx.state !== 'running') return 0;
+    return Math.max(0, this.audibleUntil - performance.now());
   }
 
   unlock(): void {
@@ -192,6 +211,7 @@ export class Synth {
     // One timbre per sequence: piano only if it can play every note; a sequence never switches halfway.
     const piano = this.pianoFor(tl.notes.map((n) => n.midi));
     const t0 = ctx.currentTime + START_DELAY;
+    this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (START_DELAY + tl.total) * 1000);
     let next = 0; // next note to schedule
     let called = 0; // next note to announce via onNote
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -206,6 +226,7 @@ export class Synth {
       if (timer !== null) clearInterval(timer);
       timer = null;
       this.sequences.delete(stop);
+      if (silence) this.audibleUntil = Math.min(this.audibleUntil, performance.now());
       if (silence) for (const v of mine) this.killVoice(v);
       mine.clear();
       finish();
@@ -241,16 +262,62 @@ export class Synth {
   }
 
   /** Silence everything now (call on screen change): live notes, queued notes and running sequences. */
-  stopAll(): void {
-    for (const stop of [...this.sequences]) stop();
+  stopAll(fadeMs = 0): void {
+    this.audibleUntil = fadeMs > 0 ? performance.now() + fadeMs : 0;
+    this.fadeSec = fadeMs / 1000;
+    try {
+      for (const stop of [...this.sequences]) stop();
+      const ctx = this.ctx;
+      if (!ctx) return;
+      for (const v of [...this.voices]) this.killVoice(v);
+    } finally {
+      this.fadeSec = undefined;
+    }
+  }
+
+  /**
+   * The answer has been given: fade what the QUESTION started (running sequences such as Echo's pair, and
+   * chord pads such as Snowman's hear chords) over `ms`. Single notes (the key just tapped) are left alone, and
+   * the pace only counts sound scheduled from here on, so a question's own sound never delays the advance.
+   */
+  fadeAsk(ms = 80): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    for (const v of [...this.voices]) this.killVoice(v);
+    this.fadeSec = ms / 1000;
+    try {
+      for (const stop of [...this.sequences]) stop();
+      for (const v of [...this.voices]) if (v.voice === 'chord') this.killVoice(v);
+    } finally {
+      this.fadeSec = undefined;
+    }
+    const nowW = performance.now();
+    let until = nowW + ms;
+    for (const v of this.voices) until = Math.max(until, nowW + (Math.min(v.end, v.start + AUDIBLE_TAIL) - ctx.currentTime) * 1000);
+    this.audibleUntil = until;
+  }
+
+  /** Fade out whatever is ringing now (e.g. the key the kid just tapped) over `ms`; notes scheduled later are untouched. */
+  fadeOut(ms = 150): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    let faded = false;
+    for (const v of [...this.voices]) {
+      if (v.start > ctx.currentTime) continue;
+      this.voices.delete(v);
+      v.kill(ctx.currentTime, ms / 1000);
+      faded = true;
+    }
+    // What is left to hear: the fade, plus anything scheduled for later (or a running sequence).
+    if (faded && this.sequences.size === 0) {
+      let until = performance.now() + ms;
+      for (const v of this.voices) until = Math.max(until, performance.now() + (v.start - ctx.currentTime + AUDIBLE_TAIL) * 1000);
+      this.audibleUntil = until;
+    }
   }
 
   private killVoice(v: Voice): void {
     this.voices.delete(v);
-    v.kill(this.ctx?.currentTime ?? 0);
+    v.kill(this.ctx?.currentTime ?? 0, this.fadeSec);
   }
 
   /** Use the piano for these notes? Only when it is decoded for all of them. */
@@ -265,6 +332,7 @@ export class Synth {
     if (!ctx || !master) return null;
 
     const now = ctx.currentTime;
+    this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (t - now + Math.min(duration, AUDIBLE_TAIL)) * 1000);
     const live = [...this.voices].filter((v) => v.end > now);
     if (live.length >= MAX_VOICES) {
       const victim = pickVoiceToSteal(live, kind);
@@ -274,7 +342,7 @@ export class Synth {
 
     const sampled = piano ? this.sampler?.play(ctx, master, freq, t, duration, volume) : null;
     if (sampled) {
-      const voice: Voice = { start: t, end: t + duration, voice: kind, kill: (at) => sampled.kill(at) };
+      const voice: Voice = { start: t, end: t + duration, voice: kind, kill: (at, fadeSec) => sampled.kill(at, fadeSec) };
       this.voices.add(voice);
       sampled.onEnded = () => this.voices.delete(voice);
       return voice;
@@ -322,13 +390,13 @@ export class Synth {
       start: t,
       end: t + duration,
       voice: kind,
-      kill: (at) => {
+      kill: (at, fadeSec = 0.05) => {
         // Quick fade (no click), then the oscillators stop. A voice that never started may never fire
         // `onended`, so also disconnect after the fade on a timer.
         out.gain.cancelScheduledValues(at);
-        out.gain.setTargetAtTime(0.0001, at, 0.008);
-        for (const o of oscs) o.stop(at + 0.05);
-        cleanup ??= setTimeout(teardown, KILL_CLEANUP_MS);
+        out.gain.setTargetAtTime(0.0001, at, fadeSec <= 0.05 ? 0.008 : fadeSec / 5);
+        for (const o of oscs) o.stop(at + fadeSec);
+        cleanup ??= setTimeout(teardown, KILL_CLEANUP_MS + Math.max(0, fadeSec - 0.05) * 1000);
       },
     };
     this.voices.add(voice);

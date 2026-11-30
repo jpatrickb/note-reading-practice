@@ -2,7 +2,7 @@
 // chord qualities, and "never throws" on malformed data.
 
 import { describe, expect, it } from 'vitest';
-import { type Tune, autoChords, chordMidis, formatTune, parseTune, tuneBeats, tuneEvents, validateTune } from '../src/core/tune';
+import { type Tune, autoChords, chordPcs, formatTune, parseTune, tuneBeats, tuneEvents, validateTune } from '../src/core/tune';
 
 describe('short notes and dotted eighths', () => {
   it('reads and writes 16ths (s) and dotted eighths (e.)', () => {
@@ -57,13 +57,13 @@ describe('key signatures', () => {
 
 describe('chord qualities', () => {
   it('knows maj, min, dim and dom7', () => {
-    expect(chordMidis({ root: 'C', quality: 'dim', beats: 1 }, 'treble')).toEqual([48, 51, 54]);
-    expect(chordMidis({ root: 'G', quality: 'dom7', beats: 1 }, 'treble')).toEqual([55, 59, 62, 65]);
+    expect(chordPcs({ root: 'C', quality: 'dim' })).toEqual([0, 3, 6]);
+    expect(chordPcs({ root: 'G', quality: 'dom7' })).toEqual([7, 11, 2, 5]);
     const t = parseTune('c', 'treble 4/4 80 C5w');
     for (const quality of ['maj', 'min', 'dim', 'dom7'] as const) expect(validateTune({ ...t, chords: [{ root: 'D', quality, beats: 4 }] })).toEqual([]);
     expect(validateTune({ ...t, chords: [{ root: 'D', quality: 'sus4' as never, beats: 4 }] })[0]).toMatch(/quality must be/);
-    // a 4-note chord plays 4 chord events plus the bass
-    expect(tuneEvents({ ...t, chords: [{ root: 'G', quality: 'dom7', beats: 4 }] }, { accompaniment: true }).events).toHaveLength(1 + 4 + 1);
+    // a seventh chord: the bass plus three upper notes (an open voicing leaves the root to the bass)
+    expect(tuneEvents({ ...t, chords: [{ root: 'G', quality: 'dom7', beats: 4 }] }, { accompaniment: true }).events).toHaveLength(1 + 3 + 1);
   });
 });
 

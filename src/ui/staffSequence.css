@@ -64,3 +64,8 @@
 .staff-seq__label {
   text-anchor: middle;
 }
+
+/* Notes outside the line being played: quiet, but the current line stays at full strength. */
+.staff-seq__group--dim {
+  opacity: 0.35;
+}
