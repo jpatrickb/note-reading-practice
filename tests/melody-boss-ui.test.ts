@@ -17,10 +17,12 @@ import { T0 } from './helpers';
 
 const note = vi.fn();
 const stopAll = vi.fn();
+const fadeOut = vi.fn();
 const sequences: { events: NoteEvent[]; bpm: number; onNote?: (i: number) => void }[] = [];
 const synth = {
   note,
   stopAll,
+  fadeOut,
   playSequence: (events: NoteEvent[], o: { bpm: number; onNote?: (i: number) => void }) => {
     sequences.push({ events, ...o });
     return { stop: vi.fn(), done: Promise.resolve() };
@@ -91,6 +93,9 @@ describe('Melody Boss play', () => {
       expect(note).toHaveBeenCalledTimes(i + 1);
     });
     expect(s.host.save).toHaveBeenCalledTimes(1);
+    expect(sequences).toHaveLength(0); // the tapped note fades and a pause comes first
+    expect(fadeOut).toHaveBeenCalledWith(150);
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(1);
     const voices = new Set(sequences[0]!.events.map((e) => e.voice));
     expect(voices.has('chord') && voices.has('bass') && voices.has('melody')).toBe(true);
@@ -108,6 +113,7 @@ describe('Melody Boss play', () => {
     expect(document.querySelectorAll('.staff-seq__label')).toHaveLength(1);
     for (const p of ps.slice(1)) press(p);
     expect(s.session.results.at(-1)!.outcome).toBe('wrong');
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(1);
     expect(sequences[0]!.events.every((e) => e.voice === 'melody')).toBe(true); // no chords: wrong is never more fun
     expect(document.querySelector('[data-testid=continue]')).not.toBeNull();
@@ -120,6 +126,7 @@ describe('Melody Boss play', () => {
     idk().click();
     expect(note).not.toHaveBeenCalled();
     expect(s.session.results.at(-1)!.outcome).toBe('idk');
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(1);
     expect(sequences[0]!.events.every((e) => e.voice === 'melody')).toBe(true);
   });
@@ -138,9 +145,11 @@ describe('Melody Boss play', () => {
     await tick();
     pitches().forEach(press);
     const first = itemId();
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(700);
+    expect(sequences).toHaveLength(1);
     expect(itemId()).toBe(first); // still playing
     document.querySelector<HTMLButtonElement>('[data-testid=mb-replay]')!.click();
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(2);
     expect(s.session.results).toHaveLength(1);
   });

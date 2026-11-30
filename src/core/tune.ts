@@ -356,10 +356,26 @@ export function autoChords(t: Tune): TuneChord[] {
 }
 
 /** MIDI numbers of a chord, voiced below the melody's usual range for the clef (root octave 3 treble, 2 bass). */
-export function chordMidis(c: TuneChord, clef: Clef): number[] {
+export function chordMidis(c: TuneChord, clef: Clef, lowestMelody?: number): number[] {
   const root = parseNote(`${c.root}${clef === 'treble' ? 3 : 2}`);
-  const base = midi(root);
+  let base = midi(root);
+  // Under a high melody the chord moves up an octave rather than sit more than 1.5 octaves below it.
+  if (lowestMelody !== undefined && base < accompanimentFloor(lowestMelody)) base += 12;
   return CHORD_INTERVALS[c.quality].map((i) => base + i);
+}
+
+/** No accompaniment note lower than this: 1.5 octaves under the melody's lowest note, and never below C2. */
+const accompanimentFloor = (lowestMelody: number) => Math.max(lowestMelody - 18, 36);
+
+/**
+ * The bass note under a chord: its root one octave down, but never lower than 1.5 octaves under the melody's
+ * lowest note, nor below C2 (rumble on small speakers). Too low: the root at the chord's own octave instead.
+ * (Bug this fixed: D chords, e.g. V in G major, put the bass on D2, or D1 in bass clef.)
+ */
+export function bassMidi(c: TuneChord, clef: Clef, lowestMelody: number): number {
+  const root = chordMidis(c, clef, lowestMelody)[0]!;
+  const floor = accompanimentFloor(lowestMelody);
+  return root - 12 >= floor ? root - 12 : root;
 }
 
 export interface TuneEvents {
@@ -401,10 +417,11 @@ export function tuneEvents(t: Tune, opts: { accompaniment?: boolean } = {}): Tun
   });
   if (opts.accompaniment && t.chords) {
     let at = 0;
+    const lowest = Math.min(...events.filter((e) => e.voice === 'melody').map((e) => e.midi));
     for (const c of t.chords) {
-      const m = chordMidis(c, t.clef);
+      const m = chordMidis(c, t.clef, lowest);
       for (const x of m) events.push({ midi: x, beat: at, beats: c.beats, voice: 'chord', vel: 0.45 });
-      events.push({ midi: m[0]! - 12, beat: at, beats: c.beats, voice: 'bass', vel: 0.6 });
+      events.push({ midi: bassMidi(c, t.clef, lowest), beat: at, beats: c.beats, voice: 'bass', vel: 0.6 });
       at += c.beats;
     }
   }
