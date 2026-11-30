@@ -245,6 +245,27 @@ export class Synth {
     }
   }
 
+  /**
+   * The answer has been given: fade what the QUESTION started (running sequences such as Echo's pair, and
+   * chord pads such as Snowman's hear chords) over `ms`. Single notes (the key just tapped) are left alone, and
+   * the pace only counts sound scheduled from here on, so a question's own sound never delays the advance.
+   */
+  fadeAsk(ms = 80): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.fadeSec = ms / 1000;
+    try {
+      for (const stop of [...this.sequences]) stop();
+      for (const v of [...this.voices]) if (v.voice === 'chord') this.killVoice(v);
+    } finally {
+      this.fadeSec = undefined;
+    }
+    const nowW = performance.now();
+    let until = nowW + ms;
+    for (const v of this.voices) until = Math.max(until, nowW + (Math.min(v.end, v.start + AUDIBLE_TAIL) - ctx.currentTime) * 1000);
+    this.audibleUntil = until;
+  }
+
   /** Fade out whatever is ringing now (e.g. the key the kid just tapped) over `ms`; notes scheduled later are untouched. */
   fadeOut(ms = 150): void {
     const ctx = this.ctx;

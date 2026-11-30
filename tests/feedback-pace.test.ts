@@ -67,10 +67,10 @@ const step = (ms: number) => {
   vi.advanceTimersByTime(ms);
 };
 
-function open(modeId: string, length = 5) {
+function open(modeId: string, length = 5, groups?: string[]) {
   const m = MODES.find((x) => x.id === modeId)!;
   const profile = silverProfile();
-  const session = startSession(m.groups(['treble'], profile), length, m.session);
+  const session = startSession(groups ?? m.groups(['treble'], profile), length, m.session);
   const host: PlayHost = {
     session,
     state: m.core.engine.newStudent(),
@@ -83,6 +83,7 @@ function open(modeId: string, length = 5) {
     stopSound: () => synth.stopAll(),
     audioPendingMs: () => synth.pendingMs(),
     fadeSound: (ms) => synth.stopAll(ms),
+    fadeAskSound: (ms) => synth.fadeAsk(ms),
   };
   const shell = m.createPlay(host, { synth, profile });
   document.body.append(shell.render());
@@ -90,12 +91,13 @@ function open(modeId: string, length = 5) {
 }
 
 /** Milliseconds from a right answer until a new question is asked. */
-async function rightAnswerMs(modeId: string): Promise<number> {
-  const { m, session, shell } = open(modeId);
+async function rightAnswerMs(modeId: string, early = false, groups?: string[]): Promise<number> {
+  const { m, session, shell } = open(modeId, 5, groups);
   await Promise.resolve();
   const first = session.current!.itemId;
-  // A kid answers after hearing the question (anything sounding on ask has finished).
-  for (let t = 0; t < 10_000 && synth.pendingMs() > 0; t += 10) step(10);
+  // A kid answers after hearing the question; `early` answers while the question's own sound still plays.
+  if (early) step(300);
+  else for (let t = 0; t < 10_000 && synth.pendingMs() > 0; t += 10) step(10);
   shell.answer(String(m.core.engine.answerOf(first)));
   expect(session.results[0]?.outcome, modeId).toBe('correct');
   for (let t = 10; t <= 12_000; t += 10) {
@@ -114,6 +116,98 @@ describe('right-answer pace with audio on', () => {
     if (id === 'melody') return; // the playback is its reward (skippable)
     expect(ms).toBeGreaterThan(0);
     expect(ms).toBeLessThanOrEqual(id === 'snow' ? 2000 : id === 'echo' ? 1200 : BEFORE_MS[id]! + 400);
+  });
+});
+
+describe('answering early, while the question\'s own sound is still playing', () => {
+  it('Echo: right answer within budget even with the pair mid-play', async () => {
+    const ms = await rightAnswerMs('echo', true);
+    expect(ms).toBeLessThanOrEqual(1200);
+  });
+
+  it('Snowman hear lane: right answer within budget with the three chords mid-play', async () => {
+    const ms = await rightAnswerMs('snow', true, ['hear']);
+    expect(ms).toBeLessThanOrEqual(2000);
+  });
+
+  it('Snowman spell lane too', async () => {
+    expect(await rightAnswerMs('snow', true, ['spell'])).toBeLessThanOrEqual(2000);
+  });
+});
+
+describe('a finger held across an advance never answers the next question', () => {
+  const ev = (type: string, id = 7) => {
+    const e = new Event(type, { bubbles: true });
+    Object.defineProperty(e, 'pointerId', { value: id });
+    return e;
+  };
+
+  it('pad: down before the advance, released after: ignored; a fresh tap works', async () => {
+    const { m, session } = open('name', 10);
+    await Promise.resolve();
+    const first = session.current!.itemId;
+    const pad = (a: string) => document.querySelector<HTMLButtonElement>(`[data-answer="${a}"]`)!;
+    const right = String(m.core.engine.answerOf(first));
+    pad(right).dispatchEvent(ev('pointerdown'));
+    pad(right).dispatchEvent(ev('pointerup'));
+    pad(right).click(); // the answer
+    // a second finger goes down on the next advance's pad and is still down when the question changes
+    document.querySelector('.praise')!.dispatchEvent(ev('pointerdown', 9));
+    step(700);
+    const second = session.current!.itemId;
+    expect(second).not.toBe(first);
+    const next = String(m.core.engine.answerOf(second));
+    pad(next).dispatchEvent(ev('pointerup', 9));
+    pad(next).click(); // the release of the held finger
+    expect(session.results).toHaveLength(1);
+    step(100);
+    pad(next).dispatchEvent(ev('pointerdown', 10));
+    pad(next).dispatchEvent(ev('pointerup', 10));
+    pad(next).click();
+    expect(session.results).toHaveLength(2);
+  });
+
+  it('a finger lost without a pointerup does not lock the question for good', async () => {
+    const { m, session } = open('name', 10);
+    await Promise.resolve();
+    const first = session.current!.itemId;
+    const pad = (a: string) => document.querySelector<HTMLButtonElement>(`[data-answer="${a}"]`)!;
+    pad(String(m.core.engine.answerOf(first))).click();
+    document.querySelector('.praise')!.dispatchEvent(ev('pointerdown', 9));
+    step(700);
+    step(1600);
+    pad(String(m.core.engine.answerOf(session.current!.itemId))).click();
+    expect(session.results).toHaveLength(2);
+  });
+});
+
+describe('inputs that answer on pointerup (piano, staff) across an advance', () => {
+  const ptr = (type: string, id: number) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'pointerId', { value: id });
+    Object.defineProperty(e, 'pointerType', { value: 'touch' });
+    Object.defineProperty(e, 'button', { value: 0 });
+    return e;
+  };
+
+  it('the real piano (Echo): a touch held through the advance and released on a key does not answer', async () => {
+    const { m, session } = open('echo', 10);
+    await Promise.resolve();
+    const key = (n: string) => document.querySelector<HTMLElement>(`.piano__key[data-note="${n}"]`)!;
+    const first = session.current!.itemId;
+    for (let t = 0; t < 5000 && synth.pendingMs() > 0; t += 10) step(10);
+    const right = String(m.core.engine.answerOf(first));
+    key(right).dispatchEvent(ptr('pointerdown', 1));
+    key(right).dispatchEvent(ptr('pointerup', 1));
+    expect(session.results).toHaveLength(1);
+    document.querySelector('.praise')!.dispatchEvent(ptr('pointerdown', 2)); // finger down during the celebration
+    step(900);
+    const second = session.current!.itemId;
+    expect(second).not.toBe(first);
+    const k2 = key(String(m.core.engine.answerOf(second)));
+    k2.dispatchEvent(ptr('pointerdown', 2));
+    k2.dispatchEvent(ptr('pointerup', 2));
+    expect(session.results).toHaveLength(1); // the held finger's release is not an answer
   });
 });
 

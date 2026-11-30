@@ -66,6 +66,8 @@ export interface PlayHost<A extends string = string> {
   audioPendingMs?(): number;
   /** Fade out everything still sounding over `ms` (a skip-ahead). Falls back to stopSound. */
   fadeSound?(ms: number): void;
+  /** The answer is in: fade what the question itself started, so only feedback sound paces the advance. */
+  fadeAskSound?(ms: number): void;
   /**
    * A placement round instead of a normal session: the shell asks the round's questions and records
    * them as evidence only (no medals, no sounds, no feedback screens), then calls `done`.
@@ -104,6 +106,14 @@ export class PlayShell<A extends string = string> {
   /** Input to answer a question is ignored until this performance.now() (after a skip). */
   private settleUntil = 0;
   private downAt: { t: number; x: number; y: number } | null = null;
+  /** Pointers currently pressed anywhere (id -> true). */
+  private pressed = new Set<number>();
+  /** Pointers that were already down when the current question appeared: their release must never answer it. */
+  private stale = new Set<number>();
+  private readonly onDocUp = (e: PointerEvent) => {
+    this.pressed.delete(e.pointerId);
+    if (this.stale.has(e.pointerId)) window.setTimeout(() => this.stale.delete(e.pointerId), 80); // the click after the release
+  };
   private el!: HTMLElement;
   private chrome!: PlayChrome;
   private banner!: HTMLElement;
@@ -128,6 +138,8 @@ export class PlayShell<A extends string = string> {
     this.card = h('div', { class: this.mode.cardClass }, this.banner, this.mode.promptEl);
     this.el = h('main', { class: `screen play${this.mode.screenClass ? ` ${this.mode.screenClass}` : ''}` }, this.chrome.topbar, this.card, this.chrome.coach, this.input.el);
     this.el.addEventListener('pointerdown', (e) => this.onDown(e), true);
+    document.addEventListener('pointerup', this.onDocUp, true);
+    document.addEventListener('pointercancel', this.onDocUp, true);
     this.el.addEventListener('pointerup', (e) => this.onUp(e), true);
     queueMicrotask(() => this.ask());
     return this.el;
@@ -135,6 +147,8 @@ export class PlayShell<A extends string = string> {
 
   dispose(): void {
     this.disposed = true;
+    document.removeEventListener('pointerup', this.onDocUp, true);
+    document.removeEventListener('pointercancel', this.onDocUp, true);
     window.clearTimeout(this.timer);
     this.input.dispose?.();
     this.host.stopSound();
@@ -186,6 +200,11 @@ export class PlayShell<A extends string = string> {
     this.isNew = state.items[qn.itemId]!.n === 0;
     if (this.isNew) this.banner.append(h('span', { class: 'badge' }, this.mode.newBadge));
     this.phase = 'asking';
+    this.stale = new Set(this.pressed); // a finger held across the advance never answers the new question
+    if (this.stale.size > 0) {
+      const mine = this.stale;
+      window.setTimeout(() => mine.clear(), 1500); // a lost pointerup must never lock the question
+    }
     this.mode.renderPrompt(qn.itemId);
     this.input.ask?.(qn.itemId);
     this.input.setEnabled(true);
@@ -199,6 +218,7 @@ export class PlayShell<A extends string = string> {
     if (this.host.placement) return this.active() && this.phase === 'asking' ? this.answerPlacement(answer) : undefined;
     if (!this.active() || this.phase !== 'asking' || !session.current) return;
     if (performance.now() < this.settleUntil) return; // the double tap of a skip
+    if (this.stale.size > 0) return; // released after the question changed: that press was for the last one
     const itemId = session.current.itemId;
     const target = String(session.mode.engine.answerOf(itemId));
     const res = submit(session, state, answer, this.host.now());
@@ -211,6 +231,7 @@ export class PlayShell<A extends string = string> {
     const targetBtn = input.markRight(itemId) ?? this.mode.promptEl;
     const wrongBtn = res.outcome === 'wrong' ? input.markWrong(itemId, answer!) : null;
     this.mode.reveal?.(itemId, res.outcome, target);
+    this.host.fadeAskSound?.(80);
     this.mode.play?.(itemId, 'answer');
     this.host.announce(res.events);
     const medal: Medal = res.events.some((e) => e.kind === 'gold') ? 'gold' : res.events.some((e) => e.kind === 'silver') ? 'silver' : null;
@@ -280,6 +301,7 @@ export class PlayShell<A extends string = string> {
 
   /** A tap anywhere (not the top bar's buttons) after a right answer skips the rest of the wait. */
   private onDown(e: PointerEvent): void {
+    this.pressed.add(e.pointerId);
     if (!this.skipFrom || performance.now() < this.skipFrom || this.chrome.topbar.contains(e.target as Node)) return;
     this.downAt = { t: performance.now(), x: e.clientX, y: e.clientY };
   }
