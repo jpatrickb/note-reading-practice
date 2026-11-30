@@ -124,3 +124,96 @@ test('after a wrong spelling the pad and the whole answer fit without scrolling'
   const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
   expect(fits).toBe(true);
 });
+
+// Major and minor (#46): seeded saves with the seven spelling snowmen silver (the gate open) and ONE quality or hear
+// item open, so the question is known. The lanes are not offered at all before that.
+
+const NATURAL_ORDER = ['C', 'G', 'F', 'A', 'D', 'E', 'B'];
+const QUALITY_IDS = ['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]);
+const HEAR_IDS = ['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`);
+
+async function seedMajorMinor(page: Page, open: string, solid = true) {
+  const every = [
+    ...['spell', 'treble', 'bass'].flatMap((lane) => NATURAL_ORDER.map((l) => `snow:${lane}:${l}`)),
+    ...QUALITY_IDS,
+    ...HEAR_IDS,
+  ];
+  const silvers = solid ? NATURAL_ORDER.map((l) => `snow:spell:${l}`) : [];
+  await page.addInitScript(
+    ([ids, silverIds, one]) => {
+      if (localStorage.getItem('nrp:v1:state:snow')) return;
+      const items: Record<string, unknown> = {};
+      for (const id of ids!) {
+        const s = silverIds!.includes(id);
+        items[id] = { unlocked: id === one, best: s ? 1 : 0, m: s ? 6 : 0, n: s ? 6 : 0, c: s ? 6 : 0, last: s ? Date.now() : 0, rt: 1500, s: s ? 1000 : 6, silverDay: s ? 1 : -1 };
+      }
+      localStorage.setItem('nrp:v1:state:snow', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+    },
+    [every, silvers, open] as const,
+  );
+}
+
+/** The pad: modifier first, then the letter, as a kid does. */
+async function note(page: Page, name: string) {
+  if (name[1]) await page.locator(`[data-modifier="${name[1] === '#' ? 'sharp' : 'flat'}"]`).click();
+  await page.locator(`.apad .pad [data-answer="${name[0]}"]`).click();
+}
+
+test('Make D major: spell F♯ and A on the pad with the sharp key; a right spelling is correct', async ({ page }) => {
+  await seedMajorMinor(page, 'snow:quality:D:major');
+  await start(page);
+  await expect(page.getByTestId('snow-question')).toContainText('Make D major');
+  await expect(page.locator('.apad [data-modifier]')).toHaveCount(2);
+  await note(page, 'F#');
+  await expect(page.locator('.snow-slot').first()).toHaveText('F♯');
+  await note(page, 'A');
+  await expect(page.locator('.praise')).toBeVisible();
+  await expect(page.locator('.snow-reveal svg')).toBeVisible();
+});
+
+test('Make C minor: the flat is part of the answer; the same key spelled D♯ is wrong, gently, with no scroll at 1180x820', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await seedMajorMinor(page, 'snow:quality:C:minor');
+  await start(page);
+  await expect(page.getByTestId('snow-question')).toContainText('Make C minor');
+  await note(page, 'D#'); // the same key as E♭, but the letters must be C-E-G
+  await note(page, 'G');
+  await expect(page.getByTestId('continue')).toBeVisible();
+  await expect(page.locator('.hint')).toContainText('names must follow the letters');
+  await expect(page.locator('.hint')).toContainText('C-E♭-G');
+  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
+  expect(fits).toBe(true);
+});
+
+test('hear it: three named chords, Major or Minor for each; a wrong pattern marks the chords and waits; the pad fits at 1180x820', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await seedMajorMinor(page, 'snow:hear:MmM');
+  await start(page);
+  await expect(page.locator('.snow-chord')).toHaveCount(3);
+  const roots = await page.locator('.snow-chord__root').allTextContents();
+  expect(new Set(roots.map((r) => r.trim()[0])).size).toBe(3); // three different named roots
+  // Before the answer nothing says which chord is which.
+  await expect(page.locator('.snow-chord__note')).toHaveText(['', '', '']);
+  for (const q of ['major', 'major', 'major']) await page.getByTestId(`hear-${q}`).click();
+  await expect(page.getByTestId('continue')).toBeVisible();
+  await expect(page.locator('.snow-chord.is-wrong')).toHaveCount(1);
+  await expect(page.locator('.snow-chord__note').first()).toContainText(/major|minor/);
+  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1);
+  expect(fits).toBe(true);
+});
+
+test('hear it: the right pattern is correct (undo fixes a mis-tap first)', async ({ page }) => {
+  await seedMajorMinor(page, 'snow:hear:MmM');
+  await start(page);
+  await page.getByTestId('hear-minor').click(); // a mis-tap
+  await page.locator('.snow-undo').click();
+  for (const q of ['major', 'minor', 'major']) await page.getByTestId(`hear-${q}`).click();
+  await expect(page.locator('.praise')).toBeVisible();
+});
+
+test('before the spelling snowmen are silver, the major/minor lanes are not offered', async ({ page }) => {
+  await seedMajorMinor(page, 'snow:spell:C', false);
+  await start(page);
+  const q = await question(page);
+  expect(q.lane).toBe('spell');
+});

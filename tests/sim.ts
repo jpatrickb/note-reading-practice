@@ -269,7 +269,11 @@ export function simulate<A extends string = Letter>(opts: SimOptions<A>): SimRes
     sessions.push(stats);
     now += (opts.sessionGapHours ?? 24) * HOUR;
   }
-  const open = engine.set.items.filter((i) => state.items[i.id]!.unlocked);
+  // NOTE: this slightly LOOSENS the honest-learner recall floor for subset-lane cases (a reviewer measured +0.06 to +0.1 over
+  // the old all-items average): the unoffered lanes' never-asked items sat near 0.5 recall and dragged the mean down. Only the
+  // items the kid could actually be asked say anything about what they retained, so this is the more accurate measure.
+  // Only the lanes this kid practiced: a lane the session never offered (e.g. major/minor, still gated) has items open in a fresh state that were never asked.
+  const open = lane.filter((i) => state.items[i.id]!.unlocked);
   const sum = (kind: 'silver' | 'gold' | 'unlocked') => sessions.reduce((a, s) => a + s[kind], 0);
   return {
     sessions,
