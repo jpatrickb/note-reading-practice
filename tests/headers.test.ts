@@ -36,6 +36,18 @@ describe('_headers', () => {
     }
   });
 
+  it('keeps the teacher page out of search engines, always fresh, and without a Referer', () => {
+    for (const path of ['/teacher', '/teacher.html']) {
+      expect(rules.get(path), path).toEqual(expect.arrayContaining(['X-Robots-Tag: noindex, nofollow', 'Cache-Control: no-cache', 'Referrer-Policy: no-referrer']));
+    }
+    expect(read('teacher.html')).toMatch(/<meta name="robots" content="noindex, nofollow"/);
+    expect(read('teacher.html')).not.toMatch(/rel="manifest"/);
+  });
+
+  it('only routes /api/* to Functions (the teacher page is a static file)', () => {
+    expect(JSON.parse(read('public/_routes.json'))).toEqual({ version: 1, include: ['/api/*'], exclude: [] });
+  });
+
   it('still takes the deploy workflow’s staging noindex edit inside the /* block', () => {
     const sedExpr = /sed -i '([^']+)' dist\/_headers/.exec(read('.github/workflows/deploy.yml'))![1]!;
     const file = join(mkdtempSync(join(tmpdir(), 'headers-')), '_headers');
@@ -44,6 +56,6 @@ describe('_headers', () => {
     const after = parse(readFileSync(file, 'utf8'));
     expect(after.get('/*')).toContain('X-Robots-Tag: noindex');
     expect(after.get('/*')).toContain('X-Frame-Options: DENY');
-    expect([...after.values()].flat().filter((h) => h.startsWith('X-Robots-Tag'))).toHaveLength(1);
+    expect(after.get('/*')!.filter((h) => h.startsWith('X-Robots-Tag'))).toHaveLength(1);
   });
 });
