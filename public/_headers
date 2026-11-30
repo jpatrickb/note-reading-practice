@@ -18,6 +18,10 @@
 /manifest.webmanifest
   Cache-Control: no-cache
 
+# Piano samples: stable names, so revalidate daily rather than cache forever (the service worker precaches them).
+/audio/*
+  Cache-Control: public, max-age=86400
+
 # Content-hashed file names: cache forever.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

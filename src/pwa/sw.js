@@ -11,11 +11,16 @@
 // - fetch: precached files come from the cache (falling back to the network); page loads get the
 //   cached page (index.html) of this same version, so the HTML always matches its assets. Anything else
 //   goes straight to the network untouched.
+// - Piano samples (audio/piano/) are NOT precached, so they can never fail an install or an update. They
+//   are cached on first use, best effort, in their own cache (AUDIO) that survives app updates. The sample
+//   manifest is fetched network-first; when it changed, the old samples are dropped and refetched.
 
 const VERSION = self.__SW_VERSION__;
 const PRECACHE = self.__SW_PRECACHE__;
 const PREFIX = 'nrp-precache-';
 const CACHE = PREFIX + VERSION;
+const AUDIO = 'nrp-audio'; // deliberately not PREFIX-ed: activate must not delete it
+const AUDIO_DIR = new URL('audio/piano/', self.registration.scope).href;
 
 const toUrl = (path) => new URL(path, self.registration.scope).href;
 const SCOPE = toUrl('./'); // the page itself (precached as "./": Pages redirects /index.html → /)
@@ -63,6 +68,38 @@ async function cachedOrNetwork(url, request) {
   return fetch(request);
 }
 
+/** Samples: cache first, else network and remember (failures are ignored). The manifest: network first. */
+async function audio(request, bare) {
+  try {
+    const cache = await caches.open(AUDIO);
+    if (bare.endsWith('/manifest.json')) {
+      try {
+        const res = await fetch(request);
+        if (res.ok) {
+          const old = await cache.match(bare);
+          if (old && (await old.text()) !== (await res.clone().text())) {
+            await caches.delete(AUDIO); // new sample set: drop the old files
+            const fresh = await caches.open(AUDIO);
+            await fresh.put(bare, res.clone());
+          } else if (!old) await cache.put(bare, res.clone());
+        }
+        return res;
+      } catch (e) {
+        const hit = await cache.match(bare);
+        if (hit) return hit;
+        throw e;
+      }
+    }
+    const hit = await cache.match(bare);
+    if (hit) return hit;
+    const res = await fetch(request);
+    if (res.status === 200) cache.put(bare, res.clone()).catch(() => {});
+    return res;
+  } catch {
+    return fetch(request); // cache storage unavailable: plain network
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
@@ -72,6 +109,10 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     if (bare === SCOPE || bare === INDEX) event.respondWith(cachedOrNetwork(SCOPE, request));
+    return;
+  }
+  if (bare.startsWith(AUDIO_DIR)) {
+    event.respondWith(audio(request, bare));
     return;
   }
   if (PRECACHED.has(bare)) event.respondWith(cachedOrNetwork(bare, request));

@@ -199,4 +199,56 @@ describe('service worker', () => {
       expect(w.fire('fetch', { request }).response).toBeUndefined();
     }
   });
+
+  describe('piano samples', () => {
+    const SAMPLE = `${SCOPE}audio/piano/C4.mp3`;
+    const MANIFEST = `${SCOPE}audio/piano/manifest.json`;
+
+    it('are not precached: a failing sample fetch cannot fail the install', async () => {
+      const sw = loadWorker();
+      sw.fetch.mockImplementation(async (req: Request) => {
+        if (req.url.includes('/audio/')) throw new Error('offline');
+        return new Response('ok');
+      });
+      await expect(sw.fire('install').done).resolves.toBeDefined();
+      expect(sw.fetch.mock.calls.some(([r]) => (r as Request).url.includes('/audio/'))).toBe(false);
+    });
+
+    it('are cached on first use in their own cache, then served offline', async () => {
+      await install();
+      await w.fire('fetch', { request: get(SAMPLE) }).response;
+      expect(w.fetch).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      w.fetch.mockRejectedValue(new Error('offline'));
+      const res = await w.fire('fetch', { request: get(SAMPLE) }).response!;
+      expect(await res.text()).toBe('net:/audio/piano/C4.mp3');
+      expect([...w.caches.stores.get('nrp-audio')!.keys()]).toEqual([SAMPLE]);
+    });
+
+    it('survive an app update (activate keeps nrp-audio) and failures are not cached', async () => {
+      await install();
+      await w.fire('fetch', { request: get(SAMPLE) }).response;
+      await Promise.resolve();
+      w.caches.stores.set('nrp-precache-old', new Map());
+      await w.fire('activate').done;
+      expect([...w.caches.stores.keys()].sort()).toEqual(['nrp-audio', 'nrp-precache-v1']);
+      w.fetch.mockImplementation(async () => new Response('gone', { status: 404 }));
+      await w.fire('fetch', { request: get(`${SCOPE}audio/piano/D4.mp3`) }).response;
+      expect(w.caches.stores.get('nrp-audio')!.has(`${SCOPE}audio/piano/D4.mp3`)).toBe(false);
+    });
+
+    it('drop old samples when the manifest changes, and use the cached manifest offline', async () => {
+      await install();
+      w.fetch.mockImplementation(async (req: Request) => new Response(req.url === MANIFEST ? 'v1' : 'data'));
+      await w.fire('fetch', { request: get(MANIFEST) }).response;
+      await w.fire('fetch', { request: get(SAMPLE) }).response;
+      await Promise.resolve();
+      expect(w.caches.stores.get('nrp-audio')!.size).toBe(2);
+      w.fetch.mockImplementation(async (req: Request) => new Response(req.url === MANIFEST ? 'v2' : 'data'));
+      await w.fire('fetch', { request: get(MANIFEST) }).response;
+      expect([...w.caches.stores.get('nrp-audio')!.keys()]).toEqual([MANIFEST]);
+      w.fetch.mockRejectedValue(new Error('offline'));
+      expect(await (await w.fire('fetch', { request: get(MANIFEST) }).response!).text()).toBe('v2');
+    });
+  });
 });
