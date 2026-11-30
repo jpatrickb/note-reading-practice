@@ -39,10 +39,9 @@ describe('manifest and shipped files', () => {
     expect(manifest.maxBytes).toBeLessThanOrEqual(2_000_000);
   });
 
-  it('is precached by the service worker (not caught by the skip list)', () => {
+  it('is NOT in the install list (samples must never fail an install or update)', () => {
     const list = precacheList(['index.html', 'audio/piano/manifest.json', ...manifest.samples.map((s) => `audio/piano/${s.file}`)]);
-    for (const s of manifest.samples) expect(list).toContain(`audio/piano/${s.file}`);
-    expect(list).toContain('audio/piano/manifest.json');
+    expect(list).toEqual(['./']);
   });
 
   it('is CC-BY with attribution recorded next to the samples', () => {
