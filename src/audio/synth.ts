@@ -107,8 +107,23 @@ export class Synth {
       this.master.connect(this.ctx.destination);
     }
     this.unlocked = true;
-    if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iPhone uses the media channel
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iOS uses the media channel
+    this.wake();
+  }
+
+  /**
+   * Resume the context unless it is running. iOS grants audio activation on touchend/click, and can drop
+   * a running context back to 'suspended' or 'interrupted' (backgrounding, a call), so every gesture retries.
+   * Never plays anything. Safe to call often; a refused resume is retried at the next gesture.
+   */
+  wake(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'running') return;
+    try {
+      void Promise.resolve(ctx.resume()).catch(() => {});
+    } catch {
+      /* retried at the next gesture */
+    }
   }
 
   /** A soft piano-like tone. */
@@ -116,6 +131,7 @@ export class Synth {
     const ctx = this.ctx;
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
+    this.wake();
     this.voiceAt(freq, ctx.currentTime + when, duration, volume, 'melody');
   }
 
@@ -124,6 +140,7 @@ export class Synth {
     const ctx = this.ctx;
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
+    this.wake();
     for (const m of midis) this.voiceAt(midiToFreq(m), ctx.currentTime + when, dur, volume, 'chord');
   }
 
@@ -143,6 +160,7 @@ export class Synth {
     if (!ctx || this._muted || tl.notes.length === 0) return { stop() {}, done: Promise.resolve() };
 
     this.keepAlive.touch();
+    this.wake();
     const t0 = ctx.currentTime + START_DELAY;
     let next = 0; // next note to schedule
     let called = 0; // next note to announce via onNote
