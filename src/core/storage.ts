@@ -33,6 +33,8 @@ export interface Settings {
   calm?: boolean;
   /** Ids of the songs whose "new song unlocked" moment has already been shown (see src/core/songs.ts), so it fires once. */
   songsSeen?: string[];
+  /** Ids of the songs played start to finish with no wrong key at least once (the first-time celebration, #52). Per device. */
+  songsClean?: string[];
 }
 
 export const DEFAULT_SETTINGS: Settings = { clefs: ['treble'], muted: false };
@@ -133,6 +135,8 @@ export function loadSettings(store: KeyValueStore, modes: readonly CoreMode[] = 
   if (typeof settings.calm !== 'boolean') delete settings.calm;
   if (Array.isArray(raw.songsSeen)) settings.songsSeen = [...new Set(raw.songsSeen.filter((x): x is string => typeof x === 'string'))];
   else delete settings.songsSeen;
+  if (Array.isArray(raw.songsClean)) settings.songsClean = [...new Set(raw.songsClean.filter((x): x is string => typeof x === 'string'))];
+  else delete settings.songsClean;
   const lanes: Record<ModeId, Clef[]> = {};
   if (typeof raw.lanes === 'object' && raw.lanes !== null && !Array.isArray(raw.lanes)) {
     for (const [id, value] of Object.entries(raw.lanes)) {
