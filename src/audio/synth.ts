@@ -42,7 +42,7 @@ interface Voice {
   start: number;
   end: number;
   voice: VoiceKind;
-  kill(now: number): void;
+  kill(now: number, fadeSec?: number): void;
 }
 
 export interface SequenceOptions {
@@ -218,6 +218,17 @@ export class Synth {
     for (const v of [...this.voices]) this.killVoice(v);
   }
 
+  /** Fade out whatever is ringing now (e.g. the key the kid just tapped) over `ms`; notes scheduled later are untouched. */
+  fadeOut(ms = 150): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    for (const v of [...this.voices]) {
+      if (v.start > ctx.currentTime) continue;
+      this.voices.delete(v);
+      v.kill(ctx.currentTime, ms / 1000);
+    }
+  }
+
   private killVoice(v: Voice): void {
     this.voices.delete(v);
     v.kill(this.ctx?.currentTime ?? 0);
@@ -278,13 +289,13 @@ export class Synth {
       start: t,
       end: t + duration,
       voice: kind,
-      kill: (at) => {
+      kill: (at, fadeSec = 0.05) => {
         // Quick fade (no click), then the oscillators stop. A voice that never started may never fire
         // `onended`, so also disconnect after the fade on a timer.
         out.gain.cancelScheduledValues(at);
-        out.gain.setTargetAtTime(0.0001, at, 0.008);
-        for (const o of oscs) o.stop(at + 0.05);
-        cleanup ??= setTimeout(teardown, KILL_CLEANUP_MS);
+        out.gain.setTargetAtTime(0.0001, at, fadeSec <= 0.05 ? 0.008 : fadeSec / 5);
+        for (const o of oscs) o.stop(at + fadeSec);
+        cleanup ??= setTimeout(teardown, KILL_CLEANUP_MS + Math.max(0, fadeSec - 0.05) * 1000);
       },
     };
     this.voices.add(voice);

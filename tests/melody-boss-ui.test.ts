@@ -15,15 +15,20 @@ import { MIN_NOTE_GAP, melodyBossMode, melodyBossPlay, staffOf } from '../src/ui
 import type { PlayShell } from '../src/ui/playShell';
 import { T0 } from './helpers';
 
-const note = vi.fn();
+/** Every sound call from the last tap on, with the (fake) clock: what would reach the speaker, in order. */
+const log: { at: number; what: string; events?: NoteEvent[] }[] = [];
+const note = vi.fn(() => log.push({ at: Date.now(), what: 'tap' }));
 const stopAll = vi.fn();
+const fadeOut = vi.fn(() => log.push({ at: Date.now(), what: 'fade' }));
 const sequences: { events: NoteEvent[]; bpm: number; onNote?: (i: number) => void }[] = [];
 const synth = {
   note,
   stopAll,
+  fadeOut,
   playSequence: (events: NoteEvent[], o: { bpm: number; onNote?: (i: number) => void }) => {
     sequences.push({ events, ...o });
-    return { stop: vi.fn(), done: Promise.resolve() };
+    log.push({ at: Date.now(), what: 'play', events });
+    return { stop: vi.fn(() => log.push({ at: Date.now(), what: 'stop' })), done: Promise.resolve() };
   },
 } as unknown as Synth;
 
@@ -33,8 +38,8 @@ function silverProfile(): Profile {
   return { name } as unknown as Profile;
 }
 
-function setup() {
-  const session = startSession(['treble'], 4, MELODY_MODE);
+function setup(clef: 'treble' | 'bass' = 'treble') {
+  const session = startSession([clef], 4, MELODY_MODE);
   const host = {
     session,
     state: melodyEngine.newStudent(),
@@ -65,6 +70,7 @@ beforeEach(() => {
   note.mockClear();
   stopAll.mockClear();
   sequences.length = 0;
+  log.length = 0;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -91,6 +97,9 @@ describe('Melody Boss play', () => {
       expect(note).toHaveBeenCalledTimes(i + 1);
     });
     expect(s.host.save).toHaveBeenCalledTimes(1);
+    expect(sequences).toHaveLength(0); // the tapped note fades and a pause comes first
+    expect(fadeOut).toHaveBeenCalledWith(150);
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(1);
     const voices = new Set(sequences[0]!.events.map((e) => e.voice));
     expect(voices.has('chord') && voices.has('bass') && voices.has('melody')).toBe(true);
@@ -108,6 +117,7 @@ describe('Melody Boss play', () => {
     expect(document.querySelectorAll('.staff-seq__label')).toHaveLength(1);
     for (const p of ps.slice(1)) press(p);
     expect(s.session.results.at(-1)!.outcome).toBe('wrong');
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(1);
     expect(sequences[0]!.events.every((e) => e.voice === 'melody')).toBe(true); // no chords: wrong is never more fun
     expect(document.querySelector('[data-testid=continue]')).not.toBeNull();
@@ -120,6 +130,7 @@ describe('Melody Boss play', () => {
     idk().click();
     expect(note).not.toHaveBeenCalled();
     expect(s.session.results.at(-1)!.outcome).toBe('idk');
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(1);
     expect(sequences[0]!.events.every((e) => e.voice === 'melody')).toBe(true);
   });
@@ -138,9 +149,11 @@ describe('Melody Boss play', () => {
     await tick();
     pitches().forEach(press);
     const first = itemId();
-    vi.advanceTimersByTime(500);
+    vi.advanceTimersByTime(700);
+    expect(sequences).toHaveLength(1);
     expect(itemId()).toBe(first); // still playing
     document.querySelector<HTMLButtonElement>('[data-testid=mb-replay]')!.click();
+    vi.advanceTimersByTime(600);
     expect(sequences).toHaveLength(2);
     expect(s.session.results).toHaveLength(1);
   });
@@ -190,5 +203,67 @@ describe('Melody Boss registration', () => {
     expect(melodyBossMode.groups(['treble'])).toEqual([]);
     expect(melodyBossMode.availability(silverProfile()).ok).toBe(true);
     expect(melodyBossMode.groups(['treble'], silverProfile())).toEqual(['treble']);
+  });
+});
+
+// What the speaker would get from the last tap to the end of playback, in both clefs: the playback starts after
+// the tapped note has faded and a pause, it is scheduled once, and no tap is ever replayed.
+describe.each(['treble', 'bass'] as const)('Melody Boss sound timeline (%s)', (clef) => {
+  const plays = () => log.filter((l) => l.what === 'play');
+  const lastTap = () => log.filter((l) => l.what === 'tap').at(-1)!;
+
+  const check = (taps: number) => {
+    expect(log.filter((l) => l.what === 'tap')).toHaveLength(taps); // one sound per tap, none replayed
+    const p = plays()[0]!;
+    expect(p.at - lastTap().at).toBeGreaterThanOrEqual(600); // the last tapped note faded, then a pause
+    expect(log.filter((l) => l.what === 'fade').every((f) => f.at >= lastTap().at)).toBe(true);
+    const keys = p.events!.map((e) => `${e.midi}@${e.beat}`);
+    expect(new Set(keys).size).toBe(keys.length); // nothing scheduled twice
+  };
+
+  it('a right phrase', async () => {
+    setup(clef);
+    await tick();
+    const ps = pitches();
+    ps.forEach(press);
+    expect(plays()).toHaveLength(0);
+    vi.advanceTimersByTime(2000);
+    expect(plays()).toHaveLength(1);
+    check(ps.length);
+    expect(plays()[0]!.events!.some((e) => e.voice === 'bass')).toBe(true);
+  });
+
+  it('a wrong phrase plays the plain melody once, after the pause', async () => {
+    setup(clef);
+    await tick();
+    const ps = pitches();
+    press(wrongFor(ps[0]!));
+    for (const p of ps.slice(1)) press(p);
+    vi.advanceTimersByTime(2000);
+    expect(plays()).toHaveLength(1);
+    check(ps.length);
+    expect(plays()[0]!.events!.every((e) => e.voice === 'melody')).toBe(true);
+  });
+
+  it('"?" after one tap plays once, after the pause', async () => {
+    setup(clef);
+    await tick();
+    press(pitches()[0]!);
+    idk().click();
+    vi.advanceTimersByTime(2000);
+    expect(plays()).toHaveLength(1);
+    check(1);
+  });
+
+  it('a double "Play it again" starts one playback, not two', async () => {
+    setup(clef);
+    await tick();
+    pitches().forEach(press);
+    vi.advanceTimersByTime(2000);
+    const btn = document.querySelector<HTMLButtonElement>('[data-testid=mb-replay]')!;
+    btn.click();
+    btn.click();
+    vi.advanceTimersByTime(2000);
+    expect(plays()).toHaveLength(2); // the first playback and ONE replay
   });
 });
