@@ -84,6 +84,8 @@ export class Synth {
   private unlocked = false;
   /** Wall-clock time (performance.now) when everything scheduled so far has stopped being audible. Not the audio clock: a stalled audio clock must never make anyone wait. */
   private audibleUntil = 0;
+  /** Set only while stopAll(fadeMs) runs: the fade its kills use. */
+  private fadeSec: number | undefined;
 
   constructor(deps: SynthDeps = {}) {
     this.createContext = deps.createContext ?? defaultContext;
@@ -230,28 +232,41 @@ export class Synth {
   }
 
   /** Silence everything now (call on screen change): live notes, queued notes and running sequences. */
-  stopAll(): void {
-    this.audibleUntil = 0;
-    for (const stop of [...this.sequences]) stop();
-    const ctx = this.ctx;
-    if (!ctx) return;
-    for (const v of [...this.voices]) this.killVoice(v);
+  stopAll(fadeMs = 0): void {
+    this.audibleUntil = fadeMs > 0 ? performance.now() + fadeMs : 0;
+    this.fadeSec = fadeMs / 1000;
+    try {
+      for (const stop of [...this.sequences]) stop();
+      const ctx = this.ctx;
+      if (!ctx) return;
+      for (const v of [...this.voices]) this.killVoice(v);
+    } finally {
+      this.fadeSec = undefined;
+    }
   }
 
   /** Fade out whatever is ringing now (e.g. the key the kid just tapped) over `ms`; notes scheduled later are untouched. */
   fadeOut(ms = 150): void {
     const ctx = this.ctx;
     if (!ctx) return;
+    let faded = false;
     for (const v of [...this.voices]) {
       if (v.start > ctx.currentTime) continue;
       this.voices.delete(v);
       v.kill(ctx.currentTime, ms / 1000);
+      faded = true;
+    }
+    // What is left to hear: the fade, plus anything scheduled for later (or a running sequence).
+    if (faded && this.sequences.size === 0) {
+      let until = performance.now() + ms;
+      for (const v of this.voices) until = Math.max(until, performance.now() + (v.start - ctx.currentTime + AUDIBLE_TAIL) * 1000);
+      this.audibleUntil = until;
     }
   }
 
   private killVoice(v: Voice): void {
     this.voices.delete(v);
-    v.kill(this.ctx?.currentTime ?? 0);
+    v.kill(this.ctx?.currentTime ?? 0, this.fadeSec);
   }
 
   /** Build one note's nodes. Returns null if the polyphony cap says to drop it. */

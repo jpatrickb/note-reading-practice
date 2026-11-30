@@ -161,6 +161,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
   let current: EchoItem | null = null;
   let handle: { stop(): void } | null = null;
   let input: EchoInput | null = null;
+  let replayAnswer = true;
 
   /** Play the reference, then the second note (always in that order). `lead` is beats to wait first. */
   const playPair = (lead = 0) => {
@@ -191,7 +192,14 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     },
     // The pair plays with the question (reference first), and again with the answer after the tapped
     // key has rung: a right answer, a miss and "?" all hear it (D4). Nothing here depends on the answer.
-    play: (_id, when) => playPair(when === 'ask' ? 0 : input?.given() ? TAPPED_KEY_LEAD_BEATS : 0),
+    // A right answer is not replayed: the tapped key's own sound confirms it (and the next question moves on fast).
+    reveal: (_id, outcome) => {
+      replayAnswer = outcome !== 'correct';
+    },
+    play: (_id, when) => {
+      if (when === 'answer' && !replayAnswer) return;
+      playPair(when === 'ask' ? 0 : input?.given() ? TAPPED_KEY_LEAD_BEATS : 0);
+    },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = echoItem(itemId);
       const found = `The second note was ${foundWords(item)}: the ${item.target.letter} key.`;

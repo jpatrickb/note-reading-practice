@@ -31,7 +31,7 @@ test('the home screen offers Find All under Find keys', async ({ page }) => {
 });
 
 test('a perfect session: find every key for each letter, the counter counts', async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(90_000);
   await start(page);
   for (let i = 0; i < 20; i++) {
     const { letter, targets } = await asked(page);
@@ -43,7 +43,7 @@ test('a perfect session: find every key for each letter, the counter counts', as
     }
     expect(letter).toMatch(/^[A-G]$/);
   }
-  await expect(page.getByTestId('score')).toHaveText('20 of 20 right', { timeout: 10_000 });
+  await expect(page.getByTestId('score')).toHaveText('20 of 20 right', { timeout: 5000 });
 });
 
 test('a wrong tap reveals every target, waits for Got it, and the next question starts fresh', async ({ page }) => {
