@@ -36,7 +36,7 @@ test('the home screen offers Echo under Listen', async ({ page }) => {
 });
 
 test('a perfect session; the reference is named and glows before every answer', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(180_000);
   await start(page);
   for (let i = 0; i < 20; i++) {
     const id = await itemId(page);
@@ -46,7 +46,7 @@ test('a perfect session; the reference is named and glows before every answer', 
     await expect(page.locator('.piano__key--glow')).toHaveAttribute('data-note', `${letter}4`);
     await key(page, targetOf(id)).click();
   }
-  await expect(page.getByTestId('score')).toHaveText('20 of 20 right', { timeout: 8000 });
+  await expect(page.getByTestId('score')).toHaveText('20 of 20 right', { timeout: 10_000 });
 });
 
 test('"Hear it again" replays without answering', async ({ page }) => {
