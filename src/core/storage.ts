@@ -33,6 +33,8 @@ export interface Settings {
   calm?: boolean;
   /** Ids of the songs whose "new song unlocked" moment has already been shown (see src/core/songs.ts), so it fires once. */
   songsSeen?: string[];
+  /** `<mode id>:<clef>` for each "clef notes are joining in" message already shown (#137), so it appears once per clef per mode. */
+  clefsSeen?: string[];
 }
 
 /** New players choose Both, which starts gently: one clef first (see gentleClef.ts). */
@@ -139,6 +141,8 @@ export function loadSettings(store: KeyValueStore, modes: readonly CoreMode[] = 
   if (typeof settings.calm !== 'boolean') delete settings.calm;
   if (Array.isArray(raw.songsSeen)) settings.songsSeen = [...new Set(raw.songsSeen.filter((x): x is string => typeof x === 'string'))];
   else delete settings.songsSeen;
+  if (Array.isArray(raw.clefsSeen)) settings.clefsSeen = [...new Set(raw.clefsSeen.filter((x): x is string => typeof x === 'string'))];
+  else delete settings.clefsSeen;
   const lanes: Record<ModeId, Clef[]> = {};
   if (typeof raw.lanes === 'object' && raw.lanes !== null && !Array.isArray(raw.lanes)) {
     for (const [id, value] of Object.entries(raw.lanes)) {

@@ -50,7 +50,18 @@ test('once treble is getting solid, bass is offered and joins with a kind messag
   // Bass is a fresh lane now: the usual warm-up offer, then the message when it begins.
   await expect(page.getByTestId('placement-lane')).toContainText('Bass clef');
   await page.getByTestId('placement-skip').click();
-  await expect(page.locator('.toast', { hasText: 'Bass clef notes are joining in!' })).toBeVisible();
+  // Up before the first question can be answered, with a note icon (not the lock), and told once per clef per mode.
+  const toast = page.locator('.toast', { hasText: 'Bass clef notes are joining in!' });
+  await expect(toast).toBeVisible();
+  await expect(toast.locator('.icon--note')).toHaveCount(1);
+  await expect(toast.locator('.icon--lock')).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('nrp:v1:settings')!).clefsSeen)).toEqual(['name:bass']);
+  await expect(page.locator('.toast')).toHaveCount(0, { timeout: 6000 });
+  await page.getByRole('button', { name: 'Stop and go home' }).click();
+  await page.getByRole('button', { name: /Start/ }).click();
+  await skipPlacement(page);
+  await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
+  await expect(page.locator('.toast', { hasText: 'joining in' })).toHaveCount(0);
   await expect(page.locator('.toast--silver, .toast--gold')).toHaveCount(0);
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/bass-joins.png` });
 });

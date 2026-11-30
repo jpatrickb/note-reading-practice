@@ -113,6 +113,15 @@ describe('settings', () => {
     expect(lanesFor(s, 'name')).toEqual(['treble']);
     expect(lanesFor(s, 'steps')).toEqual(['bass']);
   });
+  it('remembers which joining messages were shown, and repairs a bad record', () => {
+    const store = memoryStore();
+    saveSettings(store, { ...DEFAULT_SETTINGS, clefsSeen: ['name:bass'] });
+    expect(loadSettings(store).clefsSeen).toEqual(['name:bass']);
+    store.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: false, clefsSeen: ['name:bass', 'name:bass', 7, null] }));
+    expect(loadSettings(store).clefsSeen).toEqual(['name:bass']);
+    store.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: false, clefsSeen: 'bass' }));
+    expect(loadSettings(store).clefsSeen).toBeUndefined();
+  });
   it('someone who has played but never saved a clef choice keeps treble (what they had)', () => {
     const played = { name: withProgress(nameEngine.newStudent(), 'treble', 2) };
     expect(loadSettings(memoryStore(), undefined, played as never).clefs).toEqual(['treble']);

@@ -214,7 +214,7 @@ export class App {
   private toast(text: string, kind: string): void {
     let host = document.querySelector('.toasts');
     if (!host) document.body.append((host = h('div', { class: 'toasts', 'aria-live': 'polite' })));
-    const badge = kind === 'gold' || kind === 'silver' ? medal(kind, 'toast__medal') : kind === 'polish' ? icon('sparkle', 'toast__icon') : kind === 'unlock' ? icon('lock', 'toast__icon') : null;
+    const badge = kind === 'gold' || kind === 'silver' ? medal(kind, 'toast__medal') : kind === 'polish' ? icon('sparkle', 'toast__icon') : kind === 'unlock' ? icon('lock', 'toast__icon') : kind === 'clef' ? icon('note', 'toast__icon') : null;
     const t = h('div', { class: `toast toast--${kind}` }, badge, h('span', {}, text));
     host.append(t);
     window.setTimeout(() => t.classList.add('toast--out'), 2600);
@@ -405,8 +405,14 @@ export class App {
     if (mode.lanes && chosen.length > 1 && clefs.length === 1 && state) openGentleStart(mode.core.engine.set, state, clefs[0]!);
     this.session = startSession(mode.groups(clefs, this.profile), undefined, mode.session);
     this.go('play');
-    // The other clef joins: a kind heads-up in the usual toast style (not a reward).
-    if (joining) window.setTimeout(() => this.toast(`${joining === 'bass' ? 'Bass' : 'Treble'} clef notes are joining in!`, 'unlock'), 400);
+    // The other clef joins: a kind heads-up in the usual toast style (not a reward), once per clef per mode, shown
+    // right away so it is up before the first question and never lands in the middle of an answer.
+    const seenKey = joining && `${mode.id}:${joining}`;
+    if (joining && seenKey && !this.settings.clefsSeen?.includes(seenKey)) {
+      this.settings.clefsSeen = [...(this.settings.clefsSeen ?? []), seenKey];
+      saveSettings(localStorage, this.settings);
+      this.toast(`${joining === 'bass' ? 'Bass' : 'Treble'} clef notes are joining in!`, 'clef');
+    }
   }
 
   private renderPlay(): HTMLElement {
