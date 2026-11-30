@@ -4,6 +4,7 @@
 // Everything audible goes through `voiceAt`, which tracks live voices so stopAll() can silence them
 // and the polyphony cap can keep old iPads from stuttering. Timing math lives in ./sequence (pure).
 
+import { Sampler, freqToMidi } from './sampler';
 import { SilentSwitchKeepAlive } from './silentSwitch';
 import { type NoteEvent, type VoiceKind, dueNotes, midiToFreq, pickVoiceToSteal, scheduleSequence } from './sequence';
 
@@ -14,6 +15,10 @@ export const LOOKAHEAD = 0.2;
 export const TICK_MS = 25;
 /** Gap before a sequence starts, so the first note is scheduled rather than "now". */
 const START_DELAY = 0.06;
+/** The oscillator voices are scaled by this so a switch between synth and piano is not a jump in loudness. */
+export const SYNTH_LEVEL = 0.82;
+/** Master limiter: catches the rare stack of simultaneous loud attacks (melody + chord + bass + a ringing note). */
+const LIMITER = { threshold: -6, knee: 6, ratio: 12, attack: 0.003, release: 0.15 };
 /**
  * How long past its start a single note counts as "still sounding" for pacing (seconds). A note's
  * written duration includes a long, very quiet decay; only this much of it can overlap the next question.
@@ -66,6 +71,10 @@ export interface SequenceHandle {
 export interface SynthDeps {
   createContext?: () => AudioContext | null;
   keepAlive?: SilentSwitchKeepAlive;
+  /** Real piano samples; `null` disables them (oscillators only). Default: the shipped Salamander set. */
+  sampler?: Sampler | null;
+  /** The master limiter (default on). Off only for measuring how much it does. */
+  limiter?: boolean;
 }
 
 function defaultContext(): AudioContext | null {
@@ -81,6 +90,8 @@ export class Synth {
   private _muted = false;
   private readonly createContext: () => AudioContext | null;
   private readonly keepAlive: SilentSwitchKeepAlive;
+  private readonly sampler: Sampler | null;
+  private readonly useLimiter: boolean;
   private unlocked = false;
   /** Wall-clock time (performance.now) when everything scheduled so far has stopped being audible. Not the audio clock: a stalled audio clock must never make anyone wait. */
   private audibleUntil = 0;
@@ -90,6 +101,8 @@ export class Synth {
   constructor(deps: SynthDeps = {}) {
     this.createContext = deps.createContext ?? defaultContext;
     this.keepAlive = deps.keepAlive ?? new SilentSwitchKeepAlive();
+    this.sampler = deps.sampler === undefined ? new Sampler() : deps.sampler;
+    this.useLimiter = deps.limiter ?? true;
   }
 
   get muted(): boolean {
@@ -105,6 +118,19 @@ export class Synth {
     } else if (this.unlocked) {
       this.keepAlive.start();
     }
+  }
+
+  /** A compressor acting as a limiter in front of the speakers (skipped where the context has none). */
+  private limiter(ctx: AudioContext): AudioNode {
+    if (!this.useLimiter || typeof ctx.createDynamicsCompressor !== 'function') return ctx.destination;
+    const c = ctx.createDynamicsCompressor();
+    c.threshold.value = LIMITER.threshold;
+    c.knee.value = LIMITER.knee;
+    c.ratio.value = LIMITER.ratio;
+    c.attack.value = LIMITER.attack;
+    c.release.value = LIMITER.release;
+    c.connect(ctx.destination);
+    return c;
   }
 
   /**
@@ -123,8 +149,9 @@ export class Synth {
       if (!this.ctx) return;
       this.master = this.ctx.createGain();
       this.master.gain.value = 1;
-      this.master.connect(this.ctx.destination);
+      this.master.connect(this.limiter(this.ctx));
     }
+    void this.sampler?.load(this.ctx); // after the first gesture; notes use the synth until it is decoded
     this.unlocked = true;
     if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iOS uses the media channel
     this.wake();
@@ -151,7 +178,7 @@ export class Synth {
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
     this.wake();
-    this.voiceAt(freq, ctx.currentTime + when, duration, volume, 'melody');
+    this.voiceAt(freq, ctx.currentTime + when, duration, volume, 'melody', this.pianoFor([freqToMidi(freq)]));
   }
 
   /** Several notes at once (a soft chord pad). `when` is seconds from now. */
@@ -160,7 +187,8 @@ export class Synth {
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
     this.wake();
-    for (const m of midis) this.voiceAt(midiToFreq(m), ctx.currentTime + when, dur, volume, 'chord');
+    const piano = this.pianoFor(midis);
+    for (const m of midis) this.voiceAt(midiToFreq(m), ctx.currentTime + when, dur, volume, 'chord', piano);
   }
 
   /** Little rising arpeggio for mastery moments. */
@@ -180,6 +208,8 @@ export class Synth {
 
     this.keepAlive.touch();
     this.wake();
+    // One timbre per sequence: piano only if it can play every note; a sequence never switches halfway.
+    const piano = this.pianoFor(tl.notes.map((n) => n.midi));
     const t0 = ctx.currentTime + START_DELAY;
     this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (START_DELAY + tl.total) * 1000);
     let next = 0; // next note to schedule
@@ -209,7 +239,7 @@ export class Synth {
       for (const n of due.notes) {
         // After a throttled or hidden tab, notes already over are skipped, not played in a burst.
         if (n.start + n.ring < now) continue;
-        const v =this.voiceAt(midiToFreq(n.midi), t0 + n.start, n.ring, TIMBRES[n.voice].volume * n.vel, n.voice);
+        const v =this.voiceAt(midiToFreq(n.midi), t0 + n.start, n.ring, TIMBRES[n.voice].volume * n.vel, n.voice, piano);
         if (v) mine.add(v);
       }
       next = due.upTo;
@@ -290,8 +320,13 @@ export class Synth {
     v.kill(this.ctx?.currentTime ?? 0, this.fadeSec);
   }
 
+  /** Use the piano for these notes? Only when it is decoded for all of them. */
+  private pianoFor(midis: readonly number[]): boolean {
+    return !!this.sampler?.covers(midis);
+  }
+
   /** Build one note's nodes. Returns null if the polyphony cap says to drop it. */
-  private voiceAt(freq: number, t: number, duration: number, volume: number, kind: VoiceKind): Voice | null {
+  private voiceAt(freq: number, t: number, duration: number, volume: number, kind: VoiceKind, piano: boolean): Voice | null {
     const ctx = this.ctx;
     const master = this.master;
     if (!ctx || !master) return null;
@@ -305,6 +340,15 @@ export class Synth {
       this.killVoice(live[victim]!);
     }
 
+    const sampled = piano ? this.sampler?.play(ctx, master, freq, t, duration, volume) : null;
+    if (sampled) {
+      const voice: Voice = { start: t, end: t + duration, voice: kind, kill: (at, fadeSec) => sampled.kill(at, fadeSec) };
+      this.voices.add(voice);
+      sampled.onEnded = () => this.voices.delete(voice);
+      return voice;
+    }
+
+    if (this.sampler) volume *= SYNTH_LEVEL; // match the piano's level
     const tb = TIMBRES[kind];
     const decayAt = Math.min(tb.decay, duration * 0.9);
     const out = ctx.createGain();
