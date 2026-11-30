@@ -295,7 +295,20 @@ describe('mountStaffSequence', () => {
     });
     return { m, scrollTo };
   }
-  it('moves the cursor and scrolls it into view without animation', () => {
+  it('scrolls smoothly, or instantly when the kid prefers reduced motion', () => {
+    const reduce = (on: boolean) => vi.stubGlobal('matchMedia', () => ({ matches: on }));
+    reduce(true);
+    const a = mounted();
+    a.m.setCursor(25);
+    expect(a.scrollTo.mock.calls[0]![0].behavior).toBe('auto');
+    reduce(false);
+    const b = mounted();
+    b.m.setCursor(25);
+    expect(b.scrollTo.mock.calls[0]![0].behavior).toBe('smooth');
+    vi.unstubAllGlobals();
+  });
+  it('moves the cursor and scrolls it into view', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
     const { m, scrollTo } = mounted();
     m.setCursor(0);
     expect(m.svg.dataset.cursor).toBe('0');
@@ -312,6 +325,7 @@ describe('mountStaffSequence', () => {
     expect(m.el.firstElementChild).toBe(m.svg); // svg replaced inside the same region
   });
   it('falls back to scrollLeft and clears the cursor', () => {
+    vi.unstubAllGlobals();
     const { m } = mounted();
     (m.el as { scrollTo?: unknown }).scrollTo = undefined;
     m.setCursor(28);

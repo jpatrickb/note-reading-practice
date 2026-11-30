@@ -33,8 +33,8 @@ const ORIGINAL = { source: 'original', license: 'original' } as const;
  * same length (and use only the first five Name It notes), so neither the first note nor the length gives the
  * answer away: the kid has to read the rest. They come first, in this order, ahead of the graded rest.
  */
-const TREBLE_STARTERS: readonly string[] = ['E4q F4q G4q A4q', 'E4q G4q E4q C4q', 'E4q F4q E4q C4q', 'E4q A4q G4q F4q', 'E4q G4q F4q E4q'];
-const BASS_STARTERS: readonly string[] = ['D3q E3q F3q G3q', 'D3q F3q D3q A3q', 'D3q E3q D3q A3q', 'D3q A3q G3q F3q', 'D3q G3q F3q E3q'];
+const TREBLE_STARTERS: readonly string[] = ['E4q F4q A4q G4q', 'E4q G4q E4q C4q', 'E4q F4q E4q C4q', 'E4q A4q G4q F4q', 'E4q G4q F4q E4q'];
+const BASS_STARTERS: readonly string[] = ['D3q E3q G3q F3q', 'D3q F3q D3q A3q', 'D3q E3q D3q A3q', 'D3q A3q G3q F3q', 'D3q G3q F3q E3q'];
 
 const TREBLE_ROWS: readonly string[] = [
   'E4q F4q G4h',
@@ -124,15 +124,23 @@ export function compareDifficulty(a: Pick<Tune, 'clef' | 'notes'>, b: Pick<Tune,
   return 0;
 }
 
+const makePhrase = (clef: Clef, row: string): Phrase => {
+  const bare = parseTune('tmp', `${clef} 4/4 80 ${row}`);
+  const id = phraseId(clef, pitchesOf(bare));
+  const tune = parseTune(id, `${clef} 4/4 80 ${row}`, { credit: ORIGINAL });
+  return { ...tune, clef, chords: autoChords(tune), credit: ORIGINAL } as Phrase;
+};
+
 function build(clef: Clef, starters: readonly string[], rows: readonly string[]): Phrase[] {
-  const make = (row: string) => {
-    const bare = parseTune('tmp', `${clef} 4/4 80 ${row}`);
-    const id = phraseId(clef, pitchesOf(bare));
-    const tune = parseTune(id, `${clef} 4/4 80 ${row}`, { credit: ORIGINAL });
-    return { ...tune, clef, chords: autoChords(tune), credit: ORIGINAL } as Phrase;
-  };
+  const make = (row: string) => makePhrase(clef, row);
   return [...starters.map(make), ...rows.map(make).sort(compareDifficulty)];
 }
+
+/**
+ * RETIRED starters: straight stepwise runs, which a guesser who walks up or down one step at a time hits 1 time
+ * in 8. They keep their canonical index (see melodyBoss.ts `retired`) but are never asked.
+ */
+export const RETIRED_PHRASES: readonly Phrase[] = [makePhrase('treble', 'E4q F4q G4q A4q'), makePhrase('bass', 'D3q E3q F3q G3q')];
 
 /** How many phrases open each lane (the starters). */
 export const STARTER_COUNT = 5;
