@@ -7,7 +7,7 @@
 // Leaving the screen stops every sound (`dispose`). Help (the next key lit) is off by default: the skill is reading.
 
 import type { Synth } from '../audio/synth';
-import { CATCHER_RANGE, MIDDLE_C } from '../core/noteCatcher';
+import { CATCHER_RANGE } from '../core/noteCatcher';
 import { displayName, frequency, midi, parseNote } from '../core/music';
 import {
   type SongPlay,
@@ -113,7 +113,9 @@ export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
       return i === st.cursor && mark === 'miss' ? 'wrong' : 'idle';
     });
     const labels = st.pitches.map((p, i) => (st.marks[i] === 'miss' ? displayName(parseNote(p)) : undefined));
-    staff.update({ states, labels });
+    const line = st.phrases[Math.min(st.phrase, st.phrases.length - 1)]!;
+    const dim = st.pitches.map((_, i) => i < line.from || i >= line.to);
+    staff.update({ states, labels, dim: isSongOver(st) ? undefined : dim });
     staff.setCursor(isSongOver(st) ? undefined : st.cursor);
   }
 
@@ -158,13 +160,16 @@ export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
     piano = createPiano({ low: CATCHER_RANGE.low, high: CATCHER_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, onPress: (_m, id) => press(id) });
     clear(slot);
     slot.append(piano.el);
-    piano.reveal([midi(parseNote(MIDDLE_C))], false); // always starts on middle C: where it is scrolled says nothing
+    // Starts over the song's own range (nothing is graded, so this gives nothing away), the first note always in view.
+    const ms = song.notes.map((n) => midi(parseNote(n.pitch)));
+    piano.reveal([ms[0]!, Math.min(...ms), Math.max(...ms)], false);
   }
 
   function goOn(): void {
     st = nextLine(st);
     tip.textContent = '';
     draw();
+    staff.scrollToEvent(st.cursor); // "note 1" of the new line is what is on screen
     markNext();
   }
 
@@ -227,6 +232,7 @@ export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
     tip.textContent = synth.muted ? SOUND_OFF_PLAY : '';
     mountPiano();
     draw();
+    staff.scrollToEvent(0);
     markNext();
   }
 
@@ -241,7 +247,7 @@ export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
     synth.stopAll();
     piano?.dispose();
     piano = null;
-    staff.update({ states: undefined, labels: undefined });
+    staff.update({ states: undefined, labels: undefined, dim: undefined });
     staff.setCursor(undefined);
   }
 

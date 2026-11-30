@@ -2,9 +2,9 @@ import { type Page, expect, test } from '@playwright/test';
 
 // Song play-along (#52): play an unlocked song on the on-screen piano. A reward screen: no medals, no engine.
 
-async function seed(page: Page, silver: string[], muted = false) {
+async function seed(page: Page, silver: string[], muted = false, clef = 'treble') {
   await page.addInitScript(
-    ([ids, mute]) => {
+    ([ids, mute, cf]) => {
       // Count every oscillator the synth starts, so a test can tell when sound stops.
       const w = window as unknown as { __starts: number };
       w.__starts = 0;
@@ -16,11 +16,11 @@ async function seed(page: Page, silver: string[], muted = false) {
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
       const rec = { unlocked: true, m: 2, s: 80, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 };
-      const items = Object.fromEntries((ids as string[]).map((id) => [`name:treble:${id}`, rec]));
+      const items = Object.fromEntries((ids as string[]).map((id) => [`name:${cf}:${id}`, rec]));
       localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
-      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: mute }));
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: [cf], muted: mute }));
     },
-    [silver, muted] as const,
+    [silver, muted, clef] as const,
   );
 }
 
@@ -29,14 +29,22 @@ const key = (page: Page, note: string) => page.locator(`.piano__key[data-midi="$
 const starts = (page: Page) => page.evaluate(() => (window as unknown as { __starts: number }).__starts);
 const stateOf = (page: Page) => page.evaluate(() => localStorage.getItem('nrp:v1:state'));
 
-async function openSong(page: Page, id = 'au-clair') {
-  await seed(page, ['C4', 'E4', 'D4']);
+async function openSong(page: Page, id = 'au-clair', clef = 'treble') {
+  await seed(page, clef === 'bass' ? ['C3', 'E3', 'D3'] : ['C4', 'E4', 'D4'], false, clef);
   await page.goto('/');
   await page.getByRole('button', { name: /Songs/ }).click();
   await page.locator(`.song-card[data-song="${id}"]`).click();
 }
 
-// Au Clair de la Lune: C C C D | E D | C E D D | C
+/** Plays notes, going on at each line end. */
+async function playNotes(page: Page, notes: string[]) {
+  for (const n of notes) {
+    if (await page.getByTestId('play-next').isVisible()) await page.getByTestId('play-next').click();
+    await key(page, n).click();
+  }
+}
+
+// Au Clair de la Lune (two lines: 6 + 5 notes): C C C D | E D | C E D D | C
 const AU_CLAIR = ['C4', 'C4', 'C4', 'D4', 'E4', 'D4', 'C4', 'E4', 'D4', 'D4', 'C4'];
 
 test('play a short song through: cursor waits, progress shows, a reward plays, no engine write', async ({ page }) => {
@@ -44,15 +52,16 @@ test('play a short song through: cursor waits, progress shows, a reward plays, n
   const before = await stateOf(page);
   await page.getByTestId('song-playalong').click();
   await expect(page.getByTestId('play-along')).toBeVisible();
-  await expect(page.getByTestId('play-progress')).toHaveText('note 1 of 11');
+  await expect(page.getByTestId('play-progress')).toHaveText('Line 1 of 2 · note 1 of 6');
   await expect(page.locator('.staff-seq__group--cursor')).toHaveAttribute('data-index', '0');
   // No help by default: nothing glows.
   await expect(page.locator('.piano__key--hint')).toHaveCount(0);
   let lastTap = 0;
   for (const [i, n] of AU_CLAIR.entries()) {
+    if (await page.getByTestId('play-next').isVisible()) await page.getByTestId('play-next').click();
     await key(page, n).click();
     lastTap = Date.now();
-    if (i < AU_CLAIR.length - 1) await expect(page.locator('.staff-seq__group--cursor')).toHaveAttribute('data-index', String(i + 1));
+    if (i < AU_CLAIR.length - 1 && i !== 5) await expect(page.locator('.staff-seq__group--cursor')).toHaveAttribute('data-index', String(i + 1));
   }
   const n0 = await starts(page);
   await expect(page.getByTestId('song-celebrate')).toContainText('without a single wrong note');
@@ -64,7 +73,7 @@ test('play a short song through: cursor waits, progress shows, a reward plays, n
   expect(await stateOf(page)).toBe(before); // no engine write, no medals
   // Playing it again clean is not a first time: the modest reward.
   await page.getByTestId('play-again').click();
-  for (const n of AU_CLAIR) await key(page, n).click();
+  await playNotes(page, AU_CLAIR);
   await expect(page.getByTestId('song-reward')).toContainText('whole song');
   await expect(page.getByTestId('song-celebrate')).toHaveCount(0);
   // Stored once per device: still not first after a reload.
@@ -83,10 +92,37 @@ test('a wrong note gets a gentle mark and the right key shows; the kid goes on; 
   await key(page, 'C4').click();
   await expect(page.locator('.piano__key--target')).toHaveCount(0);
   await expect(page.locator('.staff-seq__group--cursor')).toHaveAttribute('data-index', '1');
-  for (const n of AU_CLAIR.slice(1)) await key(page, n).click();
+  await playNotes(page, AU_CLAIR.slice(1));
   await expect(page.getByTestId('song-reward')).toContainText('kept going');
   await expect(page.getByTestId('song-celebrate')).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('nrp:v1:settings')!).songsClean ?? [])).toEqual([]); // not clean: not stored
+});
+
+test('the keyboard starts over the song, first key in view (treble and bass)', async ({ page }) => {
+  await openSong(page);
+  await page.getByTestId('song-playalong').click();
+  const visible = (midi: number) =>
+    page.evaluate((m) => {
+      const k = document.querySelector(`.piano__key[data-midi="${m}"]`)!.getBoundingClientRect();
+      const box = document.querySelector('.piano__scroller')!.getBoundingClientRect();
+      return k.left >= box.left - 1 && k.right <= box.right + 1;
+    }, midi);
+  await expect.poll(() => visible(MIDI.C4!)).toBe(true); // Au Clair starts on C4
+  await expect(page.locator('.piano__key[data-midi="60"]')).toContainText('Middle C');
+});
+
+test('a bass song starts with its first key in view too', async ({ page }) => {
+  await openSong(page, 'au-clair-bass', 'bass');
+  await page.getByTestId('song-playalong').click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const k = document.querySelector('.piano__key[data-midi="48"]')!.getBoundingClientRect();
+        const box = document.querySelector('.piano__scroller')!.getBoundingClientRect();
+        return k.left >= box.left - 1 && k.right <= box.right + 1;
+      }),
+    )
+    .toBe(true);
 });
 
 test('the help toggle lights the next key and is off by default', async ({ page }) => {
@@ -108,12 +144,23 @@ test('the help toggle lights the next key and is off by default', async ({ page 
 test('a long song goes line by line with progress, and the kid can stop any time', async ({ page }) => {
   await openSong(page, 'hot-cross-buns'); // E D C | E D C | C C C C | D D D D | E D C
   await page.getByTestId('song-playalong').click();
-  await expect(page.getByTestId('play-progress')).toHaveText('Line 1 of 2 · note 1 of 6');
-  for (const n of ['E4', 'D4', 'C4', 'E4', 'D4', 'C4']) await key(page, n).click();
+  await expect(page.getByTestId('play-progress')).toHaveText('Line 1 of 3 · note 1 of 6');
+  await playNotes(page, ['E4', 'D4', 'C4', 'E4', 'D4', 'C4']);
   await expect(page.getByTestId('play-next')).toBeVisible();
   await expect(page.getByTestId('play-tip')).toContainText('Next line');
   await page.getByTestId('play-next').click();
-  await expect(page.getByTestId('play-progress')).toHaveText('Line 2 of 2 · note 1 of 11');
+  await expect(page.getByTestId('play-progress')).toHaveText('Line 2 of 3 · note 1 of 8');
+  // Notes outside the line are dimmed; the current line is at full strength; the staff shows the line's first note.
+  await expect(page.locator('.staff-seq__group--dim')).toHaveCount(17 - 8);
+  await expect(page.locator('.staff-seq__group[data-index="6"]')).not.toHaveClass(/dim/);
+  await expect(page.locator('.staff-seq__group[data-index="0"]')).toHaveClass(/dim/);
+  const inView = () =>
+    page.evaluate(() => {
+      const r = document.querySelector('.staff-seq-scroll')!.getBoundingClientRect();
+      const g = document.querySelector('.staff-seq__group[data-index="6"] .staff__note')!.getBoundingClientRect();
+      return g.left >= r.left && g.right <= r.right;
+    });
+  await expect.poll(inView).toBe(true);
   await page.getByTestId('play-stop').click();
   await expect(page.getByTestId('song-play')).toBeVisible(); // back on the listening screen
   await expect(page.getByTestId('play-along')).toHaveCount(0);
@@ -122,7 +169,7 @@ test('a long song goes line by line with progress, and the kid can stop any time
 test('leaving the screen stops all sound, even during the pause before the reward', async ({ page }) => {
   await openSong(page);
   await page.getByTestId('song-playalong').click();
-  for (const n of AU_CLAIR) await key(page, n).click();
+  await playNotes(page, AU_CLAIR);
   await expect(page.getByTestId('song-celebrate')).toBeVisible();
   await page.getByRole('button', { name: 'Back to songs' }).click();
   const n0 = await starts(page);
@@ -137,7 +184,7 @@ test('with sound off it is still playable, silently, and says so', async ({ page
   await page.locator('.song-card[data-song="au-clair"]').click();
   await page.getByTestId('song-playalong').click();
   await expect(page.getByTestId('play-tip')).toContainText('Sound is off');
-  for (const n of AU_CLAIR) await key(page, n).click();
+  await playNotes(page, AU_CLAIR);
   await expect(page.getByTestId('song-celebrate')).toContainText('Sound is off');
   expect(await starts(page)).toBe(0);
 });

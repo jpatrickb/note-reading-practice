@@ -13,22 +13,32 @@ export interface Phrase {
   to: number;
 }
 
+/** Lines hold about this many notes: a bar is never split, so a line may run a little over when a bar needs it. */
+export const LINE_NOTES = 8;
+
 /**
- * Splits a song into lines of whole bars to play one at a time. A song of up to 4 bars is one line; longer ones
- * go 2 bars at a time (4 when the song is over 8 bars), and a lonely last bar joins the line before it. The
- * pickup counts as part of the first bar.
+ * Splits a song into lines of whole bars to play one at a time: bars are added to a line while it stays within
+ * `LINE_NOTES` notes (a bar is never split, so a long bar may push a line a little over). A short last line
+ * (under 3 notes) joins the line before it when that stays within 10 notes. The pickup counts as part of the first bar.
  */
 export function phrasesOf(song: Song): Phrase[] {
   const { notes, bars } = songStaff(song);
   const edges = [0, ...bars.map((i) => i + 1), notes.length];
-  const barCount = edges.length - 1;
-  if (barCount <= 4) return [{ from: 0, to: notes.length }];
-  const per = barCount > 8 ? 4 : 2;
-  const cuts: number[] = [];
-  for (let b = per; b < barCount; b += per) cuts.push(b);
-  if (barCount - cuts[cuts.length - 1]! < 2) cuts.pop(); // no line of a single bar
-  const at = [0, ...cuts.map((b) => edges[b]!), notes.length];
-  return at.slice(0, -1).map((from, i) => ({ from, to: at[i + 1]! }));
+  const lines: Phrase[] = [];
+  let from = 0;
+  for (let b = 1; b < edges.length; b++) {
+    const end = edges[b]!;
+    const next = edges[b + 1];
+    // Close the line here when the following bar would take it past the cap.
+    if (next === undefined || next - from > LINE_NOTES) {
+      lines.push({ from, to: end });
+      from = end;
+    }
+  }
+  const last = lines.at(-1)!;
+  const prev = lines.at(-2);
+  if (prev && last.to - last.from < 3 && last.to - prev.from <= 10) lines.splice(-2, 2, { from: prev.from, to: last.to });
+  return lines;
 }
 
 export type Mark = 'right' | 'miss';

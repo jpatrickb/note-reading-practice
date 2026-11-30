@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { type KeyValueStore, loadSettings, saveSettings } from '../src/core/storage';
 import { SONGS, songById, songStaff } from '../src/core/songs';
-import { atLineEnd, isClean, isSongOver, nextLine, phrasesOf, progressText, recordClean, startSongPlay, tapSong } from '../src/core/songPlay';
+import { LINE_NOTES, atLineEnd, isClean, isSongOver, nextLine, phrasesOf, progressText, recordClean, startSongPlay, tapSong } from '../src/core/songPlay';
 
 const song = (id: string) => songById(id)!;
 
@@ -35,14 +35,22 @@ describe('lines', () => {
       if (i > 0) expect(l.from).toBe(lines[i - 1]!.to);
     });
     for (const l of lines.slice(0, -1)) expect(bars).toContain(l.to - 1); // every cut falls on a bar line
-    if (bars.length + 1 <= 4) expect(lines).toHaveLength(1);
+    // About 8 notes a line; only a bar that needs it, or a joined short tail, goes over.
+    const bar = (n: number) => bars.filter((b) => b < n).length;
+    for (const l of lines) {
+      const size = l.to - l.from;
+      if (size > 10) expect(bar(l.to - 1)).toBe(bar(l.from)); // over 10 only when it is one bar
+      if (size > LINE_NOTES) expect(size).toBeLessThanOrEqual(10);
+    }
+    if (notes.length <= LINE_NOTES) expect(lines).toHaveLength(1);
   });
 
-  it('short songs are one line, long ones go by 2 or 4 bars', () => {
-    expect(phrasesOf(song('au-clair'))).toHaveLength(1);
-    expect(phrasesOf(song('hot-cross-buns')).length).toBeGreaterThan(1); // 5 bars: 2 + 3
-    expect(phrasesOf(song('twinkle'))).toHaveLength(3); // 12 bars, 4 at a time
-    expect(phrasesOf(song('ode-to-joy'))).toHaveLength(4); // 8 bars, 2 at a time
+  it('long songs go in lines of about 8 notes, never mid-bar', () => {
+    const sizes = (id: string) => phrasesOf(song(id)).map((l) => l.to - l.from);
+    expect(sizes('au-clair')).toEqual([6, 5]);
+    expect(Math.max(...sizes('twinkle'), ...sizes('frere-jacques'))).toBeLessThanOrEqual(10);
+    expect(phrasesOf(song('twinkle')).length).toBeGreaterThanOrEqual(3);
+    expect(sizes('frere-jacques').length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -68,7 +76,7 @@ describe('playing', () => {
   it('finishing after a mistake is fine but not clean', () => {
     let s = startSongPlay(song('au-clair'));
     s = tapSong(s, 'D4').state;
-    while (!isSongOver(s)) s = tapSong(s, s.pitches[s.cursor]!).state;
+    while (!isSongOver(s)) s = tapSong(atLineEnd(s) ? nextLine(s) : s, s.pitches[s.cursor]!).state;
     expect(isSongOver(s)).toBe(true);
     expect(isClean(s)).toBe(false);
   });
