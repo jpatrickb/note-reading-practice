@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Note Catcher: a note on the staff, tap its exact key on the on-screen piano.
 
@@ -33,7 +34,7 @@ test('the home screen offers Note Catcher under Find keys', async ({ page }) => 
 });
 
 test('a perfect session: tap the key for each note shown', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await start(page);
   for (let i = 0; i < 20; i++) {
     const note = await shownNote(page);
@@ -72,7 +73,7 @@ test('treble and bass questions use the same keyboard: the key count never chang
 });
 
 test('every question starts with middle C centered, and C4 is never asked', async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(budget(60_000));
   await start(page);
   for (let i = 0; i < 8; i++) {
     const note = await shownNote(page);

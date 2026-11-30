@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Letter Math: musical-alphabet questions answered on the same A–G pad as Name It.
 
@@ -32,12 +33,23 @@ async function tap(page: Page, answer: string) {
  * Silver needs a reaction time within 1.6x the kid's own baseline, measured with Date.now().
  * Under load one slow tap makes a perfect session earn no silver. Here app time moves only on a
  * click, 800ms each, so every answer counts as equally fluent.
+ *
+ * Which items a session asks is random, and about 1 perfect first session in 40 repeats nothing often
+ * enough to earn a silver (measured over 2000 seeded sessions). So Math.random is seeded too: the
+ * same questions every run, and a session known to earn silver.
  */
 async function steadyReactionTime(page: Page) {
   await page.addInitScript(() => {
     let t = Date.now();
     Date.now = () => t;
     document.addEventListener('click', () => (t += 800), true);
+    let a = 7;
+    Math.random = () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let x = Math.imul(a ^ (a >>> 15), a | 1);
+      x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
   });
 }
 
@@ -49,7 +61,7 @@ async function start(page: Page) {
 }
 
 async function playPerfectSession(page: Page) {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   for (let i = 0; i < 20; i++) {
     const { answer } = await nextQuestion(page);
     await tap(page, answer);
@@ -127,7 +139,7 @@ test('the first questions do not all share one answer letter', async ({ page }) 
 });
 
 test('opening several questions at once shows one unlock toast, not one per question', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await steadyReactionTime(page);
   await start(page);
   // Record every unlock toast as it appears (they fade after a few seconds).

@@ -24,11 +24,14 @@ import {
   setLanes,
 } from '../core/storage';
 import { parseShare } from '../core/compose';
+import { loadMenuClef, saveMenuClef } from '../core/menuClef';
+import { resolveMenuSwitch } from '../core/menuSwitch';
 import type { Tune } from '../core/tune';
 import { renderCompose } from './compose';
 import { clear, h } from './dom';
 import { hasProgress, modeIcon, type UiMode } from './mode';
 import { renderModeChooser } from './modeChooser';
+import { renderNewMenu } from './menuNew';
 import { renderPlacementOffer, renderPlacementResult } from './placementScreens';
 import { modeById, registeredModes } from './modes';
 import type { PlayHost, PlayShell } from './playShell';
@@ -72,6 +75,8 @@ export class App {
   /** A placement round in progress (or just finished, for its result screen), and the lane it places. */
   private placing: { run: PlacementRun; lane: string; applied: boolean } | null = null;
   private readonly debug: boolean;
+  /** The new home menu (#136), behind the hidden `?menu=new` switch; off unless asked for. */
+  private readonly newMenu: boolean;
   /** A tune opened from a #tune= link (read-only player on the Compose screen). */
   private sharedTune: Tune | null = null;
   /** The song on the listening screen, and its live controls. */
@@ -83,6 +88,9 @@ export class App {
     this.synth.muted = this.settings.muted;
     setCalm(!!this.settings.calm);
     this.debug = new URLSearchParams(location.search).has('debug');
+    const menu = resolveMenuSwitch(location.search, localStorage);
+    this.newMenu = menu.on;
+    if (menu.cleaned !== null) history.replaceState(null, '', location.pathname + menu.cleaned + location.hash);
     this.modes = registeredModes(this.debug);
     document.addEventListener('keydown', (e) => this.onKey(e));
     installUnlock(this.synth);
@@ -208,6 +216,7 @@ export class App {
     clearFx();
     clear(this.root);
     this.root.dataset.screen = screen;
+    delete this.root.dataset.layout;
     setWorldMode(screen);
     // A finished session is the moment to sync (debounced; never during a game). Leaving a game runs what waited.
     if (screen === 'summary' || screen === 'placed') this.sync.request('session-end');
@@ -330,6 +339,7 @@ export class App {
   // ───────────────────────── home ─────────────────────────
 
   private renderHome(): HTMLElement {
+    if (this.newMenu) return this.renderNewHome();
     const totals = this.totalCounts();
     const fresh = this.takeNewSongs();
     const theme = getTheme(document.documentElement.dataset.theme);
@@ -371,6 +381,41 @@ export class App {
         this.debug && navBtn('wrench', 'Debug', () => this.go('debug')),
       ),
     );
+  }
+
+  /** The new menu (#136): one tap starts a game; one clef switch for every clef-based game. */
+  private renderNewHome(): HTMLElement {
+    this.root.dataset.layout = 'menu';
+    const totals = this.totalCounts();
+    return renderNewMenu({
+      modes: this.modes,
+      profile: this.profile,
+      now: this.now(),
+      clef: this.menuClef(),
+      onClef: (c) => saveMenuClef(localStorage, c),
+      newSongs: this.takeNewSongs().length,
+      onPlay: (mode) => this.startPlay(mode),
+      onSongs: () => this.go('songs'),
+      onCompose: () => this.go('compose'),
+      onMap: () => this.go('map'),
+      onTheme: () => this.go('theme'),
+      onSave: () => this.go('save'),
+      onDebug: this.debug ? () => this.go('debug') : undefined,
+      muteButton: () => this.muteButton(),
+      weeklyGoal: () => this.weeklyGoal(),
+      medalPill: () => this.medalPill(totals.gold, totals.silver),
+      banners: () => homeBanners({ hasProgress: Object.values(this.profile).some((s) => hasProgress(s)), onLoadCode: () => this.go('save') }),
+    });
+  }
+
+  /** The one clef switch of the new menu; until it is touched, whatever clefs were last chosen anywhere. */
+  private menuClef(): ClefChoice {
+    return loadMenuClef(localStorage, choiceOf(this.settings.clefs));
+  }
+
+  /** The clefs a game starts with: the new menu's one switch for a clef-based game, else the mode's own saved choice. */
+  private clefsFor(mode: UiMode): Clef[] {
+    return this.newMenu && mode.lanes === 'clefs' ? clefsFor(this.menuClef()) : lanesFor(this.settings, mode.id);
   }
 
   /**
@@ -483,7 +528,8 @@ export class App {
   private startPlay(mode: UiMode, offer = true, offerBoth = false): void {
     this.synth.unlock();
     // Both starts gently (#137): the clefs practiced now come from progress; an explicit Treble or Bass is used as chosen.
-    const chosen = lanesFor(this.settings, mode.id);
+    // `chosen` is the new menu's one clef switch for a clef-based game (else the mode's own saved choice).
+    const chosen = this.clefsFor(mode);
     const state = this.profile[mode.core.id];
     const clefs = mode.lanes ? gentleClefs(chosen, mode.core.engine.set, state, this.profile['name']) : chosen;
     const joining = mode.lanes ? joiningClef(chosen, mode.core.engine.set, state, this.profile['name']) : null;

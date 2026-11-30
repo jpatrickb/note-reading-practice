@@ -92,15 +92,33 @@ export function missingNotes(song: Song, name: StudentState | undefined): string
     .sort((a, b) => (rank.get(a) ?? 99) - (rank.get(b) ?? 99));
 }
 
-const letterOf = (id: string) => id[0]!;
+/**
+ * The notes still to learn, as a kid says them: by letter, and "low C" / "high C" (or "C3") when the song needs the
+ * same letter in more than one octave, so the number of names is always the number of notes missing.
+ */
+export function missingNames(song: Song, name: StudentState | undefined): string[] {
+  const miss = missingNotes(song, name);
+  const byLetter = new Map<string, string[]>();
+  for (const id of miss) byLetter.set(id[0]!, [...(byLetter.get(id[0]!) ?? []), id]);
+  return miss.map((id) => {
+    const same = [...byLetter.get(id[0]!)!].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+    if (same.length === 1) return id[0]!;
+    if (same.length === 2) return `${same[0] === id ? 'low' : 'high'} ${id[0]}`;
+    return id;
+  });
+}
 
-/** "Learn G and A in Name It to unlock", by letter (a kid thinks in letters, not octaves). */
+/** "C, D and E", "low C, high C and G". */
+export function nameList(names: readonly string[]): string {
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/** "Learn G and A in Name It to unlock" (one convention for the library and the menu). */
 export function lockedMessage(song: Song, name: StudentState | undefined): string {
-  const letters = [...new Set(missingNotes(song, name).map(letterOf))];
-  if (letters.length === 0) return '';
-  const list = letters.length === 1 ? letters[0]! : `${letters.slice(0, -1).join(', ')} and ${letters.at(-1)}`;
+  const names = missingNames(song, name);
+  if (names.length === 0) return '';
   const clef = song.clef === 'bass' ? ' (bass clef)' : '';
-  return `Learn ${list}${clef} in Name It to unlock`;
+  return `Learn ${nameList(names)}${clef} in Name It to unlock`;
 }
 
 /** Ids of the songs open now. */
