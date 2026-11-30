@@ -28,7 +28,7 @@ import {
 } from '../core/melodyBoss';
 import { type PlayState, answerOf, giveUp, isOver, missedNotes, startPlay, tap } from '../core/melodyPlay';
 import { barBeats, isRest, noteStarts, tuneEvents } from '../core/tune';
-import type { NoteValue } from '../core/staffLayout';
+
 import { type MountedStaffSequence, type NoteState, mountStaffSequence } from '../render/staffSequence';
 import { clear, h } from './dom';
 import type { AnswerInput } from './letterPad';
@@ -44,7 +44,7 @@ import './melodyBoss.css';
 /** The tip when a black key is tapped on a naturals-only phrase: no score, tap again (like Note Catcher). */
 export const BLACK_KEY_TIP = 'That one is a black key. This tune uses white keys. Try again!';
 
-const valueOf = (beats: number): NoteValue => (beats >= 4 ? 'whole' : beats >= 2 ? 'half' : 'quarter');
+const valueOf = (beats: number): 'whole' | 'half' | 'quarter' => (beats >= 4 ? 'whole' : beats >= 2 ? 'half' : 'quarter');
 
 /** The card's inner width in px: measured when laid out, else estimated from the window (the card is at most 928 wide, 12px padding). */
 const cardWidth = (el: HTMLElement) => el.clientWidth || Math.max(240, Math.min(928, (typeof window === 'undefined' ? 928 : window.innerWidth) - 32) - 24);

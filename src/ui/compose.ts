@@ -36,6 +36,7 @@ import {
 } from '../core/compose';
 import { type Clef, type Note, frequency, noteAtPosition, noteId, parseNote, spokenName, staffPosition } from '../core/music';
 import type { NoteValue } from '../core/staffLayout';
+import { shapeOf } from '../render/tuneStaff';
 import { type Tune, autoChords, isRest, tuneEvents } from '../core/tune';
 import { type MountedStaffSequence, mountStaffSequence } from '../render/staffSequence';
 import { type StaffInput, createStaffInput } from '../render/staffInput';
@@ -55,25 +56,26 @@ export interface ComposeOptions {
 
 const CLEFS: readonly Clef[] = ['treble', 'bass'];
 const NAME_OF = (beats: number) => COMPOSE_DURATIONS.find((d) => d.beats === beats)?.name.toLowerCase() ?? `${beats} beats`;
-const valueOf = (beats: number): NoteValue => (beats <= 1.5 ? 'quarter' : beats <= 3 ? 'half' : 'whole');
 
 /** What the staff draws for a tune: its pitched notes, their lengths, bar lines and ties. */
 interface View {
   notes: Note[];
   values: NoteValue[];
+  dotted: boolean[];
   ties: boolean[];
   bars: number[];
 }
 
 function viewOf(t: Tune, bars?: readonly number[]): View {
-  const v: View = { notes: [], values: [], ties: [], bars: [] };
+  const v: View = { notes: [], values: [], dotted: [], ties: [], bars: [] };
   const barLen = (t.meter[0] * 4) / t.meter[1];
   let at = 0;
   let end = t.pickup ?? barLen;
   for (const n of t.notes) {
     if (!isRest(n)) {
       v.notes.push(parseNote(n.pitch));
-      v.values.push(valueOf(n.beats));
+      v.values.push(shapeOf(n.beats).value);
+      v.dotted.push(shapeOf(n.beats).dotted);
       v.ties.push(!!n.tie);
     }
     at += n.beats;
@@ -196,8 +198,10 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
   function drawSong(cursor?: number) {
     const { pieces, bars } = laid();
     const events = pieces.map((p) => parseNote(p.pitch));
-    const beats = pieces.map((p) => valueOf(p.beats));
-    song = mountStaffSequence(events, comp.clef, { beats, bars, cursor }, 'Your tune, scrolls sideways');
+    const beats = pieces.map((p) => shapeOf(p.beats).value);
+    const dotted = pieces.map((p) => shapeOf(p.beats).dotted);
+    const ties = pieces.map((p) => !!p.tie);
+    song = mountStaffSequence(events, comp.clef, { beats, dotted, ties, bars, meter: comp.meter, cursor }, 'Your tune, scrolls sideways');
     song.el.addEventListener('click', (e) => {
       const g = (e.target as Element).closest<SVGGElement>('.staff-seq__group');
       if (!g || handle) return;
@@ -214,13 +218,12 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
     song.el.scrollLeft = song.el.scrollWidth;
   }
 
-  /** Bigger tap targets over each note, and tie arcs between tied pieces. */
+  /** Bigger tap targets over each note. */
   function decorate() {
     const svg = song?.svg;
     if (!svg) return;
-    const { pieces } = laid();
     const groups = [...svg.querySelectorAll<SVGGElement>('.staff-seq__group')];
-    groups.forEach((g, i) => {
+    groups.forEach((g) => {
       let box: DOMRect | null;
       try {
         box = g.getBBox();
@@ -232,13 +235,6 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       const w = Math.max(box.width + 12, 44 / scale);
       const cx = box.x + box.width / 2;
       g.prepend(svgEl('rect', { x: cx - w / 2, y: -10, width: w, height: Number(svg.viewBox.baseVal.height) + Math.abs(svg.viewBox.baseVal.y) + 10, fill: 'transparent', class: 'staff-seq__hit', 'pointer-events': 'all' }));
-      if (pieces[i]?.tie && groups[i + 1]) {
-        const nb = groups[i + 1]!.getBBox();
-        const y = box.y + box.height + 2;
-        const x1 = cx;
-        const x2 = nb.x + nb.width / 2;
-        svg.append(svgEl('path', { d: `M${x1} ${y} Q${(x1 + x2) / 2} ${y + 14} ${x2} ${y}`, class: 'compose__tie', fill: 'none' }));
-      }
     });
   }
 
@@ -517,7 +513,7 @@ function sharedPlayer(root: HTMLElement, top: (extra?: Node[]) => HTMLElement, o
   let handle: SequenceHandle | null = null;
   const view = viewOf(tune);
   const hint = h('p', { class: 'compose__hint', role: 'status', 'aria-live': 'polite' }, 'Someone shared a tune with you. Press Play!');
-  const song = mountStaffSequence(view.notes, tune.clef, { beats: view.values, bars: view.bars }, 'The shared tune, scrolls sideways');
+  const song = mountStaffSequence(view.notes, tune.clef, { beats: view.values, dotted: view.dotted, ties: view.ties, bars: view.bars, meter: tune.meter, ...(tune.pickup ? { pickup: tune.pickup } : {}) }, 'The shared tune, scrolls sideways');
   const playBtn = h('button', { class: 'primary compose__play', 'data-testid': 'compose-play', 'aria-pressed': 'false', onClick: () => toggle() }, icon('play', 'btn-icon'), h('span', {}, 'Play'));
   const actions = h('div', { class: 'compose__actions' });
 

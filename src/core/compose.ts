@@ -14,6 +14,7 @@ export type ComposeMeter = readonly [number, number];
 export const METERS: readonly ComposeMeter[] = [[4, 4], [3, 4]];
 /** Lengths a kid can choose (beats). */
 export const COMPOSE_DURATIONS = [
+  { beats: 0.5, name: 'Eighth' },
   { beats: 1, name: 'Quarter' },
   { beats: 2, name: 'Half' },
   { beats: 4, name: 'Whole' },
@@ -66,7 +67,7 @@ const ok = (comp: Composition): EditResult => ({ ok: true, comp });
 /** Add a note at the end. Refused when the pitch is not mastered or the tune would pass 8 bars. */
 export function addNote(c: Composition, pitch: string, beats: number, mastered: ReadonlySet<string>): EditResult {
   if (!mastered.has(pitch)) return { ok: false, reason: lockedHint(pitch.replace(/[^A-G]/g, '')) };
-  if (!COMPOSE_DURATIONS.some((d) => d.beats === beats)) return { ok: false, reason: 'Pick quarter, half or whole.' };
+  if (!COMPOSE_DURATIONS.some((d) => d.beats === beats)) return { ok: false, reason: 'Pick eighth, quarter, half or whole.' };
   if (totalBeats(c) + beats > capacity(c) + 1e-9) return { ok: false, reason: FULL };
   return ok({ ...c, notes: [...c.notes, { pitch, beats }] });
 }
@@ -79,7 +80,7 @@ export function deleteNote(c: Composition, index: number): EditResult {
 export function setNoteBeats(c: Composition, index: number, beats: number): EditResult {
   const n = c.notes[index];
   if (!n) return { ok: false, reason: 'Tap a note first.' };
-  if (!COMPOSE_DURATIONS.some((d) => d.beats === beats)) return { ok: false, reason: 'Pick quarter, half or whole.' };
+  if (!COMPOSE_DURATIONS.some((d) => d.beats === beats)) return { ok: false, reason: 'Pick eighth, quarter, half or whole.' };
   if (totalBeats(c) - n.beats + beats > capacity(c) + 1e-9) return { ok: false, reason: FULL };
   return ok({ ...c, notes: c.notes.map((x, i) => (i === index ? { ...x, beats } : x)) });
 }
@@ -118,8 +119,12 @@ export interface Laid {
   bars: number[];
 }
 
-/** Largest piece lengths first (4, 2, 1): the staff draws whole, half and quarter notes. */
-const PIECE_SIZES = [4, 2, 1];
+/**
+ * Largest piece lengths first (4, 2, 1.5, 1, 0.5): whole, half, dotted quarter, quarter and eighth notes. The dotted
+ * quarter only turns up after an eighth (a note can then have 1.5 beats left in the bar), so tunes without
+ * eighths split exactly as before.
+ */
+const PIECE_SIZES = [4, 2, 1.5, 1, 0.5];
 
 /** Split `beats` into legal pieces that fit `room` beats left in the bar, then whole bars after that. */
 function splitFlow(beats: number, at: number, bar: number): number[] {
@@ -165,7 +170,7 @@ export function toTune(c: Composition, id = 'compose'): Tune | null {
   const notes: TuneNote[] = pieces.map(({ pitch, beats, tie }) => ({ pitch, beats, ...(tie ? { tie } : {}) }));
   let rest = (bar - (totalBeats(c) % bar)) % bar;
   while (rest > 1e-9) {
-    const size = [3, 2, 1].find((s) => s <= rest + 1e-9)!;
+    const size = [3, 2, 1, 0.5].find((s) => s <= rest + 1e-9)!;
     notes.push({ pitch: REST, beats: size });
     rest -= size;
   }

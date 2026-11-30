@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Engraving gallery (dev only)</title>
+  </head>
+  <body>
+    <!-- Dev harness for issue #128. Not part of the build: `npx vite --port 4196` then open /dev/engraving.html
+         (add ?w=390 to draw each tune in a 390px-wide column, ?cursor=3 to put the reading cursor on event 3). -->
+    <div id="app" style="margin: 0 auto; padding: 8px"></div>
+    <script type="module" src="./engraving.ts"></script>
+  </body>
+</html>
