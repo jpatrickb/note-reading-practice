@@ -58,6 +58,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for branching, testing, and CI convention
 
 MIT (see [LICENSE](LICENSE)). Third-party asset licenses are in `licenses/`.
 
+**Piano sound credits.** The note sounds are samples of the *Salamander Grand Piano V3* (Yamaha C5) by
+Alexander Holm, licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), source
+<https://archive.org/details/SalamanderGrandPianoV3>. The samples in `public/audio/piano/` are a
+processed subset (mono, trimmed, normalized, MP3); they are **CC BY 3.0, not MIT**. See
+[public/audio/piano/LICENSE](public/audio/piano/LICENSE) for attribution and the changes made.
+
 ## Credits
 
 Music glyphs come from the [Bravura](https://github.com/steinbergmedia/bravura) font by Steinberg

@@ -4,6 +4,7 @@
 // Everything audible goes through `voiceAt`, which tracks live voices so stopAll() can silence them
 // and the polyphony cap can keep old iPads from stuttering. Timing math lives in ./sequence (pure).
 
+import { Sampler } from './sampler';
 import { SilentSwitchKeepAlive } from './silentSwitch';
 import { type NoteEvent, type VoiceKind, dueNotes, midiToFreq, pickVoiceToSteal, scheduleSequence } from './sequence';
 
@@ -61,6 +62,8 @@ export interface SequenceHandle {
 export interface SynthDeps {
   createContext?: () => AudioContext | null;
   keepAlive?: SilentSwitchKeepAlive;
+  /** Real piano samples; `null` disables them (oscillators only). Default: the shipped Salamander set. */
+  sampler?: Sampler | null;
 }
 
 function defaultContext(): AudioContext | null {
@@ -76,11 +79,13 @@ export class Synth {
   private _muted = false;
   private readonly createContext: () => AudioContext | null;
   private readonly keepAlive: SilentSwitchKeepAlive;
+  private readonly sampler: Sampler | null;
   private unlocked = false;
 
   constructor(deps: SynthDeps = {}) {
     this.createContext = deps.createContext ?? defaultContext;
     this.keepAlive = deps.keepAlive ?? new SilentSwitchKeepAlive();
+    this.sampler = deps.sampler === undefined ? new Sampler() : deps.sampler;
   }
 
   get muted(): boolean {
@@ -107,6 +112,7 @@ export class Synth {
       this.master.connect(this.ctx.destination);
     }
     this.unlocked = true;
+    void this.sampler?.load(this.ctx); // after the first gesture; notes use the synth until it is decoded
     if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iPhone uses the media channel
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }
@@ -217,6 +223,14 @@ export class Synth {
       const victim = pickVoiceToSteal(live, kind);
       if (victim < 0) return null;
       this.killVoice(live[victim]!);
+    }
+
+    const sampled = this.sampler?.play(ctx, master, freq, t, duration, volume);
+    if (sampled) {
+      const voice: Voice = { start: t, end: t + duration, voice: kind, kill: (at) => sampled.kill(at) };
+      this.voices.add(voice);
+      sampled.onEnded = () => this.voices.delete(voice);
+      return voice;
     }
 
     const tb = TIMBRES[kind];

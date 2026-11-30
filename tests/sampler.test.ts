@@ -1,0 +1,356 @@
+// @vitest-environment jsdom
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_SHIFT, SAMPLE_GAIN, STOP_FADE, Sampler, freqToMidi, pickSample } from '../src/audio/sampler';
+import { type NoteEvent, midiToFreq } from '../src/audio/sequence';
+import type { SilentSwitchKeepAlive } from '../src/audio/silentSwitch';
+import { precacheList } from '../src/pwa/precache';
+import { Synth } from '../src/audio/synth';
+
+const DIR = join(process.cwd(), 'public/audio/piano');
+const at = (f: string) => join(DIR, f);
+const manifest = JSON.parse(readFileSync(at('manifest.json'), 'utf8')) as {
+  samples: { note: string; midi: number; file: string; rmsDb: number }[];
+  maxBytes: number;
+  license: string;
+};
+const SAMPLE_MIDIS = manifest.samples.map((s) => s.midi);
+
+describe('manifest and shipped files', () => {
+  it('lists existing mp3 files covering C1-C7, in order, within the size budget', () => {
+    const midis = manifest.samples.map((s) => s.midi);
+    expect(midis).toEqual([...midis].sort((a, b) => a - b));
+    expect(new Set(midis).size).toBe(midis.length);
+    expect(Math.min(...midis)).toBeLessThanOrEqual(24); // C1
+    expect(Math.max(...midis)).toBeGreaterThanOrEqual(96); // C7
+    let total = 0;
+    for (const s of manifest.samples) {
+      const url = at(s.file);
+      expect(existsSync(url), s.file).toBe(true);
+      const bytes = statSync(url).size;
+      expect(bytes, s.file).toBeGreaterThan(5_000);
+      // MP3 (ID3 or an MPEG frame sync), so iOS Safari can decode it.
+      const head = readFileSync(url).subarray(0, 3);
+      expect(head[0] === 0xff || head.toString('latin1') === 'ID3', s.file).toBe(true);
+      total += bytes;
+    }
+    expect(total).toBeLessThan(manifest.maxBytes);
+    expect(manifest.maxBytes).toBeLessThanOrEqual(2_000_000);
+  });
+
+  it('is precached by the service worker (not caught by the skip list)', () => {
+    const list = precacheList(['index.html', 'audio/piano/manifest.json', ...manifest.samples.map((s) => `audio/piano/${s.file}`)]);
+    for (const s of manifest.samples) expect(list).toContain(`audio/piano/${s.file}`);
+    expect(list).toContain('audio/piano/manifest.json');
+  });
+
+  it('is CC-BY with attribution recorded next to the samples', () => {
+    expect(manifest.license).toBe('CC-BY-3.0');
+    const text = readFileSync(at('LICENSE'), 'utf8');
+    expect(text).toContain('Alexander Holm');
+    expect(text).toContain('creativecommons.org/licenses/by/3.0');
+  });
+
+  it('has no gap wider than 2x MAX_SHIFT between samples, so every note C1-C8 has a sample', () => {
+    for (let i = 1; i < SAMPLE_MIDIS.length; i++) expect(SAMPLE_MIDIS[i]! - SAMPLE_MIDIS[i - 1]!).toBeLessThanOrEqual(2 * MAX_SHIFT);
+    for (let m = 24; m <= 108; m++) expect(pickSample(SAMPLE_MIDIS, m), `midi ${m}`).not.toBeNull();
+  });
+
+  it('normalizes loudness: C2, C4 and C6 (and all of C1-C7) are within 0.5 dB of each other', () => {
+    const rms = (note: string) => manifest.samples.find((s) => s.note === note)!.rmsDb;
+    expect(Math.abs(rms('C2') - rms('C4'))).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(rms('C6') - rms('C4'))).toBeLessThanOrEqual(0.5);
+    const mid = manifest.samples.filter((s) => s.midi >= 24 && s.midi <= 96).map((s) => s.rmsDb);
+    expect(Math.max(...mid) - Math.min(...mid)).toBeLessThanOrEqual(0.5);
+  });
+});
+
+describe('pickSample', () => {
+  it('uses the nearest sample and the playbackRate that reaches the pitch', () => {
+    expect(pickSample([60, 63, 66], 63)).toEqual({ index: 1, rate: 1 });
+    const up = pickSample([60, 63, 66], 64)!;
+    expect(up.index).toBe(1);
+    expect(up.rate).toBeCloseTo(2 ** (1 / 12), 10);
+    const down = pickSample([60, 63, 66], 59)!;
+    expect(down.index).toBe(0);
+    expect(down.rate).toBeCloseTo(2 ** (-1 / 12), 10);
+  });
+
+  it('breaks ties toward the lower sample, shifted up', () => {
+    expect(pickSample([60, 63], 61.5)!.index).toBe(0);
+  });
+
+  it('never shifts more than MAX_SHIFT semitones, and ignores bad input', () => {
+    expect(pickSample([60], 62)).not.toBeNull();
+    expect(pickSample([60], 62.5)).toBeNull();
+    expect(pickSample([], 60)).toBeNull();
+    expect(pickSample([60], NaN)).toBeNull();
+  });
+
+  it('keeps every shipped-set shift within a semitone and a half', () => {
+    for (let m = 21; m <= 108; m++) {
+      const p = pickSample(SAMPLE_MIDIS, m)!;
+      expect(Math.abs(12 * Math.log2(p.rate))).toBeLessThanOrEqual(1.5 + 1e-9);
+    }
+  });
+
+  it('freqToMidi inverts midiToFreq', () => {
+    expect(freqToMidi(440)).toBeCloseTo(69, 10);
+    expect(freqToMidi(midiToFreq(36))).toBeCloseTo(36, 10);
+  });
+});
+
+// ─── fake Web Audio with sample support ───
+
+class FakeParam {
+  value = 0;
+  calls: [string, ...number[]][] = [];
+  setValueAtTime(v: number, t: number) { this.calls.push(['set', v, t]); this.value = v; return this; }
+  linearRampToValueAtTime(v: number, t: number) { this.calls.push(['lin', v, t]); return this; }
+  exponentialRampToValueAtTime(v: number, t: number) { this.calls.push(['ramp', v, t]); return this; }
+  setTargetAtTime(v: number, t: number, k: number) { this.calls.push(['target', v, t, k]); return this; }
+  cancelScheduledValues(t: number) { this.calls.push(['cancel', t]); return this; }
+}
+class FakeNode {
+  connected = new Set<FakeNode>();
+  live = true;
+  connect<T extends FakeNode>(to: T): T { this.connected.add(to); return to; }
+  disconnect() { this.connected.clear(); this.live = false; }
+}
+class FakeGain extends FakeNode { gain = new FakeParam(); }
+class FakeFilter extends FakeNode { type = ''; frequency = new FakeParam(); }
+class FakeOsc extends FakeNode {
+  type = ''; frequency = new FakeParam(); startAt: number | null = null; stopAt: number | null = null; onended: (() => void) | null = null;
+  start(t: number) { this.startAt = t; }
+  stop(t: number) { this.stopAt = Math.min(this.stopAt ?? Infinity, t); }
+}
+class FakeSource extends FakeNode {
+  buffer: unknown = null; playbackRate = new FakeParam(); startAt: number | null = null; stopAt: number | null = null; onended: (() => void) | null = null;
+  start(t: number) { this.startAt = t; }
+  stop(t: number) { this.stopAt = Math.min(this.stopAt ?? Infinity, t); }
+}
+class FakeContext {
+  currentTime = 10;
+  state = 'running';
+  destination = new FakeNode();
+  resume = vi.fn(() => Promise.resolve());
+  nodes: FakeNode[] = [];
+  oscs: FakeOsc[] = [];
+  sources: FakeSource[] = [];
+  decodeAudioData = vi.fn((data: ArrayBuffer, ok?: (b: unknown) => void) => {
+    const buf = { decoded: data.byteLength };
+    ok?.(buf);
+    return Promise.resolve(buf);
+  });
+  private make<T extends FakeNode>(n: T): T { this.nodes.push(n); return n; }
+  createGain() { return this.make(new FakeGain()); }
+  createBiquadFilter() { return this.make(new FakeFilter()); }
+  createOscillator() { const o = this.make(new FakeOsc()); this.oscs.push(o); return o; }
+  createBufferSource() { const s = this.make(new FakeSource()); this.sources.push(s); return s; }
+  advance(s: number) {
+    this.currentTime += s;
+    for (const o of [...this.oscs, ...this.sources]) if (o.live && o.stopAt !== null && o.stopAt <= this.currentTime) o.onended?.();
+  }
+}
+
+const OK = (body: unknown) => Promise.resolve(new Response(typeof body === 'string' ? body : JSON.stringify(body)));
+/** A tiny fake sample server: manifest plus 3 samples (C3, D#3, F#3), each "file" 4 bytes. */
+function server(overrides: Record<string, () => Promise<Response>> = {}) {
+  const small = { samples: [{ midi: 48, file: 'a.mp3' }, { midi: 51, file: 'b.mp3' }, { midi: 54, file: 'c.mp3' }] };
+  return vi.fn((url: string) => {
+    const name = url.split('/').pop()!;
+    if (overrides[name]) return overrides[name]!();
+    return name === 'manifest.json' ? OK(small) : OK('data');
+  });
+}
+
+function setup(fetchFn = server(), withSampler = true) {
+  const ctx = new FakeContext();
+  const keepAlive = { start: vi.fn(), stop: vi.fn(), touch: vi.fn() } as unknown as SilentSwitchKeepAlive;
+  const sampler = new Sampler({ baseUrl: 'https://x.test/audio/piano/', fetchFn, now: () => 0 });
+  const synth = new Synth({ createContext: () => ctx as unknown as AudioContext, keepAlive, sampler: withSampler ? sampler : null });
+  synth.unlock();
+  return { ctx, synth, sampler, fetchFn };
+}
+const mel = (midi: number, beat: number, beats = 1, voice: NoteEvent['voice'] = 'melody'): NoteEvent => ({ midi, beat, beats, voice, vel: 1 });
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe('loading and fallback', () => {
+  it('plays the oscillator synth until the samples are decoded, then samples', async () => {
+    const { ctx, synth, sampler } = setup();
+    synth.note(midiToFreq(50)); // before decode
+    expect(ctx.oscs).toHaveLength(4);
+    expect(ctx.sources).toHaveLength(0);
+    await flush();
+    expect(sampler.ready).toBe(true);
+    synth.note(midiToFreq(50));
+    expect(ctx.oscs).toHaveLength(4); // unchanged
+    expect(ctx.sources).toHaveLength(1);
+  });
+
+  it('falls back (never throws) when the manifest, a sample, or decoding fails', async () => {
+    const a = setup(server({ 'manifest.json': () => Promise.reject(new Error('offline')) }));
+    await flush();
+    expect(() => a.synth.note(midiToFreq(50))).not.toThrow();
+    expect(a.ctx.oscs).toHaveLength(4);
+
+    const b = setup(server({ 'manifest.json': () => Promise.resolve(new Response('no', { status: 404 })) }));
+    await flush();
+    b.synth.note(midiToFreq(50));
+    expect(b.ctx.oscs).toHaveLength(4);
+
+    const c = setup();
+    c.ctx.decodeAudioData.mockImplementation(((_d: ArrayBuffer, _ok?: unknown, bad?: (e: Error) => void) => {
+      bad?.(new Error('undecodable'));
+      return Promise.reject(new Error('undecodable'));
+    }) as never);
+    await flush();
+    c.synth.note(midiToFreq(50));
+    expect(c.ctx.oscs).toHaveLength(4);
+    expect(c.ctx.sources).toHaveLength(0);
+  });
+
+  it('uses a partly loaded set where a sample is near enough, the synth elsewhere', async () => {
+    const { ctx, synth } = setup(server({ 'b.mp3': () => Promise.reject(new Error('x')), 'c.mp3': () => Promise.reject(new Error('x')) }));
+    await flush();
+    synth.note(midiToFreq(49)); // 1 from C3
+    expect(ctx.sources).toHaveLength(1);
+    synth.note(midiToFreq(70)); // far from anything
+    expect(ctx.sources).toHaveLength(1);
+    expect(ctx.oscs).toHaveLength(4);
+  });
+
+  it('loads once, and retries a failed load only after the retry delay', async () => {
+    let t = 0;
+    const fetchFn = server({ 'manifest.json': () => Promise.reject(new Error('offline')) });
+    const sampler = new Sampler({ baseUrl: 'https://x.test/', fetchFn, now: () => t });
+    const ctx = new FakeContext() as unknown as AudioContext;
+    await sampler.load(ctx);
+    await sampler.load(ctx);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    t = 40_000;
+    await sampler.load(ctx);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing when the context cannot decode (old or fake contexts)', async () => {
+    const fetchFn = server();
+    const sampler = new Sampler({ fetchFn });
+    await sampler.load({} as AudioContext);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('sample voice', () => {
+  it('pitch-shifts the nearest sample, starts on time, and ramps in', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    synth.note(midiToFreq(52), 0.5, 1.4, 0.35); // E3: nearest D#3 (51), up one semitone
+    const src = ctx.sources[0]!;
+    expect(src.playbackRate.value).toBeCloseTo(2 ** (1 / 12), 10);
+    expect(src.startAt).toBe(10.5);
+    const env = (ctx.nodes.find((n) => n instanceof FakeGain && n.gain.calls.length > 0 && n !== ctx.nodes[0]) as FakeGain).gain.calls;
+    expect(env[0]).toEqual(['set', 0, 10.5]);
+    expect(env[1]![0]).toBe('lin');
+    expect(env[1]![1]).toBeCloseTo(0.35 * SAMPLE_GAIN, 10);
+    expect(env[1]![2]).toBeLessThan(10.52);
+    expect(env.at(-1)).toEqual(['lin', 0, expect.closeTo(10.5 + 1.4, 10)]);
+  });
+
+  it('chords sound as many voices as notes', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    synth.chord([48, 51, 54]);
+    expect(ctx.sources).toHaveLength(3);
+    expect(ctx.oscs).toHaveLength(0);
+  });
+
+  it('stopAll fades each voice in 30-80 ms from its current level (no click), then tears down', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    synth.note(midiToFreq(50), 0, 2, 0.35);
+    ctx.advance(0.5);
+    const gain = ctx.nodes.filter((n): n is FakeGain => n instanceof FakeGain).at(-1)!;
+    gain.gain.value = 0.6; // level the audio thread would report mid-note
+    synth.stopAll();
+    const calls = gain.gain.calls.slice(-3);
+    expect(calls[0]).toEqual(['cancel', 10.5]);
+    expect(calls[1]).toEqual(['set', 0.6, 10.5]); // holds the current level, no jump
+    expect(calls[2]![0]).toBe('lin');
+    expect(calls[2]![1]).toBe(0);
+    const fade = calls[2]![2]! - 10.5;
+    expect(fade).toBeGreaterThanOrEqual(0.03);
+    expect(fade).toBeLessThanOrEqual(0.08);
+    expect(fade).toBeCloseTo(STOP_FADE, 10);
+    const src = ctx.sources[0]!;
+    expect(src.stopAt).toBeLessThanOrEqual(10.5 + 0.1);
+    vi.advanceTimersByTime(200);
+    expect(src.live).toBe(false);
+    expect(gain.live).toBe(false);
+  });
+
+  it('cleans up when a note ends by itself', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    synth.note(midiToFreq(50), 0, 1);
+    ctx.advance(1.1);
+    expect(ctx.sources[0]!.live).toBe(false);
+  });
+
+  it('counts toward the polyphony cap and can be stolen', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    for (let i = 0; i < 20; i++) synth.chord([48], 0, 2);
+    expect(ctx.sources).toHaveLength(20);
+    expect(ctx.sources.filter((s) => s.stopAt !== null && s.stopAt < 10.2)).toHaveLength(4);
+  });
+
+  it('mute silences sample voices and sequences, and stays silent', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    synth.note(midiToFreq(50), 0, 2);
+    const seq = synth.playSequence([mel(48, 0, 4), mel(51, 1, 4)], { bpm: 120 });
+    synth.muted = true;
+    vi.advanceTimersByTime(200);
+    for (const s of ctx.sources) expect(s.stopAt!, 'stopped soon').toBeLessThan(10.3);
+    await seq.done;
+    const before = ctx.sources.length;
+    synth.note(midiToFreq(50));
+    synth.chord([48, 51]);
+    synth.playSequence([mel(48, 0)], { bpm: 120 });
+    expect(ctx.sources).toHaveLength(before);
+  });
+
+  it('keeps playSequence timing and onNote callbacks with samples', async () => {
+    const { ctx, synth } = setup();
+    await flush();
+    const seen: number[] = [];
+    const h = synth.playSequence([mel(48, 0), mel(51, 1), mel(54, 2)], { bpm: 120, onNote: (i) => seen.push(i) });
+    vi.advanceTimersByTime(30);
+    expect(seen).toEqual([]); // first note starts 60 ms after the call
+    for (let i = 0; i < 40; i++) { ctx.advance(0.05); vi.advanceTimersByTime(50); }
+    await h.done;
+    expect(seen).toEqual([0, 1, 2]);
+    expect(ctx.sources.map((s) => s.startAt)).toEqual([10.06, 10.56, 11.06].map((x) => expect.closeTo(x, 10)));
+  });
+
+  it('without a sampler the synth is exactly the old oscillator voice', () => {
+    const { ctx, synth } = setup(server(), false);
+    synth.note(440);
+    expect(ctx.oscs).toHaveLength(4);
+    expect(ctx.sources).toHaveLength(0);
+  });
+});
+
+describe('equal loudness across the range', () => {
+  it('renders C2, C4 and C6 at the same level (sample RMS + voice gain)', () => {
+    // The voice gain is volume * SAMPLE_GAIN for every pitch, so output RMS is the normalized sample RMS.
+    const level = (note: string) => manifest.samples.find((s) => s.note === note)!.rmsDb + 20 * Math.log10(0.35 * SAMPLE_GAIN);
+    const [c2, c4, c6] = [level('C2'), level('C4'), level('C6')];
+    expect(Math.max(c2, c4, c6) - Math.min(c2, c4, c6)).toBeLessThanOrEqual(0.5);
+  });
+});
