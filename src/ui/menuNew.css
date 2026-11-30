@@ -399,7 +399,8 @@
     flex-wrap: wrap;
   }
   .nm-title {
-    flex: 1;
+    flex: none;
+    margin-right: auto;
     font-size: 1.35rem;
   }
   .nm-menu-btn {
@@ -529,9 +530,10 @@
     min-width: 0;
   }
   .nm-row {
-    min-height: 100px;
+    min-height: 112px;
   }
   .nm-game {
+    min-height: 76px;
     max-height: none;
     padding: 2px;
     border-radius: 16px;

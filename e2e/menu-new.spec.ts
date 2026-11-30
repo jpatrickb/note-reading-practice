@@ -31,6 +31,12 @@ async function seed(page: Page, { silver = [], ago = 3_600_000, theme = 'sunny',
   );
 }
 
+/** On a narrower screen the tools (progress, theme, save, weekly goal) sit behind the Menu button. */
+async function openTools(page: Page) {
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  if (await menu.isVisible()) await menu.click();
+}
+
 const game = (page: Page, id: string) => page.locator(`.nm-game[data-game="${id}"]`);
 const screen = (page: Page) => page.locator('#app');
 
@@ -157,18 +163,22 @@ test.describe('the new menu', () => {
     await expect(screen(page)).toHaveAttribute('data-screen', 'compose');
     await page.waitForTimeout(400);
     await page.getByRole('button', { name: /Back/ }).first().click();
+    await openTools(page);
     await page.getByRole('button', { name: /My progress/ }).click();
     await expect(screen(page)).toHaveAttribute('data-screen', 'map');
     await page.getByRole('button', { name: 'Back' }).click();
+    await openTools(page);
     await page.getByRole('button', { name: /Theme/ }).click();
     await expect(screen(page)).toHaveAttribute('data-screen', 'theme');
     await page.getByRole('button', { name: /Done|Back/ }).first().click();
+    await openTools(page);
     await page.getByRole('button', { name: /Save \/ load/ }).click();
     await expect(screen(page)).toHaveAttribute('data-screen', 'save');
   });
 
   test('the sound button and the weekly goal are on the menu', async ({ page }) => {
     await page.goto('/?menu=new');
+    await openTools(page);
     await expect(page.getByTestId('weekly-goal')).toBeVisible();
     const mute = page.getByRole('button', { name: /Turn sound/ });
     await expect(mute).toBeVisible();
@@ -310,7 +320,8 @@ const SIZES = [
 for (const theme of ['sunny', 'space']) {
   test.describe(`layout in ${theme}`, () => {
     for (const { w, h } of SIZES) {
-      test(`${w}x${h}: fits without scrolling, every game visible, targets at least 44px`, async ({ page }) => {
+      test(`${w}x${h}: fits without scrolling, every game visible, targets at least 44px`, async ({ page, isMobile }) => {
+        test.skip(isMobile, 'a phone-sized window on the iPad profile is not a real device; the iPad has its own test below');
         await seed(page, { silver: TREBLE, ago: 40 * DAY, theme });
         await page.setViewportSize({ width: w, height: h });
         await page.goto('/?menu=new');
@@ -335,7 +346,8 @@ for (const theme of ['sunny', 'space']) {
         if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/${theme}-${w}x${h}.png` });
       });
     }
-    test('360x640 is usable (it may scroll)', async ({ page }) => {
+    test('360x640 is usable (it may scroll)', async ({ page, isMobile }) => {
+      test.skip(isMobile, 'see above');
       await seed(page, { theme });
       await page.setViewportSize({ width: 360, height: 640 });
       await page.goto('/?menu=new');
@@ -351,8 +363,20 @@ for (const theme of ['sunny', 'space']) {
   });
 }
 
+test('the iPad at its own size: fits without scrolling, targets at least 44px', async ({ page }) => {
+  await seed(page, { silver: TREBLE, ago: 40 * DAY });
+  await page.goto('/?menu=new');
+  await expect(page.getByTestId('menu-new')).toBeVisible();
+  const fit = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, sw: document.documentElement.scrollWidth, ih: innerHeight, iw: innerWidth }));
+  expect(fit.sh).toBeLessThanOrEqual(fit.ih);
+  expect(fit.sw).toBeLessThanOrEqual(fit.iw);
+  const small = await page.locator('.nm-game, .nm-seg').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44 || e.getBoundingClientRect().width < 44).length);
+  expect(small).toBe(0);
+});
+
 test.describe('phones fold the tools into a Menu button', () => {
-  test('Menu opens a panel with progress, theme, save/load; Escape closes it', async ({ page }) => {
+  test('Menu opens a panel with progress, theme, save/load; Escape closes it', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'see above');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/?menu=new');
     const tools = page.getByTestId('menu-tools');
