@@ -9,6 +9,9 @@ import { test } from '@playwright/test';
  */
 export const WEBKIT_SLOWDOWN = 2.5;
 
+/** Never wait longer than this for one test, however slow the runner: a hang still fails in 2.5 minutes. */
+export const MAX_TEST_MS = 150_000;
+
 export function budget(ms: number): number {
-  return test.info().project.name === 'ipad-webkit' ? Math.round(ms * WEBKIT_SLOWDOWN) : ms;
+  return test.info().project.name === 'ipad-webkit' ? Math.min(Math.round(ms * WEBKIT_SLOWDOWN), MAX_TEST_MS) : ms;
 }
