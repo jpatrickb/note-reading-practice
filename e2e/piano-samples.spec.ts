@@ -37,6 +37,12 @@ test('offline after the first visit: samples come from the cache and nothing bre
   const errs = errors(page);
   await page.goto('/');
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 15_000 }).toBe(true);
+  // First use: the tap loads the samples, and the worker caches each one as it passes through.
+  await page.getByRole('button', { name: /Start/ }).click();
+  await expect
+    .poll(() => page.evaluate(async () => (await (await caches.open('nrp-audio')).keys()).length), { timeout: 20_000 })
+    .toBeGreaterThan(30);
+  await page.goto('/');
   await context.setOffline(true);
   await page.reload();
   await page.getByRole('button', { name: /Start/ }).click();
