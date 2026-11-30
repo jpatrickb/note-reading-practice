@@ -34,7 +34,7 @@ test('only mastered notes can be placed; the others say what to learn', async ({
   await expect(page.getByTestId('compose-hint')).toHaveText('Learn A in Name It to use it here.');
   await expect(noteCount(page)).toHaveCount(1);
   await expect(page.locator('.staff-input__open')).toHaveCount(5);
-  await expect(page.getByTestId('compose-how')).toHaveText('Tap a note below to change it');
+  await expect(page.getByTestId('compose-how')).toHaveText('Keep adding notes, or tap one below to change it');
 });
 
 test('compose, edit, play, save, reload, share and open the link', async ({ page, browser }) => {

@@ -425,7 +425,12 @@ export interface ColorCheck {
    */
   kind: 'text' | 'large' | 'distinct' | 'apart';
   where: string;
+  /** The foreground is drawn at this opacity over the background (the colour actually seen is checked). */
+  alpha?: number;
 }
+
+/** Opacity of the compose ghost heads (src/ui/staffInput.css uses the same number). */
+export const GHOST_ALPHA = 0.8;
 
 export const MIN = { text: 4.5, large: 3, distinct: 20, apart: 12 } as const;
 
@@ -458,6 +463,7 @@ export const CONTRAST_CHECKS: readonly ColorCheck[] = [
   { fg: 'wrong', bg: 'card', kind: 'large', where: 'wrong note + label' },
   { fg: 'reveal', bg: 'card', kind: 'large', where: 'revealed note + label; focus ring on cards' },
   { fg: 'reveal', bg: 'bg', kind: 'large', where: 'focus ring on the page' },
+  { fg: 'reveal', bg: 'card', kind: 'large', alpha: GHOST_ALPHA, where: 'compose: faint ghost heads on open lines and spaces (as drawn)' },
   { fg: 'right', bg: 'bg', kind: 'large', where: 'praise check mark' },
   // Answer pad + progress
   { fg: 'rightInk', bg: 'right', kind: 'large', where: 'correct answer key' },
@@ -488,9 +494,16 @@ export interface CheckResult extends ColorCheck {
   ok: boolean;
 }
 
+/** `fg` at `alpha` opacity over `bg`, as a hex colour. */
+export function blend(fg: string, bg: string, alpha: number): string {
+  const [f, b] = [parseHex(fg), parseHex(bg)];
+  return `#${f.map((v, i) => Math.round(v * alpha + b[i]! * (1 - alpha)).toString(16).padStart(2, '0')).join('')}`;
+}
+
 export function checkTheme(theme: Theme): CheckResult[] {
   return CONTRAST_CHECKS.map((c) => {
-    const [fg, bg] = [theme.colors[c.fg], theme.colors[c.bg]];
+    const bg = theme.colors[c.bg];
+    const fg = c.alpha === undefined ? theme.colors[c.fg] : blend(theme.colors[c.fg], bg, c.alpha);
     const value = c.kind === 'distinct' || c.kind === 'apart' ? deltaE(fg, bg) : contrast(fg, bg);
     return { ...c, value, min: MIN[c.kind], ok: value >= MIN[c.kind] };
   });

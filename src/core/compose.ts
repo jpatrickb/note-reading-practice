@@ -246,6 +246,25 @@ export function loadSaved(store: Store): SavedTune[] {
   return out;
 }
 
+/** Every stored entry in order: a readable tune, or an entry this build cannot open (damaged, or from a newer version). */
+export type SlotView = { index: number; tune: SavedTune } | { index: number; tune: null };
+export function listSlots(store: Store): SlotView[] {
+  const seen = new Set<string>();
+  return readRaw(store).items.map((x, index): SlotView => {
+    const r = readable(x);
+    if (!r || seen.has(r.id)) return { index, tune: null };
+    seen.add(r.id);
+    return { index, tune: r };
+  });
+}
+
+/** Delete the stored entry at this position (the only way to remove one this build cannot open). Backs up first. */
+export function deleteSlot(store: Store, index: number): void {
+  const { items } = readRaw(store);
+  if (index < 0 || index >= items.length) return;
+  writeRaw(store, items.filter((_, i) => i !== index));
+}
+
 /** How many entries are stored, readable or not. */
 export const savedCount = (store: Store): number => readRaw(store).items.length;
 

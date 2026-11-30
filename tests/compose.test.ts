@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  deleteSlot, listSlots,
   MAX_BARS, MAX_SAVED, SAVE_KEY, addNote, deleteNote, deleteSaved, fromTune, layout, loadSaved, masteredPitches, newComposition,
   nudgeNote, parseShare, saveComposition, setNoteBeats, shareFragment, toTune,
 } from '../src/core/compose';
@@ -142,6 +143,24 @@ describe('saving', () => {
     expect(r).toEqual({ ok: false, reason: `You have ${raw.length} tunes; delete one to save.` });
     expect(JSON.parse(store.m.get(SAVE_KEY)!)).toEqual(raw);
     expect(loadSaved(store)).toEqual([]);
+  });
+  it('lists unreadable entries as slots a kid can delete, freeing room to save', () => {
+    const store = mem();
+    const raw = [
+      ...Array.from({ length: MAX_SAVED - 1 }, (_, i) => ({ id: `x${i}`, text: 'future format' })),
+      { id: 't1', text: 'treble 4/4 80 C4w' },
+    ];
+    store.setItem(SAVE_KEY, JSON.stringify(raw));
+    expect(saveComposition(store, build(['D4', 4])).ok).toBe(false);
+    const slots = listSlots(store);
+    expect(slots.filter((s) => s.tune === null)).toHaveLength(MAX_SAVED - 1);
+    expect(slots[MAX_SAVED - 1]!.tune!.id).toBe('t1');
+    deleteSlot(store, 0);
+    expect(JSON.parse(store.m.get(SAVE_KEY)!)).toEqual(raw.slice(1));
+    expect(store.m.get(`${SAVE_KEY}:backup`)).toBe(JSON.stringify(raw));
+    expect(saveComposition(store, build(['D4', 4])).ok).toBe(true);
+    deleteSlot(store, 99);
+    expect(listSlots(store)).toHaveLength(MAX_SAVED);
   });
   it('keeps good tunes next to bad ones', () => {
     const store = mem();

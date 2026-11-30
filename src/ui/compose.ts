@@ -19,9 +19,10 @@ import {
   addNote,
   deleteNote,
   deleteSaved,
+  deleteSlot,
+  listSlots,
   fromTune,
   layout,
-  loadSaved,
   lockedHint,
   masteredPitches,
   newComposition,
@@ -207,7 +208,7 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       drawAll();
     });
     songHost.replaceChildren(h('p', { class: 'compose__caption' }, pieces.length === 0 ? 'Your tune will appear here.' : 'Your tune'), song.el);
-    how.textContent = pieces.length === 0 ? 'Tap a line or space to add a note' : 'Tap a note below to change it';
+    how.textContent = pieces.length === 0 ? 'Tap a line or space to add a note' : 'Keep adding notes, or tap one below to change it';
     root.classList.toggle('compose--first', pieces.length === 0);
     decorate();
     song.el.scrollLeft = song.el.scrollWidth;
@@ -437,16 +438,26 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       );
       return;
     }
-    const list = loadSaved(o.store);
+    const slots = listSlots(o.store);
     panelHost.append(
       h(
         'section',
         { class: 'card compose__panel', 'data-testid': 'compose-tunes-panel' },
-        h('h2', {}, `My tunes (${list.length} of ${MAX_SAVED})`),
-        list.length === 0 ? h('p', {}, 'Nothing saved yet. Press Save to keep a tune here.') : false,
-        h('ul', { class: 'compose__list' }, ...list.map((s, i) => tuneRow(s, i))),
+        h('h2', {}, `My tunes (${slots.length} of ${MAX_SAVED})`),
+        slots.length === 0 ? h('p', {}, 'Nothing saved yet. Press Save to keep a tune here.') : false,
+        h('ul', { class: 'compose__list' }, ...slots.map((sl, i) => (sl.tune ? tuneRow(sl.tune, i) : lockedRow(sl.index)))),
         close,
       ),
+    );
+  }
+
+  /** An entry this version cannot open: shown so it can be deleted (two taps), never silently removed. */
+  function lockedRow(index: number): HTMLElement {
+    return h(
+      'li',
+      { class: 'compose__saved compose__saved--bad', 'data-testid': 'compose-unreadable' },
+      h('span', { class: 'compose__saved-name' }, "Can't open this one (made in a newer version)"),
+      deleteButton(() => deleteSlot(o.store, index)),
     );
   }
 
@@ -457,11 +468,14 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       { class: 'compose__saved', 'data-testid': 'compose-saved', 'data-id': s.id },
       h('span', { class: 'compose__saved-name' }, `Tune ${i + 1}`, h('small', {}, ` ${c.clef}, ${c.notes.length} ${c.notes.length === 1 ? 'note' : 'notes'}`)),
       h('button', { class: 'secondary', 'data-testid': 'compose-open', onClick: () => openSaved(s, c) }, 'Open'),
-      deleteButton(s.id),
+      deleteButton(() => {
+        deleteSaved(o.store, s.id);
+        if (savedId === s.id) savedId = undefined;
+      }),
     );
   }
 
-  function deleteButton(id: string): HTMLElement {
+  function deleteButton(doDelete: () => void): HTMLElement {
     const b = h('button', { class: 'secondary danger', 'data-testid': 'compose-delete-saved' }, 'Delete');
     let armed = false;
     b.addEventListener('click', () => {
@@ -470,8 +484,7 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
         b.textContent = 'Sure?';
         return;
       }
-      deleteSaved(o.store, id);
-      if (savedId === id) savedId = undefined;
+      doDelete();
       drawPanel();
     });
     return b;
