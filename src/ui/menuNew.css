@@ -29,7 +29,8 @@
   position: relative;
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  /* If a wider font makes the bar too long, the tools drop to a second line instead of running off the screen. */
+  flex-wrap: wrap;
   gap: 8px 8px;
 }
 .nm-tools {
@@ -112,7 +113,9 @@
 .nm-tools {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px 10px;
 }
 .nm-tools .weekly {
   gap: 8px;
@@ -294,6 +297,15 @@
   background: var(--secondary);
   border: 3px dashed var(--muted);
   box-shadow: none;
+}
+/* A long reason must fit inside the card, even in a wider font: less round, a smaller line. */
+.nm-game--locked {
+  border-radius: 40px;
+  padding-right: 12px;
+}
+.nm-game--locked .nm-game__note {
+  font-size: 0.78rem;
+  line-height: 1.15;
 }
 .nm-game--locked .nm-game__disc {
   background: var(--secondary);

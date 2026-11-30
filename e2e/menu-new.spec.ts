@@ -103,10 +103,14 @@ test.describe('the new menu', () => {
   test('a double tap starts the game once and cannot answer its first question', async ({ page }) => {
     await seed(page, { silver: TREBLE });
     await page.goto('/?menu=new');
-    await game(page, 'name').dblclick();
+    // The second tap of a double tap arrives in the same instant, on whatever the new screen put under the finger.
+    await page.evaluate(() => {
+      (document.querySelector('.nm-game[data-game="name"]') as HTMLElement).click();
+      (document.querySelector('.nm-game[data-game="name"]') as HTMLElement | null)?.click();
+      (document.querySelector('[data-answer="C"]') as HTMLElement).click();
+    });
     await expect(screen(page)).toHaveAttribute('data-screen', 'play');
-    // A tap that is still on its way (inside the block window) lands on nothing.
-    await page.locator('[data-answer="C"]').click({ force: true });
+    await page.waitForTimeout(100);
     await expect(page.locator('.praise, .hint')).toHaveCount(0);
     // Later taps work normally.
     await page.waitForTimeout(600);
@@ -114,7 +118,7 @@ test.describe('the new menu', () => {
     await expect(page.locator('.praise, .hint').first()).toBeVisible();
   });
 
-  test('a swipe or a drag that ends elsewhere never starts a game', async ({ page }) => {
+  test('a swipe or a drag that ends elsewhere never starts a game', async ({ page, isMobile }) => {
     await seed(page, { silver: TREBLE });
     await page.goto('/?menu=new');
     const a = (await game(page, 'name').boundingBox())!;
@@ -123,7 +127,7 @@ test.describe('the new menu', () => {
     await page.mouse.down();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 });
     await page.mouse.up();
-    await page.mouse.wheel(0, 300);
+    if (!isMobile) await page.mouse.wheel(0, 300); // mobile WebKit has no wheel
     await expect(screen(page)).toHaveAttribute('data-screen', 'home');
   });
 
@@ -138,7 +142,8 @@ test.describe('the new menu', () => {
     await expect(page.getByRole('status')).toContainText('Word Decoder: Learn a few more notes');
   });
 
-  test('keyboard: arrows move between games, Enter starts one', async ({ page }) => {
+  test('keyboard: arrows move between games, Enter starts one', async ({ page, isMobile }) => {
+    test.skip(!!isMobile, 'keyboard navigation is a desktop feature');
     await seed(page, { silver: TREBLE });
     await page.goto('/?menu=new');
     await game(page, 'name').focus();
