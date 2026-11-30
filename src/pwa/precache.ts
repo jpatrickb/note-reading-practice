@@ -1,7 +1,11 @@
 // Build-time helpers for the service worker (used by the plugin in vite.config.ts). Pure, so tested.
 
-/** Files in dist/ that must never be precached: host config, the worker itself, source maps. */
-const SKIP = [/^_headers$/, /^_redirects$/, /^_routes\.json$/, /^sw\.js$/, /\.map$/, /(^|\/)\./];
+/**
+ * Files in dist/ that must never be precached: host config, the worker itself, source maps, and the
+ * teacher page (teacher.html and its own assets/teacher-* files, #42): the kids' install must not grow
+ * for it, and the teacher page is online-only. Code both pages share is in other chunks and stays.
+ */
+const SKIP = [/^teacher\.html$/, /^assets\/teacher-/, /^_headers$/, /^_redirects$/, /^_routes\.json$/, /^sw\.js$/, /\.map$/, /(^|\/)\./];
 
 /**
  * dist-relative paths (forward slashes) → the sorted list of URLs to precache, relative to the scope.

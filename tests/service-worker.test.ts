@@ -13,6 +13,11 @@ describe('precacheList', () => {
     expect(precacheList(DIST)).toEqual(['./', 'assets/index-abc.js', 'assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest']);
   });
 
+  it('leaves the teacher page and its own files out, so the kids\' install does not grow (#42)', () => {
+    const files = [...DIST, 'teacher.html', 'assets/teacher-abc.js', 'assets/teacher-def.css', 'assets/modes-xyz.js'];
+    expect(precacheList(files)).toEqual(['./', 'assets/index-abc.js', 'assets/index-def.css', 'assets/modes-xyz.js', 'icons/icon-192.png', 'manifest.webmanifest']);
+  });
+
   it('normalizes Windows paths and skips dotfiles', () => {
     expect(precacheList(['index.html', 'assets\\a.js', '.DS_Store', 'icons/.keep'])).toEqual(['./', 'assets/a.js']);
   });
