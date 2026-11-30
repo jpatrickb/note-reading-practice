@@ -37,6 +37,8 @@ export interface ItemSet<I extends PracticeItem = PracticeItem, A extends string
   readonly retired: readonly I[];
   /** Items open from the start in each lane. Defaults to PARAMS.initialUnlock. */
   readonly initialUnlock?: number;
+  /** Per-lane override of `initialUnlock` (a short lane can open whole). */
+  readonly laneInitialUnlock?: Readonly<Record<string, number>>;
   /**
    * Items with the same skill predict each other (knowing "after C" and "after E" predicts
    * "after D"), so a new item's starting estimate is transferred from them. Default: none.
@@ -89,6 +91,7 @@ export interface ItemSetSpec<I extends PracticeItem, A extends string = Letter> 
    */
   order?: readonly string[];
   initialUnlock?: number;
+  laneInitialUnlock?: Readonly<Record<string, number>>;
   skillOf?(item: I): string;
   pacing?: Partial<Pacing>;
   groupOf(item: I): string;
@@ -122,6 +125,7 @@ export function defineItemSet<I extends PracticeItem, A extends string = Letter>
     groups: spec.groups,
     retired,
     initialUnlock: spec.initialUnlock,
+    laneInitialUnlock: spec.laneInitialUnlock,
     skillOf: spec.skillOf,
     pacing: spec.pacing,
     groupOf: spec.groupOf,
