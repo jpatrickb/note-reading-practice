@@ -16,8 +16,6 @@ import './stepSkip.css';
 
 /** The pair of notes: 2 beats at this tempo. */
 export const PAIR_BPM = 90;
-/** A right answer waits for the pair to finish (1.33 s of notes plus the release tail). */
-export const ADVANCE_MS = 1800;
 
 /** The 2nd to 8th pad plus "?": all seven answers are always on screen. */
 function numberPad(onAnswer: (answer: string | null) => void, target: (id: string) => string): AnswerInput<string> {
@@ -79,7 +77,7 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
     promptEl,
     input: (onAnswer) => numberPad(onAnswer, (id) => host.session.mode.engine.answerOf(id)),
     newBadge: '✨ New question! Know it? If not, tap ?',
-    correctMs: ADVANCE_MS,
+    correctMs: 1000, // the shell also waits for the pair's sound to finish
     praiseTarget: true,
     mastered: (state) => {
       const c = medalCounts(state);
@@ -87,7 +85,6 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
     },
     renderPrompt: (id) => {
       const item = stepItem(id);
-      // The previous pair is left to finish: a right answer's sound is never cut by the next question.
       notes = drawNotes(item);
       staff = mountStaffSequence(notes, item.clef, { maxWidth: 260 }, 'Two notes on the staff');
       clear(promptEl);

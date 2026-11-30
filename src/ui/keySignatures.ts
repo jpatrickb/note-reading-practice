@@ -181,8 +181,8 @@ export function keySignaturesPlay(host: PlayHost<string>, synth: Synth): PlayShe
       const item = keySigItem(id);
       if (item.rung === 'inKey') return soundingMidis(item).forEach((m, i) => synth.note(frequencyOf(m), i * 0.55, 0.9));
       const [r, t, f] = tonicTriad(item.key);
-      [r, t, f].forEach((m, i) => synth.note(frequencyOf(m), i * 0.3, 0.7));
-      synth.chord([r, t, f], 1.0, 1.4);
+      [r, t, f].forEach((m, i) => synth.note(frequencyOf(m), i * 0.2, 0.7));
+      synth.chord([r, t, f], 0.6, 1.0);
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = keySigItem(itemId);
