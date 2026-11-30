@@ -7,7 +7,7 @@ import type { Clef } from '../core/music';
 import { type PlacementRun, MAX_ANSWERS, applyPlacement, startPlacement } from '../core/placement';
 import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
-import { type SyncDeps, type SyncOutcome, joinSync, startSync } from '../core/syncClient';
+import { type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
 import { SyncManager } from '../core/syncManager';
 import {
   DEFAULT_MODE,
@@ -89,6 +89,7 @@ export class App {
         saveProfile(localStorage, p);
       },
       canApply: () => this.canSync(),
+      backup: (p) => backupProfile(localStorage, p, this.now()),
     };
     this.sync = new SyncManager({
       store: localStorage,
@@ -132,6 +133,8 @@ export class App {
         return 'There is no progress saved under that code. Check the words and the number, and try again.';
       case 'limited':
         return 'That was too many tries in a short time. Wait a minute and try again.';
+      case 'clock':
+        return 'Couldn’t check the time with the sync service, so nothing was changed. Your progress is safe on this device. Try again later.';
       case 'unavailable':
         return 'Sync isn’t available right now. Your progress is safe on this device. Try again later.';
       default:

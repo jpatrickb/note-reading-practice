@@ -3,7 +3,7 @@ import type { Profile } from '../src/core/codec';
 import { CORE_MODES } from '../src/core/modes';
 import { SYNC_KEY, loadSync } from '../src/core/syncClient';
 import { type SyncReason, SyncManager, type Timers, ago, describeStatus } from '../src/core/syncManager';
-import { type FakeServer, fakeServer, storeProfile } from './syncFake';
+import { BUILD_TIME, type FakeServer, fakeServer, storeProfile } from './syncFake';
 import { T0 } from './helpers';
 import type { KeyValueStore } from '../src/core/storage';
 
@@ -61,7 +61,7 @@ function setup(over: { canSync?: () => boolean; server?: FakeServer } = {}) {
   let changed = 0;
   const m = new SyncManager({
     store,
-    deps: { fetch: server.fetch, now: () => T0 + clock.elapsed, getProfile: () => profile, applyProfile: () => void 0 },
+    deps: { fetch: server.fetch, now: () => T0 + clock.elapsed, buildTime: BUILD_TIME, getProfile: () => profile, applyProfile: () => void 0 },
     canSync: over.canSync ?? (() => !playing),
     onChanged: () => changed++,
     timers: clock.timers,
@@ -133,7 +133,7 @@ describe('SyncManager', () => {
     expect(t.m.status).toMatchObject({ state: 'waiting', retryAt: T0 + 30 * 60_000 });
     expect(describeStatus(t.m.status, T0 + 60_000)).toContain('Try again in 29 minutes');
     // A fresh manager (a reload, or another tab) also waits.
-    const again = new SyncManager({ store: t.store, deps: { fetch: t.server.fetch, now: () => T0 + t.clock.elapsed } as never, canSync: () => true, timers: t.clock.timers });
+    const again = new SyncManager({ store: t.store, deps: { fetch: t.server.fetch, now: () => T0 + t.clock.elapsed, buildTime: BUILD_TIME } as never, canSync: () => true, timers: t.clock.timers });
     again.request('session-end');
     again.request('manual');
     await t.clock.advance(60_000);
@@ -150,7 +150,7 @@ describe('SyncManager', () => {
     t.request('session-end');
     await t.clock.advance(1500);
     expect(JSON.parse(t.store.getItem(SYNC_KEY)!)).toMatchObject({ nextAllowedAt: T0 + 1500 + 1_800_000, failures: 1 });
-    const reloaded = new SyncManager({ store: t.store, deps: { fetch: t.server.fetch, now: () => T0 + t.clock.elapsed } as never, canSync: () => true, timers: t.clock.timers });
+    const reloaded = new SyncManager({ store: t.store, deps: { fetch: t.server.fetch, now: () => T0 + t.clock.elapsed, buildTime: BUILD_TIME } as never, canSync: () => true, timers: t.clock.timers });
     expect(reloaded.status).toMatchObject({ state: 'waiting' });
     reloaded.request('start');
     reloaded.request('online');

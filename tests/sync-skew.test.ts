@@ -4,7 +4,7 @@ import type { ItemState } from '../src/core/engine';
 import { CORE_MODES } from '../src/core/modes';
 import { CLOCK_TOLERANCE_MS } from '../src/core/merge';
 import { type SyncDeps, syncRound } from '../src/core/syncClient';
-import { type FakeServer, fakeServer } from './syncFake';
+import { BUILD_TIME, type FakeServer, fakeServer } from './syncFake';
 import { DAY, HOUR, T0 } from './helpers';
 
 // Three devices share one sync code. The server's clock (its Date header) is the only clock they
@@ -38,7 +38,8 @@ function device(server: FakeServer, skew: number, mine: string[]): Dev {
   };
   d.deps = {
     fetch: server.fetch,
-    now: () => T0 + skew,
+    now: () => T0 + d.skew,
+    buildTime: BUILD_TIME,
     getProfile: () => d.profile,
     applyProfile: (p) => {
       d.profile = p;
@@ -138,40 +139,5 @@ describe('server time', () => {
     await syncRound(CODE, other.deps);
     await syncRound(CODE, s.deps);
     for (const id of [ids[0]!, ids[1]!]) expect(s.profile.name.items[id]!.last).toBeLessThanOrEqual(T0 + CLOCK_TOLERANCE_MS);
-  });
-
-  it('without a usable server time nothing is clamped (and the local clock is never used)', async () => {
-    for (const time of [null, Number.NaN]) {
-      const server = fakeServer();
-      server.time = null;
-      const far = device(server, 365 * DAY, [ids[0]!]);
-      const other = device(server, 0, [ids[2]!]);
-      await syncRound(CODE, far.deps);
-      const before = far.profile.name.items[ids[0]!]!.last;
-      await syncRound(CODE, other.deps);
-      await syncRound(CODE, far.deps);
-      expect(far.profile.name.items[ids[0]!]!.last).toBe(before);
-      void time;
-    }
-  });
-
-  it('an unparsable Date header counts as unknown', async () => {
-    const server = fakeServer();
-    const real = server.fetch;
-    server.fetch = (async (i: RequestInfo | URL, init?: RequestInit) => {
-      const res = await real(i, init);
-      const headers = new Headers(res.headers);
-      headers.set('date', 'not a date');
-      return new Response(await res.text(), { status: res.status, headers });
-    }) as typeof fetch;
-    const far = device(server, 365 * DAY, [ids[0]!]);
-    const other = device(server, 0, [ids[2]!]);
-    far.deps.fetch = server.fetch;
-    other.deps.fetch = server.fetch;
-    await syncRound(CODE, far.deps);
-    const before = far.profile.name.items[ids[0]!]!.last;
-    await syncRound(CODE, other.deps);
-    await syncRound(CODE, far.deps);
-    expect(far.profile.name.items[ids[0]!]!.last).toBe(before);
   });
 });

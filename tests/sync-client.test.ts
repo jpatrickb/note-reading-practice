@@ -5,7 +5,7 @@ import { CORE_MODES } from '../src/core/modes';
 import { MAX_FAILURES, MAX_STORED_WAIT_MS, SYNC_KEY, type SyncDeps, joinSync, loadSync, parseRetryAfter, retryDelayMs, startSync, syncRound } from '../src/core/syncClient';
 import { generateSyncCode } from '../src/core/syncCode';
 import { SYNC_CODE_HEADER } from '../src/core/syncProtocol';
-import { type FakeServer, fakeServer, storeProfile } from './syncFake';
+import { BUILD_TIME, type FakeServer, fakeServer, storeProfile } from './syncFake';
 import { DAY, T0, seededRng } from './helpers';
 
 const NAME = CORE_MODES.find((m) => m.id === 'name')!;
@@ -33,6 +33,7 @@ function device(server: FakeServer, profile: Profile, over: Partial<SyncDeps> = 
     deps: {
       fetch: server.fetch,
       now: () => T0,
+      buildTime: BUILD_TIME,
       getProfile: () => d.profile,
       applyProfile: (p: Profile) => {
         d.profile = p;
@@ -52,8 +53,9 @@ describe('startSync', () => {
     expect(out.kind).toBe('started');
     const code = (out as { code: string }).code;
     expect(server.records.get(code)?.progress).toBe(encodeProfile(d.profile, T0));
-    expect(server.log).toHaveLength(1);
-    const req = server.log[0]!;
+    expect(server.log.map((r) => `${r.method} ${r.url}`)).toEqual(['GET /api/health', 'PUT /api/sync']); // the first asks for the server's time
+    expect(server.log[0]!.code).toBeNull(); // the health check carries no sync code
+    const req = server.log[1]!;
     expect(req).toMatchObject({ method: 'PUT', url: '/api/sync', code });
     expect(Object.keys(JSON.parse(req.body!)).sort()).toEqual(['baseVersion', 'progress']);
     expect(JSON.parse(req.body!).baseVersion).toBe(0);
@@ -69,7 +71,7 @@ describe('startSync', () => {
     const out = await startSync(d.deps, seededRngBytes(5));
     expect(out.kind).toBe('started');
     expect((out as { code: string }).code).not.toBe(taken);
-    expect(server.log.map((r) => r.method)).toEqual(['PUT', 'PUT']);
+    expect(server.log.map((r) => r.method)).toEqual(['GET', 'PUT', 'PUT']);
 
     const full = fakeServer();
     const alwaysTaken = fakeServer();

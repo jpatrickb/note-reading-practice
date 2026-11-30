@@ -23,6 +23,9 @@ import type { KeyValueStore } from './storage';
 
 export const SYNC_KEY = 'nrp:v1:sync';
 const SYNC_PATH = '/api/sync';
+const HEALTH_PATH = '/api/health';
+/** One rolling copy of the progress before the latest sync merge (a progress code), so a bad merge can be undone by hand. */
+export const BACKUP_KEY = 'nrp:v1:sync-backup';
 
 /** What this device remembers: the code (a secret: don't log it) and when the last round finished. */
 export interface SyncSettings {
@@ -87,6 +90,10 @@ export interface SyncDeps {
   maxRounds?: number;
   /** Give up on a request that takes this long (default 15 s). */
   timeoutMs?: number;
+  /** Epoch ms of this build (default: injected at build time). A server date earlier than this is not believed. */
+  buildTime?: number;
+  /** Called with this device's progress just before a sync merge replaces it (keep one rolling copy: see `backupProfile`). */
+  backup?(profile: Profile): void;
 }
 
 export type SyncOutcome =
@@ -105,7 +112,9 @@ export type SyncOutcome =
   /** Joining only: there is no record for this code. */
   | { kind: 'not_found' }
   /** Something that retrying won't fix (a bad request, a code from a newer game). */
-  | { kind: 'failed' };
+  | { kind: 'failed' }
+  /** The server's date was missing, implausible or unconfirmed: nothing was merged, saved or sent. */
+  | { kind: 'clock' };
 
 type Reply = { status: number; body: unknown; retryAfterMs: number; serverNow: number | null };
 
@@ -125,13 +134,14 @@ export function retryDelayMs(failures: number): number {
   return Math.min(15 * 60_000, 30_000 * 2 ** Math.max(0, failures - 1));
 }
 
-async function call(code: string, deps: SyncDeps, init: { method: 'GET' } | { method: 'PUT'; body: PutRequest }): Promise<Reply | 'offline'> {
-  const headers: Record<string, string> = { [SYNC_CODE_HEADER]: code, accept: 'application/json' };
+async function call(code: string | null, deps: SyncDeps, init: { method: 'GET' } | { method: 'PUT'; body: PutRequest }, path = SYNC_PATH): Promise<Reply | 'offline'> {
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (code !== null) headers[SYNC_CODE_HEADER] = code;
   if (init.method === 'PUT') headers['content-type'] = 'application/json';
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), deps.timeoutMs ?? 15_000);
   try {
-    const res = await deps.fetch(SYNC_PATH, {
+    const res = await deps.fetch(path, {
       method: init.method,
       headers,
       body: init.method === 'PUT' ? JSON.stringify(init.body) : undefined,
@@ -156,6 +166,50 @@ async function call(code: string, deps: SyncDeps, init: { method: 'GET' } | { me
   }
 }
 
+// ───────────────────────────── whose clock to believe ─────────────────────────────
+//
+// Dates in a code are written and read against the server's clock, the one every device shares. So a
+// wrong server date would damage everyone's dates. It is believed only when it is plausible and, if it
+// disagrees with this device's clock, a second response agrees. Otherwise the round is dropped whole.
+
+/** A server date may be at most this far past the build (the app is not run for longer on one build). */
+export const MAX_BUILD_AGE_MS = 5 * 365.25 * 86_400_000;
+/** Up to this far from the local clock, the server's date is believed as it is. */
+export const CLOCK_DISAGREE_MS = 24 * 3_600_000;
+/** Past that, a second response must agree within this. */
+export const HEALTH_AGREE_MS = 10 * 60_000;
+const RECORD_SLACK_MS = 5 * 60_000;
+
+const BUILD = typeof __BUILD_TIME__ === 'number' ? __BUILD_TIME__ : 0;
+
+/** Is this date one a real server could be sending: after the build, not 5 years past it, and not before the record it just served. */
+export function plausibleServerDate(date: number | null, buildTime: number, updatedAt?: number): date is number {
+  if (date === null || !Number.isFinite(date)) return false;
+  if (date < buildTime || date > buildTime + MAX_BUILD_AGE_MS) return false;
+  return updatedAt === undefined || !Number.isFinite(updatedAt) || date >= updatedAt - RECORD_SLACK_MS;
+}
+
+/** The server's time if it can be believed, else null (the round must stop). `first` is a response that carried a Date. */
+async function trustedServerTime(first: Reply, updatedAt: number | undefined, deps: SyncDeps): Promise<number | null> {
+  const build = deps.buildTime ?? BUILD;
+  const date = first.serverNow;
+  if (!plausibleServerDate(date, build, updatedAt)) return null;
+  if (Math.abs(date - deps.now()) <= CLOCK_DISAGREE_MS) return date;
+  // This device's clock and the server's disagree by more than a day: one of them is wrong. Ask again.
+  const again = await call(null, deps, { method: 'GET' }, HEALTH_PATH);
+  if (again === 'offline' || again.status !== 200) return null;
+  return plausibleServerDate(again.serverNow, build) && Math.abs(again.serverNow - date) <= HEALTH_AGREE_MS ? date : null;
+}
+
+/** Keep one rolling copy of the progress a sync merge is about to replace, in its own key. */
+export function backupProfile(store: KeyValueStore, profile: Profile, now: number): void {
+  try {
+    store.setItem(BACKUP_KEY, JSON.stringify({ at: now, progress: encodeProfile(profile, now) }));
+  } catch {
+    // Storage full: the merge is still safe (levels never go down); there is just no copy.
+  }
+}
+
 const isRecord = (v: unknown): v is SyncRecord =>
   typeof v === 'object' && v !== null && typeof (v as SyncRecord).progress === 'string' && typeof (v as SyncRecord).version === 'number';
 
@@ -176,30 +230,26 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
   const maxRounds = deps.maxRounds ?? 4;
   let local = deps.getProfile();
   let changed = false;
-  const clock: { serverNow: number | null } = { serverNow: null }; // newest server time seen this round; null = unknown, so nothing is clamped
-  const seen = (r: Reply | 'offline') => {
-    if (r !== 'offline' && r.serverNow !== null) clock.serverNow = r.serverNow;
-    return r;
-  };
-
-  const first = seen(await call(code, deps, { method: 'GET' }));
+  const first = await call(code, deps, { method: 'GET' });
   let record: SyncRecord | null = null;
   if (first !== 'offline' && first.status === 200 && isRecord(first.body)) record = first.body;
   else if (first === 'offline' || first.status !== 404) return problem(first);
 
-  // Every code of this round is written and read as of the server's time when it is known (the one clock
-  // all devices share), else as of this device's. Ages in a code are then in the same frame on every device.
-  const at = clock.serverNow ?? deps.now();
+  // Every code of this round is written and read as of the server's time (the one clock all devices share),
+  // so ages in a code are in the same frame on every device. If that time can't be believed, stop before
+  // anything is merged, saved or sent; never fall back to this device's clock.
+  const at = await trustedServerTime(first, record?.updatedAt, deps);
+  if (at === null) return { kind: 'clock' };
   let localCode = encodeProfile(local, at);
 
   for (let round = 0; round < maxRounds; round++) {
     if (!record) {
       if (join) return { kind: 'not_found' };
-      const created = seen(await call(code, deps, { method: 'PUT', body: { progress: localCode, baseVersion: 0 } }));
+      const created = await call(code, deps, { method: 'PUT', body: { progress: localCode, baseVersion: 0 } });
       if (created !== 'offline' && (created.status === 201 || created.status === 200) && isPut(created.body)) return { kind: 'synced', changed };
       if (created !== 'offline' && created.status === 409) {
         // Someone created it in the meantime: pull it and merge.
-        const got = seen(await call(code, deps, { method: 'GET' }));
+        const got = await call(code, deps, { method: 'GET' });
         if (got !== 'offline' && got.status === 200 && isRecord(got.body)) {
           record = got.body;
           continue;
@@ -218,12 +268,13 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     }
     if (remote.unreadable > 0) return { kind: 'failed' };
 
-    const merged = mergeProfiles(local, remote, at, clock.serverNow);
+    const merged = mergeProfiles(local, remote, at, at);
     const mergedCode = encodeProfile(merged, at);
     if (mergedCode !== localCode) {
       // Never swap progress under a game, or over progress that changed while we were talking to the server.
       if (deps.canApply && !deps.canApply()) return { kind: 'deferred' };
       if (encodeProfile(deps.getProfile(), at) !== localCode) return { kind: 'deferred' };
+      deps.backup?.(local);
       deps.applyProfile(merged);
       local = merged;
       localCode = mergedCode;
@@ -234,7 +285,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     const theirs = encodeProfile(Object.fromEntries(remote.present.map((id) => [id, remote.profile[id]])), at);
     if (theirs === mergedCode) return { kind: 'synced', changed };
 
-    const put = seen(await call(code, deps, { method: 'PUT', body: { progress: mergedCode, baseVersion: record.version } }));
+    const put = await call(code, deps, { method: 'PUT', body: { progress: mergedCode, baseVersion: record.version } });
     if (put !== 'offline' && (put.status === 200 || put.status === 201) && isPut(put.body)) return { kind: 'synced', changed };
     if (put !== 'offline' && put.status === 409) {
       const current = (put.body as Partial<ConflictResponse> | null)?.current;
@@ -242,7 +293,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
         record = current;
         continue;
       }
-      const got = seen(await call(code, deps, { method: 'GET' }));
+      const got = await call(code, deps, { method: 'GET' });
       if (got !== 'offline' && got.status === 200 && isRecord(got.body)) {
         record = got.body;
         continue;
@@ -267,9 +318,14 @@ export type StartOutcome = { kind: 'started'; code: string } | Exclude<SyncOutco
  * never stored would give a second device nothing to join).
  */
 export async function startSync(deps: SyncDeps, random?: RandomBytes): Promise<StartOutcome> {
+  // The progress is written as of the server's time, so ask for it first (and believe it only as syncRound does).
+  const probe = await call(null, deps, { method: 'GET' }, HEALTH_PATH);
+  if (probe === 'offline' || probe.status !== 200) return probe === 'offline' ? { kind: 'offline' } : (problem(probe) as StartOutcome);
+  const at = await trustedServerTime(probe, undefined, deps);
+  if (at === null) return { kind: 'clock' };
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = generateSyncCode(random);
-    const progress = encodeProfile(deps.getProfile(), deps.now());
+    const progress = encodeProfile(deps.getProfile(), at);
     const res = await call(code, deps, { method: 'PUT', body: { progress, baseVersion: 0 } });
     if (res !== 'offline' && (res.status === 201 || res.status === 200) && isPut(res.body)) return { kind: 'started', code };
     if (res !== 'offline' && res.status === 409) continue;

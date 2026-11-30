@@ -24,6 +24,7 @@ interface Api {
 }
 
 async function mockApi(api: Api, context: BrowserContext): Promise<void> {
+  await context.route('**/api/health', (route) => route.fulfill({ status: 200, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: '{"ok":true,"pepper":true}' }));
   await context.route('**/api/sync', async (route) => {
     const req = route.request();
     const code = req.headers()['x-sync-code'] ?? null;
@@ -31,9 +32,9 @@ async function mockApi(api: Api, context: BrowserContext): Promise<void> {
     if (api.offline) return route.abort('internetdisconnected');
     if (api.failNext && api.failNext.times > 0) {
       api.failNext.times--;
-      return route.fulfill({ status: api.failNext.status, headers: api.failNext.headers, contentType: 'application/json', body: '{"error":"x"}' });
+      return route.fulfill({ status: api.failNext.status, headers: { date: new Date().toUTCString(), ...api.failNext.headers }, contentType: 'application/json', body: '{"error":"x"}' });
     }
-    const json = (status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    const json = (status: number, body: unknown) => route.fulfill({ status, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: JSON.stringify(body) });
     if (!code) return json(400, { error: 'bad_request' });
     const rec = api.records.get(code);
     if (req.method() === 'GET') return rec ? json(200, { ...rec, updatedAt: Date.now() }) : json(404, { error: 'not_found' });

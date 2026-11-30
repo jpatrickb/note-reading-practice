@@ -14,9 +14,16 @@ export interface FakeServer {
   failWith: (reply: number | 'offline', times?: number, headers?: Record<string, string>) => void;
   /** Runs before each PUT is judged: a second device writing in between. */
   beforePut?: (code: string) => void;
-  /** The server's clock (sent as the Date header); null = no Date header at all. */
-  time: number | null;
+  /** The server's clock (sent as the Date header). */
+  time: number;
+  /** Overrides the Date header: a raw string, or null for none. Undefined = the header follows `time`. */
+  date?: string | null;
+  /** One entry per response, consumed in order (a Date header string, or null for none); then back to `date`/`time`. */
+  dateQueue: (string | null)[];
 }
+
+/** The build time devices in tests are given: a month before the fake server's time. */
+export const BUILD_TIME = T0 - 30 * 86_400_000;
 
 export function fakeServer(): FakeServer {
   const records = new Map<string, SyncRecord>();
@@ -24,11 +31,17 @@ export function fakeServer(): FakeServer {
   let failing: { reply: number | 'offline'; times: number; headers: Record<string, string> } | null = null;
   let nextVersion = 1000;
 
+  const dateHeader = (): Record<string, string> => {
+    const next = server.dateQueue.length > 0 ? server.dateQueue.shift() : server.date;
+    if (next === null) return {};
+    return { date: next ?? new Date(server.time).toUTCString() };
+  };
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
-    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...(server.time === null ? {} : { date: new Date(server.time).toUTCString() }), ...headers } });
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...dateHeader(), ...headers } });
 
   const server: FakeServer = {
     time: T0,
+    dateQueue: [],
     records,
     log,
     failWith(reply, times = 1, headers = {}) {
@@ -44,6 +57,7 @@ export function fakeServer(): FakeServer {
         if (failing.reply === 'offline') throw new TypeError('Failed to fetch');
         return json(failing.reply, { error: failing.reply === 429 ? 'rate_limited' : 'unavailable' }, failing.headers);
       }
+      if (String(input).endsWith('/api/health')) return json(200, { ok: true, pepper: true });
       if (!code || !isSyncCode(code)) return json(400, { error: 'bad_request' });
       if (method === 'GET') {
         const rec = records.get(code);
@@ -57,13 +71,13 @@ export function fakeServer(): FakeServer {
         const rec = records.get(code);
         if (body.baseVersion === 0) {
           if (rec) return json(409, { error: 'conflict' });
-          const created = { progress: body.progress, version: nextVersion++, updatedAt: Date.now() };
+          const created = { progress: body.progress, version: nextVersion++, updatedAt: server.time };
           records.set(code, created);
           return json(201, { version: created.version, updatedAt: created.updatedAt });
         }
         if (!rec) return json(404, { error: 'not_found' });
         if (rec.version !== body.baseVersion) return json(409, { error: 'conflict', current: rec });
-        const next = { progress: body.progress, version: rec.version + 1, updatedAt: Date.now() };
+        const next = { progress: body.progress, version: rec.version + 1, updatedAt: server.time };
         records.set(code, next);
         return json(200, { version: next.version, updatedAt: next.updatedAt });
       }

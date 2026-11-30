@@ -243,7 +243,7 @@ export class SyncManager {
       case 'busy':
         return fail('busy', 1);
       default:
-        // not_found / failed: retrying soon won't help; try again only at the longest wait.
+        // clock / not_found / failed: retrying soon won't help; try again only at the longest wait.
         return fail('problem', 6);
     }
   }

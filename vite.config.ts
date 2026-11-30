@@ -47,6 +47,8 @@ function themeBoot(): Plugin {
 
 export default defineConfig({
   base: './',
+  // The build's time: sync trusts a server date only if it is not before this (and not 5 years after).
+  define: { __BUILD_TIME__: JSON.stringify(Date.now()) },
   plugins: [themeBoot(), serviceWorker()],
   server: { allowedHosts: ['.trycloudflare.com'] },
   test: {
