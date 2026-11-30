@@ -36,6 +36,8 @@ export interface SequenceOptions {
   maxWidth?: number;
   /** Stretch the note spacing (default 1): a short phrase can then fill a wide card, drawn larger. */
   spacing?: number;
+  /** Smallest drawn size (CSS px per viewBox unit); default MIN_SCALE. Songs on a phone go lower to fit 5-6 notes. */
+  minScale?: number;
 }
 
 const KEY_ACC_WIDTH = 13;
@@ -126,7 +128,7 @@ export function renderStaffSequence(
   if (layout.scroll) {
     svg.dataset.scroll = '';
   }
-  svg.style.setProperty('--staff-seq-w', `${Math.round(w * MIN_SCALE)}px`); // never drawn smaller than MIN_SCALE
+  svg.style.setProperty('--staff-seq-w', `${Math.round(w * (opts.minScale ?? MIN_SCALE))}px`); // never drawn smaller than MIN_SCALE
   if (opts.cursor !== undefined) svg.dataset.cursor = String(opts.cursor);
 
   for (let line = 0; line <= 8; line += 2) {
