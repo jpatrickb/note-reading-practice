@@ -1,13 +1,15 @@
-// Merging two devices' progress (sync, #41). Pure: no I/O, no clock.
+// Merging two devices' progress (sync, #41). Pure: no I/O; the clock is passed in.
 //
 // The rules (decision #11, sync design): per item, the record with more answers wins and a tie goes
 // to the later `last`; `best` is the higher of the two and an unlocked item stays unlocked, so a
-// level never goes down; practice days are unioned; the speed baseline is the larger of the two. Every rule is symmetric (merge(a, b) equals merge(b, a)) and merging the result with
-// either side again changes nothing (idempotent), so devices can pull, merge and push in any order
-// and still agree. The server never merges: it only compares and sets.
+// level never goes down; practice days are unioned; the speed baseline comes from the side with more
+// answers. Times from the future (a clock set ahead) are clamped. The rules are symmetric (merge(a, b) equals
+// merge(b, a)) and merging the result with either side again changes nothing (idempotent). They are not
+// strictly associative (ties on answers and time, and the baseline, are settled pairwise), but every pull
+// merges into what the server holds, so devices settle on the same record. The server never merges: it only compares and sets.
 
 import { type DecodedCode, type Profile, decodeProfileSections, encodeProfile, mergeImport } from './codec';
-import { type ItemState, PARAMS, type StudentState } from './engine';
+import { type ItemState, PARAMS, type StudentState, dayIndex } from './engine';
 import { CORE_MODES, type CoreMode } from './modes';
 
 /** Which of two records of one item is "further along": more answers, then the later `last`, then anything fixed so the choice is symmetric. */
@@ -33,6 +35,42 @@ export function mergeItem(a: ItemState, b: ItemState, aAsCoded: ItemState = a): 
   };
 }
 
+const total = (s: StudentState): number => Object.values(s.items).reduce((t, it) => t + it.n, 0);
+const latest = (s: StudentState): number => Object.values(s.items).reduce((t, it) => Math.max(t, it.last), 0);
+
+function pickBaseline(aCoded: StudentState, a: StudentState, b: StudentState): number {
+  if (aCoded.rtBaseline === 0 || b.rtBaseline === 0) return aCoded.rtBaseline === 0 ? b.rtBaseline : a.rtBaseline;
+  const [ta, tb] = [total(aCoded), total(b)];
+  if (ta !== tb) return ta > tb ? a.rtBaseline : b.rtBaseline;
+  const [la, lb] = [latest(aCoded), latest(b)];
+  if (la !== lb) return la > lb ? a.rtBaseline : b.rtBaseline;
+  return aCoded.rtBaseline >= b.rtBaseline ? a.rtBaseline : b.rtBaseline;
+}
+
+/** How far ahead of this device's clock a time from another device may be (its clock may be a little off). */
+export const CLOCK_TOLERANCE_MS = 6 * 3_600_000;
+
+/**
+ * A learner model with no time in the future: a device whose clock runs ahead must not freeze an item's
+ * decay (a `last` in the future makes it look freshly answered) or fake a silver day. Idempotent.
+ */
+export function clampToNow(state: StudentState, now: number): StudentState {
+  const limit = now + CLOCK_TOLERANCE_MS;
+  const today = dayIndex(now) + 1;
+  const items: Record<string, ItemState> = {};
+  for (const id in state.items) {
+    const it = state.items[id]!;
+    items[id] = it.last > limit || it.silverDay > today ? { ...it, last: Math.min(it.last, limit), silverDay: it.silverDay > today ? today : it.silverDay } : it;
+  }
+  return {
+    ...state,
+    items,
+    practiceDays: [...new Set(state.practiceDays.map((d) => Math.min(d, today)))],
+    recentErrors: state.recentErrors.map((e) => (e.at > limit ? { ...e, at: limit } : e)),
+    lessonsSeen: Object.fromEntries(Object.entries(state.lessonsSeen).map(([k, v]) => [k, Math.min(v, limit)])),
+  };
+}
+
 const maxByKey = (a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): Record<string, number> => {
   const out: Record<string, number> = { ...a };
   for (const k in b) out[k] = Math.max(out[k] ?? 0, b[k]!);
@@ -47,11 +85,11 @@ export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: Student
     const y = b.items[id];
     items[id] = x && y ? mergeItem(x, y, aAsCoded?.items[id]) : { ...(x ?? y)! };
   }
-  // The speed baseline: a known one beats an unknown one (0), otherwise the larger. Decision #11 said "the
-  // side with more answers", but that depends on how many answers each code carries, which the code does
-  // not keep exactly, so two devices could keep swapping. The larger value is the same on every device, and
-  // the baseline moves toward the kid's real speed again with every answer.
-  const rtBaseline = (aAsCoded ?? a).rtBaseline >= b.rtBaseline ? a.rtBaseline : b.rtBaseline;
+  // The speed baseline comes from the side with more answers (as the code counts them), then the one
+  // that answered more recently; a known baseline beats an unknown one (0). So it can go down again
+  // when the device that has played more is the faster one. The final tie goes to the larger value.
+  const ca = aAsCoded ?? a;
+  const rtBaseline = pickBaseline(ca, a, b);
   const seen = new Set<string>();
   const recentErrors = [...a.recentErrors, ...b.recentErrors]
     .filter((e) => {
@@ -86,7 +124,7 @@ export function mergeProfiles(device: Profile, other: DecodedCode, now: number, 
   const asCoded = decodeProfileSections(encodeProfile(device, now, modes), now, modes).profile;
   const profile: Record<string, StudentState> = { ...other.profile };
   for (const m of modes) {
-    if (other.present.includes(m.id) && device[m.id]) profile[m.id] = mergeStates(device[m.id]!, other.profile[m.id]!, asCoded[m.id]);
+    if (other.present.includes(m.id) && device[m.id]) profile[m.id] = clampToNow(mergeStates(device[m.id]!, other.profile[m.id]!, asCoded[m.id]), now);
   }
   return mergeImport(device, { ...other, profile: profile as Profile }, modes);
 }

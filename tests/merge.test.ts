@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Profile, decodeProfileSections, encodeProfile } from '../src/core/codec';
-import { PARAMS, type StudentState } from '../src/core/engine';
-import { mergeItem, mergeProfiles, mergeStates } from '../src/core/merge';
+import { PARAMS, type StudentState, dayIndex as dayOf } from '../src/core/engine';
+import { CLOCK_TOLERANCE_MS, clampToNow, mergeItem, mergeProfiles, mergeStates } from '../src/core/merge';
 import { CORE_MODES, type CoreMode } from '../src/core/modes';
 import { DAY, T0, seededRng } from './helpers';
 
@@ -61,11 +61,15 @@ describe('mergeStates: the properties devices rely on', () => {
     }
   });
 
-  it('is associative, so three devices agree whatever the order', () => {
+  it('is associative for the items (ties and the speed baseline are settled pairwise, so not for every field)', () => {
     for (const seed of SEEDS) {
       const rng = seededRng(seed);
       const [a, b, c] = [randomState(NAME, rng), randomState(NAME, rng), randomState(NAME, rng)] as const;
-      expect(mergeStates(mergeStates(a, b), c), `seed ${seed}`).toEqual(mergeStates(a, mergeStates(b, c)));
+      const left = mergeStates(mergeStates(a, b), c);
+      const right = mergeStates(a, mergeStates(b, c));
+      expect(left.items, `seed ${seed}`).toEqual(right.items);
+      expect(left.confusions).toEqual(right.confusions);
+      expect(left.practiceDays).toEqual(right.practiceDays);
     }
   });
 
@@ -130,15 +134,38 @@ describe('mergeStates: the properties devices rely on', () => {
     expect(m.recentErrors).toHaveLength(1);
   });
 
-  it('takes the larger speed baseline, and a known one over an unknown one', () => {
+  it('takes the speed baseline from the side with more answers, then the later one, and a known one over an unknown one', () => {
     const rng = seededRng(3);
     const a = randomState(NAME, rng);
     const b = randomState(NAME, rng);
-    a.rtBaseline = 1000;
-    b.rtBaseline = 2000;
-    expect(mergeStates(a, b).rtBaseline).toBe(2000);
-    b.rtBaseline = 0;
+    const total = (s: StudentState) => Object.values(s.items).reduce((t, it) => t + it.n, 0);
+    const [more, fewer] = total(a) >= total(b) ? [a, b] : [b, a];
+    more.rtBaseline = 1000;
+    fewer.rtBaseline = 2000;
     expect(mergeStates(a, b).rtBaseline).toBe(1000);
+    expect(mergeStates(b, a).rtBaseline).toBe(1000);
+    fewer.rtBaseline = 0;
+    expect(mergeStates(a, b).rtBaseline).toBe(1000);
+    more.rtBaseline = 0;
+    fewer.rtBaseline = 2000;
+    expect(mergeStates(a, b).rtBaseline).toBe(2000);
+  });
+
+  it('the baseline can go down across syncs (no ratchet up)', () => {
+    const slow = NAME.engine.newStudent();
+    const fast = NAME.engine.newStudent();
+    const id = NAME.engine.set.items[0]!.id;
+    slow.items[id] = { ...slow.items[id]!, unlocked: true, n: 5, last: T0 - DAY };
+    slow.rtBaseline = 3000;
+    fast.items[id] = { ...fast.items[id]!, unlocked: true, n: 14, last: T0 };
+    fast.rtBaseline = 1200;
+    const merged = mergeStates(slow, fast);
+    expect(merged.rtBaseline).toBe(1200);
+    // The slow device is now the one that holds the merge and keeps going: still not pushed back up.
+    expect(mergeStates(merged, slow).rtBaseline).toBe(1200);
+    // A later sync where the other device has more answers and a lower baseline moves it down again.
+    const faster = { ...fast, rtBaseline: 900, items: { ...fast.items, [id]: { ...fast.items[id]!, n: 15 } } };
+    expect(mergeStates(merged, faster).rtBaseline).toBe(900);
   });
 
   it('does not change its arguments', () => {
@@ -149,6 +176,38 @@ describe('mergeStates: the properties devices rely on', () => {
     mergeStates(a, b);
     expect(a).toEqual(a0);
     expect(b).toEqual(b0);
+  });
+});
+
+describe('clock skew', () => {
+  it('clamps times from the future so a clock set ahead cannot freeze decay or fake a silver day', () => {
+    const ahead = NAME.engine.newStudent();
+    const id = NAME.engine.set.items[0]!.id;
+    ahead.items[id] = { ...ahead.items[id]!, unlocked: true, n: 9, c: 9, last: T0 + 30 * DAY, best: 1, silverDay: dayOf(T0) + 30 };
+    ahead.practiceDays = [dayOf(T0) + 30];
+    ahead.recentErrors = [{ itemId: id, answer: 'X', at: T0 + 30 * DAY }];
+    const clamped = clampToNow(ahead, T0);
+    expect(clamped.items[id]!.last).toBe(T0 + CLOCK_TOLERANCE_MS);
+    expect(clamped.items[id]!.silverDay).toBe(dayOf(T0) + 1);
+    expect(clamped.practiceDays).toEqual([dayOf(T0) + 1]);
+    expect(clamped.recentErrors[0]!.at).toBe(T0 + CLOCK_TOLERANCE_MS);
+    expect(clampToNow(clamped, T0)).toEqual(clamped);
+    expect(ahead.items[id]!.last).toBe(T0 + 30 * DAY); // not mutated
+  });
+
+  it('leaves ordinary times alone (a little ahead is fine)', () => {
+    const st = randomState(NAME, seededRng(5));
+    st.items[NAME.engine.set.items[0]!.id]!.last = T0 + 60_000;
+    expect(clampToNow(st, T0)).toEqual(st);
+  });
+
+  it('a merge with a device whose clock is a month ahead does not carry the future in', () => {
+    const NOW = T0;
+    const device = randomProfile(seededRng(8));
+    const remote = randomProfile(seededRng(9));
+    for (const id in remote.name.items) remote.name.items[id]!.last = remote.name.items[id]!.last + 30 * DAY;
+    const merged = mergeProfiles(device, decodeProfileSections(encodeProfile(remote, NOW + 30 * DAY), NOW + 30 * DAY), NOW);
+    for (const id in merged.name.items) expect(merged.name.items[id]!.last).toBeLessThanOrEqual(NOW + CLOCK_TOLERANCE_MS);
   });
 });
 
