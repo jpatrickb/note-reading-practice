@@ -41,8 +41,10 @@ interface AudioSessionLike {
 
 export interface KeepAliveDeps {
   make?: () => AudioElementLike;
-  /** Only iPhone/iPod have the ring/silent switch; iPads (which may report as Mac) and others must not run this. */
+  /** iPhone/iPod only (kept for callers that pass it; it is part of the default `isIOS`). */
   isIPhone?: () => boolean;
+  /** iPhone, iPod or iPad (incl. iPads reporting as Mac). Desktop and Android must never run the keep-alive (review of #66). */
+  isIOS?: () => boolean;
   session?: () => AudioSessionLike | undefined;
   /** Idle time (ms) with no sound activity before the media channel is released. */
   idleMs?: number;
@@ -54,11 +56,22 @@ export function detectIPhone(): boolean {
   return typeof navigator !== 'undefined' && /iPhone|iPod/.test(navigator.userAgent);
 }
 
+/** iPadOS 13+ Safari reports as a Mac ("MacIntel") but, unlike any Mac, has a multi-touch screen. */
+export function isIPadOSAsMac(platform: string, maxTouchPoints: number): boolean {
+  return platform === 'MacIntel' && maxTouchPoints > 1;
+}
+
+/** iPhone, iPod, iPad, or an iPad reporting as Mac. */
+export function detectIOS(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPhone|iPod|iPad/.test(navigator.userAgent) || isIPadOSAsMac(navigator.platform, navigator.maxTouchPoints);
+}
+
 /**
- * Keeps the iPhone media channel open while sound is wanted, and releases it otherwise:
- * - only on iPhone/iPod;
+ * Keeps the iOS media channel media channel open while sound is wanted, and releases it otherwise:
+ * - only on iOS/iPadOS (iPhone, iPod, iPad, iPad reporting as Mac); silent mode mutes Web Audio on all of them;
  * - where `navigator.audioSession` exists (Safari 16.4+) it is used alone (type 'playback');
- *   the silent <audio> element is the fallback for older iOS;
+ *   the silent <audio> element is the fallback for older iOS and iPadOS (iPads are muted by silent mode too);
  * - released when muted, when the page is hidden, and after IDLE_MS without sound activity,
  *   resetting the session to 'auto' so the kid's own music app is not interrupted;
  * - restarted by `touch()` (any note or unlock) or when the page becomes visible again.
@@ -71,12 +84,14 @@ export class SilentSwitchKeepAlive {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly make: () => AudioElementLike;
   private readonly isIPhone: () => boolean;
+  private readonly isIOS: () => boolean;
   private readonly session: () => AudioSessionLike | undefined;
   private readonly idleMs: number;
 
   constructor(deps: KeepAliveDeps = {}) {
     this.make = deps.make ?? (() => new Audio());
     this.isIPhone = deps.isIPhone ?? detectIPhone;
+    this.isIOS = deps.isIOS ?? (() => this.isIPhone() || detectIOS());
     this.session = deps.session ?? (() => (navigator as unknown as { audioSession?: AudioSessionLike }).audioSession);
     this.idleMs = deps.idleMs ?? IDLE_MS;
     if (typeof document !== 'undefined') {
@@ -119,7 +134,7 @@ export class SilentSwitchKeepAlive {
   }
 
   private run(): void {
-    if (!this.isIPhone() || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+    if (!this.isIOS() || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
     this.armIdle();
     if (this.playing) return;
     try {
