@@ -187,6 +187,9 @@ describe('service worker', () => {
       get(`${SCOPE}sw.js`),
       get(`${SCOPE}assets/index-abc.js`, 'POST'),
       get('https://elsewhere.test/assets/index-abc.js'),
+      // The sync API is never cached or answered by the worker: its clock and records must come from the network.
+      get(`${SCOPE}api/sync`),
+      get(`${SCOPE}api/health`),
     ]) {
       expect(w.fire('fetch', { request }).response).toBeUndefined();
     }
