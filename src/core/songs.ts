@@ -15,8 +15,9 @@
 import { TEACHING_ORDER } from './items';
 import { type StudentState } from './engine';
 import { type MelodyItem, canUnlockPhrase, silverNoteIds } from './melodyBoss';
-import type { Clef } from './music';
-import { type Tune, autoChords, parseTune, pitchesOf } from './tune';
+import { type Clef, type Note, parseNote } from './music';
+import type { NoteValue } from './staffLayout';
+import { type Tune, autoChords, barBeats, parseTune, pitchesOf, tuneEvents } from './tune';
 
 export interface Song extends Tune {
   title: string;
@@ -112,4 +113,34 @@ export const unlockedIds = (name: StudentState | undefined): string[] => SONGS.f
 export function newlyUnlocked(name: StudentState | undefined, seen: readonly string[] | undefined): Song[] {
   const told = new Set(seen ?? []);
   return SONGS.filter((s) => !told.has(s.id) && songUnlocked(s, name));
+}
+
+// ───────────────────────────── drawing a song (shared by listening, #51, and play-along, #52) ─────────────────────────────
+
+/** What the staff needs to draw a song: one note per tune note (songs have no rests or ties), and where the bar lines fall. */
+export function songStaff(song: Song): { notes: Note[]; beats: NoteValue[]; bars: number[] } {
+  const notes = song.notes.map((n) => parseNote(n.pitch));
+  const beats = song.notes.map((n): NoteValue => (n.beats >= 4 ? 'whole' : n.beats >= 2 ? 'half' : 'quarter'));
+  const bar = barBeats(song.meter);
+  const bars: number[] = [];
+  let at = 0;
+  let barEnd = song.pickup ?? bar;
+  song.notes.forEach((n, i) => {
+    at += n.beats;
+    if (Math.abs(at - barEnd) < 1e-9) {
+      if (i < song.notes.length - 1) bars.push(i);
+      barEnd += bar;
+    }
+  });
+  return { notes, beats, bars };
+}
+
+/** The tune note (staff index) that each playback event starts, for moving the cursor from `onNote(eventIndex)`. */
+export function noteOfEvent(song: Song, accompaniment = false): Map<number, number> {
+  const { noteIndex } = tuneEvents(song, { accompaniment });
+  const out = new Map<number, number>();
+  noteIndex.forEach((ev, note) => {
+    if (ev >= 0 && !out.has(ev)) out.set(ev, note);
+  });
+  return out;
 }

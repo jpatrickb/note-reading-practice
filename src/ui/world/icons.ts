@@ -10,6 +10,7 @@ const ICONS = {
   soundOn:
     '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" class="i-fill"/><path d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11"/>',
   soundOff: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" class="i-fill"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" class="i-fill"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" class="i-fill"/>',
   keyboard:
     '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M8.8 5v14M15.2 5v14"/><path d="M7 5h3.6v7.5H7zM13.4 5H17v7.5h-3.6z" class="i-fill"/>',
