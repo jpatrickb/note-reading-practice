@@ -25,6 +25,8 @@ import { renderModeChooser } from './modeChooser';
 import { renderPlacementOffer, renderPlacementResult } from './placementScreens';
 import { modeById, registeredModes } from './modes';
 import type { PlayHost, PlayShell } from './playShell';
+import { newlyUnlocked, SONGS, type Song, songUnlocked } from '../core/songs';
+import { type SongScreen, renderSongLibrary, renderSongScreen } from './songs';
 import { renderThemePicker } from './themePicker';
 import { durabilityCard, homeBanners } from './pwa';
 import { getTheme } from '../core/themes';
@@ -34,7 +36,7 @@ import { renderMascot, setMood } from './world/mascots';
 import type { Medal } from './world/playChrome';
 import { setCalm, setWorldMode } from './world/world';
 
-type Screen = 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'debug' | 'theme' | 'offer' | 'placed';
+type Screen = 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
 type ClefChoice = 'treble' | 'bass' | 'both';
 
 const OFFSET_KEY = 'nrp:debug:clockOffset';
@@ -56,6 +58,8 @@ export class App {
   /** A placement round in progress (or just finished, for its result screen), and the lane it places. */
   private placing: { run: PlacementRun; lane: string; applied: boolean } | null = null;
   private readonly debug: boolean;
+  /** The song on the listening screen, and its live controls. */
+  private song: { song: Song; screen: SongScreen | null } | null = null;
 
   constructor(private root: HTMLElement) {
     this.profile = loadProfile(localStorage);
@@ -107,6 +111,8 @@ export class App {
   private go(screen: Screen): void {
     this.play?.dispose();
     this.play = null;
+    this.song?.screen?.dispose();
+    if (this.song) this.song.screen = null;
     // Placement state lives only on the offer, the round and the result; any other screen drops it.
     if (screen !== 'offer' && screen !== 'play' && screen !== 'placed') this.placing = null;
     this.synth.stopAll(); // nothing keeps sounding on another screen, whatever the screen was
@@ -124,6 +130,8 @@ export class App {
       debug: () => this.renderDebug(),
       offer: () => this.renderOffer(),
       placed: () => this.renderPlaced(),
+      songs: () => this.renderSongs(),
+      song: () => this.renderSong(),
       theme: () =>
         renderThemePicker({
           settings: this.settings,
@@ -215,6 +223,7 @@ export class App {
 
   private renderHome(): HTMLElement {
     const totals = this.totalCounts();
+    const fresh = this.takeNewSongs();
     const theme = getTheme(document.documentElement.dataset.theme);
     const navBtn = (name: IconName, label: string, onClick: () => void, ...extra: (Node | false)[]) =>
       h('button', { class: 'secondary', onClick }, icon(name, 'btn-icon'), h('span', {}, label), ...extra);
@@ -223,6 +232,14 @@ export class App {
       'main',
       { class: 'screen home' },
       h('header', { class: 'topbar' }, h('h1', { class: 'title title--brand' }, h('span', { class: 'logo' }, icon('note')), 'Note Reader'), this.muteButton()),
+      fresh.length > 0 &&
+        h(
+          'section',
+          { class: 'card home-banner--song', 'data-testid': 'new-song', role: 'status' },
+          icon('sparkle', 'title__icon'),
+          h('strong', {}, fresh.length === 1 ? `New song unlocked: ${fresh[0]!.title}!` : `${fresh.length} new songs unlocked!`),
+          h('button', { class: 'secondary', onClick: () => this.go('songs') }, 'See songs'),
+        ),
       homeBanners({ hasProgress: Object.values(this.profile).some((s) => hasProgress(s)), onLoadCode: () => this.go('save') }),
       h(
         'div',
@@ -238,6 +255,7 @@ export class App {
       h(
         'nav',
         { class: 'home-nav' },
+        navBtn('note', 'Songs', () => this.go('songs'), h('span', { class: 'pill', 'data-testid': 'songs-pill' }, `${SONGS.filter((x) => songUnlocked(x, this.profile['name'])).length}/${SONGS.length}`)),
         navBtn('star', 'My progress', () => this.go('map'), this.medalPill(totals.gold, totals.silver)),
         navBtn('save', 'Save / load progress', () => this.go('save')),
         navBtn('palette', 'Theme', () => this.go('theme')),
@@ -298,6 +316,36 @@ export class App {
       ),
     );
     return practice;
+  }
+
+  /** Songs that opened since the kid last saw the home screen: told once, then recorded so it never repeats. */
+  private takeNewSongs(): Song[] {
+    const fresh = newlyUnlocked(this.profile['name'], this.settings.songsSeen);
+    if (fresh.length > 0) {
+      this.settings.songsSeen = [...(this.settings.songsSeen ?? []), ...fresh.map((x) => x.id)];
+      saveSettings(localStorage, this.settings);
+    }
+    return fresh;
+  }
+
+  // ───────────────────────── songs (#51) ─────────────────────────
+
+  private renderSongs(): HTMLElement {
+    return renderSongLibrary({
+      name: this.profile['name'],
+      onOpen: (song) => {
+        this.song = { song, screen: null };
+        this.go('song');
+      },
+      onBack: () => this.go('home'),
+      muteButton: () => this.muteButton(),
+    });
+  }
+
+  private renderSong(): HTMLElement {
+    const screen = renderSongScreen({ song: this.song!.song, synth: this.synth, onBack: () => this.go('songs'), muteButton: () => this.muteButton() });
+    this.song!.screen = screen;
+    return screen.el;
   }
 
   private medalPill(gold: number, silver: number): HTMLElement {

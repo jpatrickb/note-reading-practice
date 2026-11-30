@@ -63,10 +63,10 @@ function build(): Song[] {
     const tune = parseTune(id, text, { title, credit: { source, license: 'public-domain' } });
     return { ...tune, title, clef: tune.clef, chords: autoChords(tune), credit: { source, license: 'public-domain' } } as Song;
   });
-  // Easiest first: by the last Name It note needed, then by the number of distinct notes, then the written order.
+  // Easiest first, treble then bass: by the last Name It note needed, then by the number of distinct notes, then the written order.
   return songs
     .map((s, i) => ({ s, i, reach: reach(s.clef, pitchesOf(s)), size: new Set(pitchesOf(s)).size }))
-    .sort((a, b) => a.reach - b.reach || a.size - b.size || a.i - b.i)
+    .sort((a, b) => Number(a.s.clef === 'bass') - Number(b.s.clef === 'bass') || a.reach - b.reach || a.size - b.size || a.i - b.i)
     .map((x) => x.s);
 }
 
