@@ -6,7 +6,7 @@
 import type { NoteEvent } from '../audio/sequence';
 import type { Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
-import { BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, blackKeysOpen, missText, playPlan, targetName } from '../core/echo';
+import { BLACK_KEY_CONFIRM, BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, blackKeysOpen, missText, playPlan, targetName } from '../core/echo';
 import { coreMode } from '../core/modes';
 import { frequency, midi, parseNote } from '../core/music';
 import { clear, h } from './dom';
@@ -44,6 +44,12 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
   let given: string | null = null;
   let open = false;
   let sawMuted = false;
+  let picked: string | null = null;
+  const setPicked = (id: string | null) => {
+    picked = id;
+    piano?.el.querySelectorAll('.echo__picked').forEach((b) => b.classList.remove('echo__picked'));
+    if (id) piano?.el.querySelector(`[data-note="${id}"]`)?.classList.add('echo__picked');
+  };
   const slot = h('div', { class: 'echo-input__piano' });
   const idk = h('button', { class: 'pad__key pad__idk echo__idk', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => answer(null) }, '?');
   const again = h('button', { class: 'secondary echo__again', 'data-testid': 'echo-replay', onClick: () => replay() }, '🔊 Hear it again');
@@ -81,12 +87,18 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
   function answer(a: string | null) {
     if (!open || synth.muted) return;
     // Until a black-key target is open a black key is not an answer: say so, with no score, and let the kid tap again.
-    // Once one is open, every black key is a real answer on every question (a tip on some would give the answer away).
-    if (a !== null && parseNote(a).acc && !blackOpen()) {
-      tip.textContent = BLACK_KEY_TIP;
+    // Once one is open, every black key is a real answer on every question (a tip on some would give the answer away),
+    // but it answers on its SECOND tap, the same on every question: the black keys' hit areas cover most of the visible
+    // white strip between them, and a tap aimed at a white key must not score as a wrong black one.
+    const black = a !== null && !!parseNote(a).acc;
+    if (black && (!blackOpen() || picked !== a)) {
+      const open = blackOpen();
+      tip.textContent = open ? BLACK_KEY_CONFIRM : BLACK_KEY_TIP;
+      setPicked(open ? a : null);
       synth.note(frequency(parseNote(a)));
       return;
     }
+    setPicked(null);
     tip.textContent = '';
     given = a;
     // The pressed key sounds at once (D4); the shell replays the pair after it.
@@ -109,7 +121,7 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       item = it;
       piano?.dispose();
       keys = pianoKeys(ECHO_RANGE.low, ECHO_RANGE.high);
-      piano = createPiano({ low: ECHO_RANGE.low, high: ECHO_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: blackOpen(), onPress: (_m, id) => answer(id) });
+      piano = createPiano({ low: ECHO_RANGE.low, high: ECHO_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, onPress: (_m, id) => answer(id) });
       clear(slot);
       slot.append(piano.el);
       // The reference glows for the whole question. The view is centered on it, so where the keyboard is
@@ -117,6 +129,7 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       piano.highlight(midi(it.reference));
       piano.reveal([midi(it.reference), MIDDLE_C_MIDI], false);
       given = null;
+      picked = null;
       tip.textContent = '';
       status.classList.remove('echo__status--nosound');
       status.textContent = 'Listen…';

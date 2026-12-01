@@ -115,7 +115,7 @@ test('a black key before any black-key target is open is a tip, not an answer', 
   expect(await itemId(page)).toBe(id);
 });
 
-test('once a black-key target is open, every black key is a real answer, on every question, and says how far off in half steps', async ({ page }) => {
+test('once a black-key target is open, every black key is a real answer on its second tap, on every question, and says how far off in half steps', async ({ page }) => {
   await seedLater(page, ['echo:halfUp:C']);
   await page.goto('/');
   await page.getByRole('radio', { name: /Echo/ }).click();
@@ -123,7 +123,10 @@ test('once a black-key target is open, every black key is a real answer, on ever
   await skipPlacement(page);
   const id = await itemId(page);
   expect(id).toMatch(/^echo:/);
-  // The tap is a graded answer wherever it lands (never the white-key tip).
+  // The same on every question: the first tap of a black key only picks it (never the white-key tip), the second answers.
+  await key(page, 'F#4').click();
+  await expect(page.getByTestId('echo-tip')).toContainText('again');
+  await expect(page.getByTestId('continue')).toHaveCount(0);
   await key(page, 'F#4').click();
   await expect(page.getByTestId('echo-tip')).toHaveText('');
   if (id === 'echo:halfUp:C') {
@@ -147,6 +150,7 @@ test('a half step up from C: the right answer is the black key C♯ and it is na
   }
   expect(await itemId(page)).toBe('echo:halfUp:C');
   await key(page, 'C#4').click();
+  await key(page, 'C#4').click();
   await expect(page.locator('.piano__key--right')).toHaveCount(1);
 });
 
@@ -160,4 +164,18 @@ test('with sound off a black key is not answered either', async ({ page }) => {
   await key(page, 'C#4').click({ force: true });
   await expect(page.getByTestId('continue')).toHaveCount(0);
   await expect(page.locator('.piano__key--right, .piano__key--wrong')).toHaveCount(0);
+});
+
+test('a tap meant for a white key that lands on a black one costs nothing: pick another key', async ({ page }) => {
+  await seedLater(page, ['echo:halfUp:C']);
+  await page.goto('/');
+  await page.getByRole('radio', { name: /Echo/ }).click();
+  await page.getByRole('button', { name: /Start/ }).click();
+  await skipPlacement(page);
+  const id = await itemId(page);
+  await key(page, 'D#4').click();
+  await key(page, 'E4').click(); // a different key: the pick is dropped, this one answers
+  await expect(page.getByTestId('continue')).toBeVisible();
+  await expect(page.locator('.piano__key[data-mark]').first()).toBeVisible();
+  void id;
 });

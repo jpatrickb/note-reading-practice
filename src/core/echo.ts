@@ -211,6 +211,8 @@ export function offByWords(item: EchoItem, answer: string): string {
 const midiOf = (n: Note): number => midi(n);
 
 /** Shown (not scored) when a black key is tapped before any black-key target is open (then every black key is a real answer, see blackKeysOpen). */
+/** Shown on the first tap of a black key once black keys are answers: a black key answers on its second tap, so a tap meant for the white key beside it costs nothing. */
+export const BLACK_KEY_CONFIRM = 'Tap the black key again to answer.';
 export const BLACK_KEY_TIP = 'The second note is a white key. Try a white one!';
 
 /** The kind explanation of a wrong answer. */

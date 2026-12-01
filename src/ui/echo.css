@@ -59,3 +59,9 @@
 .echo-map__cells {
   grid-template-columns: repeat(5, 1fr);
 }
+
+/* A black key picked by its first tap, waiting for the second. */
+.echo-input .piano__key.echo__picked {
+  outline: 3px solid var(--key-ink);
+  outline-offset: -3px;
+}
