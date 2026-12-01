@@ -174,7 +174,7 @@ Do as much as possible **in the browser**. Target **$0 hosting**. **No accounts.
 |---|---|---|
 | **0. Local** | Progress stored on the device (IndexedDB). Works offline as an installable web app (PWA). | Static hosting (Cloudflare Pages) |
 | **1. Progress code** | Export/import progress as a short code or QR code, for moving between devices and as a backup. | None |
-| **2. Optional sync** | A random sync code (for example `purple-tiger-42`) is the only credential. A Cloudflare Worker stores the progress blob in KV or D1. No passwords, no email, no personal info. | Cloudflare Workers free tier |
+| **2. Optional sync** | A random sync code (four words and two digits, for example `plum-tiger-river-kite-42`) is the only credential. Pages Functions with D1 store a hash of the code and the progress code. No passwords, no email, no personal info. See §6a. | Cloudflare free tier |
 | **3. Teacher page** | The teacher views synced students' progress, built on tier 2. Student names live only on the teacher's device. | Same Worker |
 
 - The core game must work fully without tiers 2 and 3.
@@ -191,6 +191,28 @@ visit**, unless the site is added to the Home Screen. iPads are expected to be c
 3. Encourage optional sync (tier 2) and the progress code as backups.
 
 ---
+
+### 6a. Sync (tier 2; D167, D188–D191, D205–D209)
+
+Sync is optional. The app is complete without it, and nothing in it names a student.
+
+- **Code:** four words from a 512-word list and two digits (about 6 × 10^12 codes). The Save screen's QR
+  carries only `#sync=<code>`; the joiner pulls the newest progress from the server.
+- **Server:** Pages Functions at `/api/*` on the app's own origin, backed by one D1 database per environment
+  (`GET|PUT /api/sync`, `POST /api/sync/batch`, `GET /api/health`). PUT is compare-and-set on the record
+  version; a conflict returns the current record, and the client merges and retries.
+- **Stored:** an HMAC-SHA256 of the code (keyed by a Terraform-generated pepper that is never rotated), the
+  canonical progress code (at most 3,600 characters), its version and a timestamp. Records not written for
+  400 days are deleted by a scheduled job.
+- **Guessing:** the code travels in a header, never in a URL. Miss budgets per client and per IPv6 /48 are
+  reserved before each lookup, and a create on a taken code reveals nothing. The edge rule allows 20
+  requests per 10 seconds per IP.
+- **Client:** merges per mode (medals are never lost, unlocks are OR'd, the earliest silver day is kept, and
+  the speed baseline comes from the side with more coded answers), so two devices settle on the same code.
+  Sync runs at start, session end, on return online and on request, never during a game. Failures back off
+  and honour Retry-After. A server date is trusted only if it is plausible and agrees with this device's clock
+  (or a second check agrees).
+- **Stop syncing** forgets the code on this device only; retention removes the record later.
 
 ## 7. Input
 
@@ -210,3 +232,38 @@ visit**, unless the site is added to the Home Screen. iPads are expected to be c
 Ages span early elementary to high school, so **kids choose from several visual themes** that use the
 same engine underneath: playful and young, clean and minimal for older kids, and a range of styles so
 every kid finds something they like. Six themes ship (D52), with contrast enforced by a unit test (D51).
+
+---
+
+## 9. Game menu
+
+With about fifteen games planned, one long list is hard for a child to read (#103). The owner's decision
+(2026-11-30, D192):
+
+- **One screen, one tap.** Every game is visible in five labelled categories, drawn as scenery, with icons
+  on the signs. One tap starts a game; there is no start panel.
+- **"Almost yours"** lists real next unlocks from the existing rules. **Suggested** games (one review, one new)
+  are an outline only. Suggestions earn nothing (D12, D14).
+- **One clef switch** (Treble / Bass / Both) for every clef-based game, replacing the per-game choice. Both
+  is the default and starts gently: one clef until five silver notes, then both (D193, D195).
+- **Locked games stay visible** with a kind reason, and nothing is locked just to create a goal (D133 rules).
+
+*Status:* built behind `?menu=new` (D194). The old menu stays the default until the owner has tried the new
+one on an iPad (#146).
+
+## 10. Teacher page
+
+`teacher.html` is for the teacher's own device. It is not linked from the app, it is `noindex`, and it can
+only read: it sends GET and batch POST requests and cannot change a student's progress (D207).
+
+- **Roster.** The teacher adds each student by name and sync code. Names stay on this device and never appear
+  in a URL, title or history. A backup export and import are all-or-nothing, merge by code and always ask
+  first. "Remove everyone and forget this device" is one button, and the page reminds shared-computer users
+  to use it.
+- **Overview.** Students show when they last practised and whether anything is new since the teacher last
+  looked. Nothing is new until the teacher has seen a student once. Sorting is by name or by longest since
+  practice, never by score (D13).
+- **Detail and lesson summary.** Per student and per mode: medals, a short "Worth a look" list (open items
+  answered at least ten times, never silver, learner estimate below 1.0, D208) and a print layout. No
+  percentages, because answer counts are capped in codes.
+- **Times.** If the server's date cannot be trusted, dates show "Unknown" rather than a guess (D205).
