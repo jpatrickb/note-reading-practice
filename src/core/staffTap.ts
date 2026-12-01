@@ -96,3 +96,29 @@ export function shiftedHeads(positions: readonly number[]): boolean[] {
 export function spokenPosition(pos: number): string {
   return describePosition(pos).replace(/^(the|a) /, '');
 }
+
+/** Where an open position's faint head is drawn, in the same units as the tap (viewBox units or screen px). */
+export interface GhostSpot {
+  pos: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * Compose's "pick" staff (#134): the open ghosts sit in their own columns, so a tap is matched to the
+ * ghost nearest in 2D, not to the row at its height (rows can be 6px apart on a phone). Only a ghost within
+ * `radius` of the tap counts; the caller falls back to the row at the tap's height otherwise (so "tap anywhere
+ * along a line or space" and the hint for a locked position still work). A tie goes to the lower position.
+ */
+export function nearestGhost(x: number, y: number, spots: readonly GhostSpot[], radius: number): GhostSpot | null {
+  let best: GhostSpot | null = null;
+  let bestD = radius * radius;
+  for (const s of spots) {
+    const d = (s.x - x) ** 2 + (s.y - y) ** 2;
+    if (d < bestD || (d === bestD && best !== null && s.pos < best.pos)) {
+      best = s;
+      bestD = d;
+    }
+  }
+  return best;
+}

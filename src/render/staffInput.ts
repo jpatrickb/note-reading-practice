@@ -7,7 +7,7 @@
 // or Space commits, Esc cancels. No sound here; modes play sounds from onAnswer.
 
 import { type Clef, type Note, ledgerLines, noteAtPosition, noteId, staffPosition } from '../core/music';
-import { place, shiftedHeads, snapPosition, spokenPosition, stepPosition, toViewBox } from '../core/staffTap';
+import { type GhostSpot, nearestGhost, place, shiftedHeads, snapPosition, spokenPosition, stepPosition, toViewBox } from '../core/staffTap';
 import { GLYPHS } from './glyphs';
 import { ACCIDENTAL_GLYPH, STAFF_GEOMETRY as G, el, glyph, yOf } from './geometry';
 import '../ui/staffInput.css';
@@ -58,6 +58,11 @@ const GHOST_PAD = 14;
 const REVEAL_X = NOTE_X + HEAD_W * 2.4;
 /** Pointer slack (CSS px) outside the staff before a slide counts as "slid off" (cancel). */
 const SLIDE_OFF_SLACK = 36;
+/**
+ * Pick mode: a tap picks the open ghost nearest in 2D if one is within this many CSS px (a 44px-wide target
+ * for each ghost, as far as its neighbours allow); otherwise the row at the tap's height, as before.
+ */
+export const GHOST_CAPTURE_PX = 22;
 /** Smallest height of one position band on screen (CSS px); the staff never renders smaller. */
 const MIN_BAND_PX = 16;
 
@@ -93,6 +98,8 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
   // Pick mode lays the open positions out left to right (one column each), widening the drawing when many are open.
   const openPos = opts.pick ? Array.from({ length: high - low + 1 }, (_, i) => low + i).filter((p) => opts.pick!.isOpen(p)) : [];
   const W = Math.max(G.width, CLEF_END + 2 * GHOST_PAD + openPos.length * GHOST_STEP);
+  /** Pick mode: where each open ghost is drawn (viewBox units). */
+  const spots: GhostSpot[] = openPos.map((p, i) => ({ pos: p, x: CLEF_END + GHOST_PAD + GHOST_STEP * i + GHOST_STEP / 2, y: yOf(p) }));
   const vb = { x: 0, y: top, width: W, height: bottom - top };
 
   // The slider has presentational children for assistive tech, so the live region is its sibling.
@@ -194,7 +201,7 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     if (opts.pick) {
       // Faint hollow heads on every OPEN position say "tap here"; a locked position draws nothing (its tap gives a hint).
       openPos.forEach((p, i) => {
-        const x = CLEF_END + GHOST_PAD + GHOST_STEP * i + GHOST_STEP / 2;
+        const x = spots[i]!.x;
         const g = el('g', { class: `staff-input__open${i === 0 ? ' staff-input__open--first' : ''}`, 'data-pos': p });
         for (const l of ledgerLines(p)) g.append(el('line', { x1: x - GHOST_W / 2 - 3, x2: x + GHOST_W / 2 + 3, y1: yOf(l), y2: yOf(l), class: 'staff__ledger' }));
         g.append(el('path', { d: GLYPHS.noteheadWhole.path, transform: `translate(${x - GHOST_W / 2} ${yOf(p)}) scale(${G.glyphScale * GHOST_SCALE} ${-G.glyphScale * GHOST_SCALE})`, class: 'staff-input__open-head' }));
@@ -268,7 +275,12 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     }
     highlight.setAttribute('y', String(yOf(pos) - G.space / 4));
     highlight.setAttribute('visibility', 'visible');
-    ghostLayer.append(head(NOTE_X, pos, 'staff-input__ghost'));
+    const spot = opts.pick ? spots.find((s) => s.pos === pos) : undefined;
+    if (spot) {
+      // Pick mode: light up the very ghost that will be chosen (a ring and a solid head, in its own column).
+      ghostLayer.append(el('circle', { cx: spot.x, cy: spot.y, r: GHOST_W * 0.95, class: 'staff-input__pick-ring' }));
+      ghostLayer.append(el('path', { d: GLYPHS.noteheadWhole.path, transform: `translate(${spot.x - GHOST_W / 2} ${spot.y}) scale(${G.glyphScale * GHOST_SCALE} ${-G.glyphScale * GHOST_SCALE})`, class: 'staff-input__ghost' }));
+    } else if (!opts.pick) ghostLayer.append(head(NOTE_X, pos, 'staff-input__ghost'));
     // Pips at both gutters: a finger can cover the middle ghost but not both edges.
     for (const x of [GUTTER_X, W - GUTTER_X]) {
       ghostLayer.append(el('circle', { cx: x, cy: yOf(pos), r: PIP_R, class: 'staff-input__pip' }));
@@ -316,8 +328,14 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
       e.clientY < box.top - SLIDE_OFF_SLACK ||
       e.clientY > box.top + box.height + SLIDE_OFF_SLACK;
     if (off) return setGhost(null);
-    const { y } = toViewBox(e.clientX, e.clientY, svg.getBoundingClientRect(), vb);
-    setGhost(snapPosition(y, low, high, G));
+    const rect = svg.getBoundingClientRect();
+    const pt = toViewBox(e.clientX, e.clientY, rect, vb);
+    if (opts.pick) {
+      const scale = rect.width && rect.height ? Math.min(rect.width / vb.width, rect.height / vb.height) : 1;
+      const near = nearestGhost(pt.x, pt.y, spots, GHOST_CAPTURE_PX / scale);
+      if (near) return setGhost(near.pos);
+    }
+    setGhost(snapPosition(pt.y, low, high, G));
   }
 
   function endPointer() {
