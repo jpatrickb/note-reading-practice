@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { expectMenu, openGame, openTool } from './support/menu';
 
 // Letter Math: musical-alphabet questions answered on the same A–G pad as Name It.
 
@@ -55,8 +56,7 @@ async function steadyReactionTime(page: Page) {
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Letter Math/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'letters');
   await skipPlacement(page);
 }
 
@@ -68,17 +68,6 @@ async function playPerfectSession(page: Page) {
   }
   await expect(page.getByTestId('score')).toHaveText('20 of 20 right', { timeout: 5000 });
 }
-
-test('the home screen offers Letter Math and remembers the choice', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('radio', { name: /^Name It/ })).toHaveAttribute('aria-checked', 'true');
-  await page.getByRole('radio', { name: /Letter Math/ }).click();
-  await expect(page.getByRole('button', { name: 'Treble', exact: true })).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole('radio', { name: /Letter Math/ })).toHaveAttribute('aria-checked', 'true');
-  await page.getByRole('radio', { name: /^Name It/ }).click();
-  await expect(page.getByRole('button', { name: 'Treble', exact: true })).toBeVisible();
-});
 
 test('asks an alphabet question with no staff, and a right answer moves on by itself', async ({ page }) => {
   await start(page);
@@ -176,7 +165,7 @@ test('a perfect session earns silver, shows the Letter Math grid, and persists',
   await expect(page.getByTestId('weekly-goal')).toContainText('1 of 4 days');
 
   await page.reload();
-  await page.getByRole('button', { name: /My progress/ }).click();
+  await openTool(page, /My progress/);
   const map = page.getByTestId('letter-map');
   await expect(map).toContainText('Next letter up');
   expect(await map.locator('.lm-cell[data-level="silver"]').count()).toBeGreaterThan(0);
@@ -189,7 +178,7 @@ test('Letter Math progress moves to another device in the progress code', async 
   await start(page);
   await playPerfectSession(page);
   await page.goto('/');
-  await page.getByRole('button', { name: /Save/ }).click();
+  await openTool(page, /Save/);
   const code = await page.getByTestId('progress-code').inputValue();
   const silver = await page.evaluate(() => JSON.parse(localStorage.getItem('nrp:v1:state:letters')!)).then(
     (s: { items: Record<string, { best: number }> }) => Object.values(s.items).filter((i) => i.best === 1).length,
@@ -201,7 +190,7 @@ test('Letter Math progress moves to another device in the progress code', async 
   await page2.goto(`${baseURL}/#import=${code}`);
   await expect(page2.getByText(`Letter Math: 🥇 0 gold and 🥈 ${silver} silver`)).toBeVisible();
   await page2.getByTestId('confirm-import').click();
-  await page2.getByRole('button', { name: /My progress/ }).click();
+  await openTool(page2, /My progress/);
   await expect(page2.locator('[data-testid=letter-map] .lm-cell[data-level="silver"]')).toHaveCount(silver);
   await other.close();
 });
@@ -222,7 +211,7 @@ test('quitting Letter Math returns home', async ({ page }) => {
   await start(page);
   await nextQuestion(page);
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+  await expectMenu(page);
 });
 
 test('Letter Math touch targets are at least 44px', async ({ page }) => {

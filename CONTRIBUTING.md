@@ -65,6 +65,10 @@ The user experience is the product, so we test both the logic and the experience
   and encoding. These must be deterministic (inject the clock and the random source).
 - **End-to-end tests (Playwright):** real user flows in **Chromium and WebKit** (WebKit stands in for
   iPad Safari), including an iPad-sized viewport with touch.
+  E2E specs use the home menu children use: `e2e/support/menu.ts` has `openGame(page, id, clef?)` (tap a game's tile,
+  optionally after choosing Treble / Bass / Both), `openTool(page, /Save/)` (the tools fold behind the Menu button
+  below 1100px, which includes an iPad in landscape) and `expectMenu(page)`. The old menu is kept for now behind
+  `?menu=old` and has its own small spec (`e2e/menu-old.spec.ts`).
 - Every feature or fix PR includes tests. Bugs get a test that reproduces them first.
 - **Coverage:** enforced thresholds in CI (see `vitest.config.ts`). The engine and core logic are held
   to a higher bar than UI glue.
@@ -78,7 +82,7 @@ npm run check       # typecheck + lint
 
 ## Adding a game mode
 
-A mode is its own files plus single-line registrations. The app (home chooser, play start, toasts,
+A mode is its own files plus single-line registrations. The app (home menu, play start, toasts,
 summary, My progress, save/load, debug) never names a mode, so nothing else changes.
 
 1. **Core** (`src/core/<mode>.ts`): an `ItemSet` plus `createEngine` (see `letters.ts`). `set.id` must
@@ -88,9 +92,9 @@ summary, My progress, save/load, debug) never names a mode, so nothing else chan
 2. **Guardrails**: add one `CASES` line in `tests/guardrails.test.ts` (it fails until you do).
 3. **UI** (`src/ui/<mode>.ts`): `export const myMode = defineMode<AnswerType>({ id, title, icon,
    blurb, group, core: coreMode('<id>'), words, createPlay, renderMap })`.
-   - `blurb`: 8 words at most; `group`: one of the home headings in `MODE_GROUPS` (`src/ui/mode.ts`).
+   - `blurb`: 8 words at most; `group`: one of the home menu's labelled rows in `MODE_GROUPS` (`src/ui/mode.ts`; its tile also needs an icon in `src/ui/menuArt.ts`).
    - `createPlay(host, env)` builds a `PlayShell` (prompt, input, feedback); `env.synth` is the synth.
-   - `lanes: 'clefs'` shows the clef picker; `availability(profile)` locks the mode with a friendly
+   - `lanes: 'clefs'` makes the game follow the menu's one Treble / Bass / Both switch; `availability(profile)` locks the mode with a friendly
      reason (it is shown, never hidden); `session` adds a misconception detector: `{ engine, diagnose, lessons }`, where `diagnose(state, now)`
      returns a lesson id (or null) and `lessons` is your own table `{ [id]: { title, body } }`. Keep a mode's
      lessons in its own file; `diagnose.ts` and its `LESSONS` table are Name It's only (see
@@ -98,7 +102,7 @@ summary, My progress, save/load, debug) never names a mode, so nothing else chan
    - `icon` is a built-in `IconName` or a function returning your own inline SVG.
 4. **Register**: one import and one entry in `MODES` (`src/ui/modes.ts`).
 5. **Check**: `tests/mode-registry.test.ts` covers every registered mode (blurb length, hooks, labels,
-   maps, tags, ids). Add the mode's own unit and e2e tests; run `npm run check` and `npm test`.
+   maps, tags, ids). Add the mode's own unit and e2e tests (start it with `openGame(page, '<id>')` from `e2e/support/menu.ts`, which taps its tile on the home menu); run `npm run check` and `npm test`.
 
 Kids choose **what** to practice, never difficulty; rewards are for new mastery only (decisions D12,
 D14). The shared engine and play shell already enforce this, so a mode must not add its own scoring.

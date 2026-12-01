@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
+import { openGame } from './support/menu';
 
 // Compose taps pick the nearest open ghost (#134). The mis-tap rate is measured with simulated finger error
 // (a Gaussian, sigma 8 CSS px, around the ghost the child means) on the real staff at three widths and three
@@ -95,7 +96,7 @@ for (const size of SIZES) {
       await page.setViewportSize({ width: size.width, height: size.height });
       await seed(page, ALL.slice(0, open));
       await page.goto('/');
-      await page.getByRole('button', { name: /Compose/ }).click();
+      await openGame(page, 'compose');
       await expect(page.locator('.staff-input__open').first()).toBeVisible();
       for (const sigma of SIGMAS) {
         // Every page of ghosts is measured, with several seeds, pooled (each page weighs the same).
@@ -131,7 +132,7 @@ test('a real press shows the ghost it will choose; releasing places it, sliding 
   await page.setViewportSize({ width: 390, height: 844 });
   await seed(page, ALL);
   await page.goto('/');
-  await page.getByRole('button', { name: /Compose/ }).click();
+  await openGame(page, 'compose');
   const heads = page.locator('.staff-input__open .staff-input__open-head');
   const target = (await heads.nth(2).boundingBox())!;
   const row = Number(await page.locator('.staff-input__open').nth(2).getAttribute('data-pos'));
@@ -170,7 +171,7 @@ test('resizing or rotating re-pages the input staff, and a disabled page button 
   await page.setViewportSize({ width: 1180, height: 820 });
   await seed(page, ALL);
   await page.goto('/');
-  await page.getByRole('button', { name: /Compose/ }).click();
+  await openGame(page, 'compose');
   await expect(page.locator('.staff-input__open')).toHaveCount(9);
   await expect(page.locator('.staff-input__pager-label')).toHaveText('Notes 1 of 2');
   // A narrower window (a tablet rotated to portrait) means a finger: 6 at a time.

@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { openGame, openTool } from './support/menu';
 
 // Illustrated worlds + game feel, and the learning-science guardrails that keep them in check:
 // calm mode, reduced motion, reward size following real progress, wrong < right, and nothing moving
@@ -18,7 +19,7 @@ const shift = (l: string, n: number) => LETTERS[(((LETTERS.indexOf(l) + n) % 7) 
 async function seed(page: Page, settings: Record<string, unknown>) {
   await page.addInitScript((s) => {
     if (!sessionStorage.getItem('seeded')) {
-      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true, ...s }));
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], lanes: { name: ['treble'] }, muted: true, ...s }));
       sessionStorage.setItem('seeded', '1');
     }
   }, settings);
@@ -125,9 +126,9 @@ test('every theme has its own illustrated world and mascot', async ({ page }) =>
     await page.reload();
     await expect(page.locator('.world')).toHaveAttribute('data-world', theme);
     await expect(page.locator('.world__ground')).toBeVisible();
-    await expect(page.locator(`.hero .mascot--${theme}`)).toBeVisible();
+    await expect(page.locator(`.nm .mascot--${theme}`)).toBeVisible();
     // Chrome buttons use the SVG icon set, not emoji.
-    await expect(page.locator('.topbar .icon-btn svg.icon')).toHaveCount(1);
+    await expect(page.locator('.nm-top .icon-btn svg.icon')).toHaveCount(1);
   }
 });
 
@@ -147,7 +148,7 @@ test('calm mode: the toggle persists and turns ambient motion and effects off', 
   await expect(page.locator('html')).toHaveAttribute('data-calm', 'false');
   expect(await runningIn(page, '.world')).toBeGreaterThan(0);
 
-  await page.getByRole('button', { name: /Theme/ }).click();
+  await openTool(page, /Theme/);
   const toggle = page.getByRole('switch', { name: 'Calm mode' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   if (hasTouch) await toggle.tap();
@@ -157,13 +158,13 @@ test('calm mode: the toggle persists and turns ambient motion and effects off', 
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-calm', 'true');
-  await page.getByRole('button', { name: /Theme/ }).click();
+  await openTool(page, /Theme/);
   await expect(page.getByRole('switch', { name: 'Calm mode' })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Done' }).click();
   expect(await runningIn(page, '.world')).toBe(0);
   expect(await runningIn(page, '.mascot')).toBe(0);
 
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   const l = await nextNote(page);
   await page.locator(`[data-answer="${l}"]`).click();
@@ -180,12 +181,12 @@ test('the OS reduced-motion setting turns calm mode on', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-calm', 'true');
   expect(await runningIn(page, '.world')).toBe(0);
-  await page.getByRole('button', { name: /Theme/ }).click();
+  await openTool(page, /Theme/);
   const toggle = page.getByRole('switch', { name: 'Calm mode' });
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expect(toggle).toBeDisabled();
   await page.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   const l = await nextNote(page);
   await page.locator(`[data-answer="${l}"]`).click();
@@ -198,7 +199,7 @@ test('a wrong answer gets a smaller, gentler reaction than a correct one', async
   await snapshotReactions(page);
   await seed(page, { theme: 'candy' });
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
 
   let l = await nextNote(page);
@@ -243,7 +244,7 @@ test('new silver mastery gets the big celebration: confetti, a flying key and a 
   test.setTimeout(budget(90_000));
   await seed(page, { theme: 'space' });
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   await expect(page.getByTestId('trophy')).toContainText('0');
   let correct = 0;
@@ -271,7 +272,7 @@ test('nothing moves over or behind the staff while a question is up (every theme
     await page.goto('/');
     await page.evaluate((t) => localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true, theme: t })), theme);
     await page.reload();
-    await page.getByRole('button', { name: /Start/ }).click();
+    await openGame(page, 'name');
     await skipPlacement(page);
     const l = await nextNote(page);
     // The world's own 0.4s opacity fade into play mode is a running transition on `div.world`
@@ -290,7 +291,7 @@ test('the summary celebrates, and the journey reaches its goal', async ({ page }
   test.setTimeout(budget(90_000));
   await seed(page, { theme: 'forest' });
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   for (let i = 0; i < 20; i++) {
     const l = await nextNote(page);
@@ -306,7 +307,7 @@ test('the summary celebrates, and the journey reaches its goal', async ({ page }
 test('the "new note" badge never covers the staff', async ({ page }) => {
   await seed(page, { theme: 'sunny' });
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   await nextNote(page);
   const badge = await page.locator('.banner .badge').boundingBox();

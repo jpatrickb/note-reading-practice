@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { expectMenu, openGame, openTool } from './support/menu';
 
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 const shift = (l: string, n: number) => LETTERS[(((LETTERS.indexOf(l) + n) % 7) + 7) % 7]!;
@@ -18,8 +19,7 @@ async function tap(page: Page, answer: string) {
 
 async function start(page: Page, clef: 'Treble' | 'Bass' | 'Both' = 'Treble') {
   await page.goto('/');
-  await page.getByRole('button', { name: clef, exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name', clef);
   await skipPlacement(page);
 }
 
@@ -69,7 +69,7 @@ test('a perfect session ends on the summary, earns silver, and persists', async 
   await expect(page.getByTestId('weekly-goal')).toContainText('1 of 4 days');
 
   await page.reload();
-  await page.getByRole('button', { name: /My progress/ }).click();
+  await openTool(page, /My progress/);
   expect(await page.locator('.key[data-level="silver"]').count()).toBeGreaterThan(0);
 });
 
@@ -123,14 +123,14 @@ test('reading bass clef like treble triggers a mini-lesson', async ({ page }) =>
 test('the quit button returns home', async ({ page }) => {
   await start(page);
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+  await expectMenu(page);
 });
 
 test('progress moves to another device with a progress code link', async ({ page, browser, baseURL }) => {
   await start(page);
   await playPerfectSession(page);
   await page.goto('/');
-  await page.getByRole('button', { name: /Save/ }).click();
+  await openTool(page, /Save/);
   await expect(page.locator('.qr svg')).toBeVisible();
   const code = await page.getByTestId('progress-code').inputValue();
   const silver = await page.evaluate(() => JSON.parse(localStorage.getItem('nrp:v1:state')!)).then(
@@ -142,14 +142,14 @@ test('progress moves to another device with a progress code link', async ({ page
   await page2.goto(`${baseURL}/#import=${code}`);
   await expect(page2.getByText(`🥈 ${silver} silver`)).toBeVisible();
   await page2.getByTestId('confirm-import').click();
-  await page2.getByRole('button', { name: /My progress/ }).click();
+  await openTool(page2, /My progress/);
   await expect(page2.locator('.key[data-level="silver"]')).toHaveCount(silver);
   await other.close();
 });
 
 test('a bad progress code shows a friendly error', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /Save/ }).click();
+  await openTool(page, /Save/);
   await page.getByLabel('Progress code to load').fill('AQAMUS0AAAEa4AcAAAEVKQ');
   await page.getByRole('button', { name: 'Load…' }).click();
   await expect(page.getByTestId('import-error')).toBeVisible();
@@ -184,7 +184,7 @@ test('the mastery map shows 17 keys per clef, locked ones dashed', async ({ page
   const { letter } = await nextNote(page);
   await tap(page, letter);
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await page.getByRole('button', { name: /My progress/ }).click();
+  await openTool(page, /My progress/);
   const keys = page.locator('svg.keys');
   await expect(keys).toHaveCount(2);
   for (const svg of await keys.all()) {

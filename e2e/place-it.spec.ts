@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { openGame } from './support/menu';
 
 // Place It: "Put a G on the staff". Tap a line or space; the answer is a position.
 
@@ -16,9 +17,7 @@ function positionOf(id: string): number {
 
 async function start(page: Page, clef: 'Treble' | 'Bass' | 'Both' = 'Both') {
   await page.goto('/');
-  await page.locator('.mode-card[data-mode="place"]').click();
-  await page.getByRole('button', { name: clef, exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'place', clef);
   await skipPlacement(page);
 }
 
@@ -33,13 +32,10 @@ async function tapPos(page: Page, pos: number) {
   await page.locator(`.staff-input:not([hidden]) .staff-input__hit[data-pos="${pos}"]`).click();
 }
 
-test('Place It is on the home screen under Read notes, with the clef picker', async ({ page }) => {
+test('Place It is on the home screen under Read notes, and the clef switch is there for it', async ({ page }) => {
   await page.goto('/');
-  const card = page.locator('.mode-card[data-mode="place"]');
-  await expect(card).toContainText('Place It');
-  await card.click();
-  await expect(card).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByRole('group', { name: 'Clef' })).toBeVisible();
+  await expect(page.locator('.nm-row[data-group="read"]').locator('[data-game="place"]')).toContainText('Place It');
+  await expect(page.getByRole('group', { name: 'Clef for reading games' })).toBeVisible();
 });
 
 test('asks for a letter without giving away the answer, then a right tap moves on', async ({ page }) => {

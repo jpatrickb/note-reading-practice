@@ -1,6 +1,8 @@
-// The hidden switch for the new home menu (#136): `?menu=new` turns it on, `?menu=old` turns it off.
-// The choice is remembered on the device under its own key (not in Settings, so it never travels with
-// a progress code or a sync), which also keeps it alive in the home-screen app. Default: off.
+// The switch for the home menu (#136, #146): the new menu is the default. `?menu=old` brings the old one
+// back (a safety net for this release; it can be removed after v0.1.0) and `?menu=new` returns. The choice
+// is remembered on the device under its own key (not in Settings, so it never travels with a progress code
+// or a sync), which also keeps it alive in the home-screen app. Only a stored 'old' keeps the old menu:
+// nothing stored, 'new', or unreadable storage all get the new one.
 
 import type { KeyValueStore } from './storage';
 
@@ -12,12 +14,12 @@ export function menuFromQuery(search: string): 'new' | 'old' | null {
   return v === 'new' || v === 'old' ? v : null;
 }
 
-/** Is the new menu remembered as on? Unreadable or unknown storage means off. */
+/** Is the new menu on? Yes, unless the old one was asked for and remembered. Unreadable storage means the new one. */
 export function loadMenuOn(store: KeyValueStore): boolean {
   try {
-    return store.getItem(MENU_KEY) === 'new';
+    return store.getItem(MENU_KEY) !== 'old';
   } catch {
-    return false;
+    return true;
   }
 }
 
