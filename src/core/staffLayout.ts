@@ -15,6 +15,8 @@ export const eventBeats = (value: NoteValue, dotted?: boolean) => VALUE_BEATS[va
 export const flagCount = (v: NoteValue): 0 | 1 | 2 => (v === 'eighth' ? 1 : v === 'sixteenth' ? 2 : 0);
 
 export const STEM_WIDTH = 2.2;
+/** How far a ledger line runs past the head on each side (viewBox units). */
+export const LEDGER_OVERHANG = 8;
 /** Beam thickness and the distance between beam centres, in staff positions (half spaces). */
 export const BEAM_THICKNESS = 1;
 export const BEAM_STEP = 1.5;
@@ -246,6 +248,8 @@ export interface EventLayout {
   /** Extent from the event's left/right edge to x. */
   left: number;
   right: number;
+  /** True when a head needs ledger lines (they run `LEDGER_OVERHANG` past the head: see `place`). */
+  ledger: boolean;
 }
 
 export interface SequenceLayout {
@@ -285,6 +289,7 @@ function layoutRest(e: EventInput, m: LayoutMetrics): EventLayout {
     dotPositions: e.dotted ? [REST_DOT_POS] : [],
     left: half,
     right: dotX === null ? half : dotX + (m.dotWidth ?? 0),
+    ledger: false,
   };
 }
 
@@ -338,8 +343,8 @@ function layoutEvent(e: EventInput, m: LayoutMetrics, forced: StemDir | undefine
     right = dotX + (m.dotWidth ?? 0);
     dotPositions = [...new Set(sorted.map((p) => (p % 2 === 0 ? p + 1 : p)))];
   }
-  // An up-stem flag hangs out to the right of the stem.
-  if (flags > 0 && stem === 'up' && m.flagWidth) right = Math.max(right, hw / 2 - STEM_WIDTH + m.flagWidth(flags as 1 | 2) * 0.85);
+  // A flag hangs out to the right of its stem (the stem's left edge plus the flag glyph's width).
+  if (flags > 0 && stem && m.flagWidth) right = Math.max(right, (stem === 'up' ? hw / 2 - STEM_WIDTH : -hw / 2) + m.flagWidth(flags as 1 | 2));
   return {
     x: 0,
     value: e.value,
@@ -355,6 +360,7 @@ function layoutEvent(e: EventInput, m: LayoutMetrics, forced: StemDir | undefine
     dotPositions,
     left: -Math.min(leftEdge, accLeft),
     right,
+    ledger: hasLedger,
   };
 }
 
@@ -454,9 +460,12 @@ export function layoutSequence(events: readonly EventInput[], bars: readonly num
       const next = laid[i + 1];
       if (!next) return;
       const bar = barSet.has(i);
+      // Ledger lines run past the heads: keep neighbours' lines a hair apart even when spacing is squeezed.
+      const ledgers = (e.ledger ? LEDGER_OVERHANG : 0) + (next.ledger ? LEDGER_OVERHANG : 0);
       const clear = e.right + next.left + padFor(e.value, m.minPad) + (bar ? m.barPad : 0);
+      const floor = ledgers ? e.right + next.left + ledgers + 2 : 0;
       const nominal = (events[i]!.dotted ? NOMINAL_DOTTED : NOMINAL)[e.value];
-      const advance = Math.max(clear, nominal * m.quarterGap * spread);
+      const advance = Math.max(clear, floor, nominal * m.quarterGap * spread);
       if (bar) barXs.push(x + e.right + (advance - e.right - next.left) / 2);
       x += advance;
     });

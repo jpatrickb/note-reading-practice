@@ -120,11 +120,14 @@ export interface Laid {
 }
 
 /**
- * Largest piece lengths first (4, 2, 1.5, 1, 0.5): whole, half, dotted quarter, quarter and eighth notes. The dotted
- * quarter only turns up after an eighth (a note can then have 1.5 beats left in the bar), so tunes without
- * eighths split exactly as before.
+ * Largest piece lengths first: whole, dotted half, half, dotted quarter, quarter, eighth. A dotted half is used
+ * where it starts on beat 1 or 2 of a 4/4 bar (or fills a 3/4 bar), a dotted quarter where it starts on a beat;
+ * so three beats are never written as a half tied to a quarter.
  */
-const PIECE_SIZES = [4, 2, 1.5, 1, 0.5];
+const PIECE_SIZES = [4, 3, 2, 1.5, 1, 0.5];
+const onBeat = (pos: number) => Math.abs(pos - Math.round(pos)) < 1e-9;
+/** Whether a piece of `size` beats may start `pos` beats into the bar. */
+const startsWell = (size: number, pos: number) => (size === 3 ? pos < 1 + 1e-9 && onBeat(pos) : size === 1.5 ? onBeat(pos) : true);
 
 /** Split `beats` into legal pieces that fit `room` beats left in the bar, then whole bars after that. */
 function splitFlow(beats: number, at: number, bar: number): number[] {
@@ -133,7 +136,7 @@ function splitFlow(beats: number, at: number, bar: number): number[] {
   let pos = at;
   while (left > 1e-9) {
     const room = bar - pos;
-    const size = PIECE_SIZES.find((s) => s <= left + 1e-9 && s <= room + 1e-9)!;
+    const size = PIECE_SIZES.find((s) => s <= left + 1e-9 && s <= room + 1e-9 && startsWell(s, pos))!;
     out.push(size);
     left -= size;
     pos += size;

@@ -211,17 +211,41 @@ describe('eighth notes (#128)', () => {
     expect(bars).toEqual([3]);
     expect(validateTune(toTune(c)!)).toEqual([]);
   });
-  it('a note crossing the bar line splits into tied pieces, a dotted quarter when 1.5 beats are left', () => {
+  it('a note crossing the bar line splits into tied pieces; a dotted quarter only where it starts on a beat', () => {
+    // E4 eighth ends at beat 2.5; a half note there has 1.5 beats left, but 2.5 is off the beat: quarter + eighth
     const c = build(['C4', 1], ['D4', 1], ['E4', 0.5], ['G4', 2]);
-    const { pieces } = layout(c);
-    expect(pieces.map((p) => [p.beats, !!p.tie])).toEqual([[1, false], [1, false], [0.5, false], [1.5, true], [0.5, false]]);
-    const t = toTune(c)!;
-    expect(validateTune(t)).toEqual([]);
-    expect(t.notes.filter((n) => n.tie)).toHaveLength(1);
+    expect(layout(c).pieces.map((p) => [p.beats, !!p.tie])).toEqual([[1, false], [1, false], [0.5, false], [1, true], [0.5, true], [0.5, false]]);
+    // starting on beat 3 with an eighth after: a whole note has 2 beats left in the bar
+    const d = build(['C4', 1], ['D4', 1], ['E4', 1], ['G4', 0.5], ['C4', 0.5], ['D4', 2]);
+    expect(layout(d).pieces.map((p) => p.beats)).toEqual([1, 1, 1, 0.5, 0.5, 2]);
+    // a dotted quarter where 1.5 beats are left and the piece starts on a beat
+    const e = build(['C4', 1], ['D4', 1], ['E4', 4]);
+    expect(layout(e).pieces.map((p) => [p.beats, !!p.tie])).toEqual([[1, false], [1, false], [2, true], [2, false]]);
+    expect(validateTune(toTune(c)!)).toEqual([]);
   });
-  it('without eighths the splitting is unchanged', () => {
-    const c = build(['C4', 1], ['D4', 4]);
-    expect(layout(c).pieces.map((p) => p.beats)).toEqual([1, 2, 1, 1]);
+  it('three beats are a dotted half, never a half tied to a quarter', () => {
+    // whole note on beat 2 of 4/4: dotted half, then a quarter in the next bar
+    expect(layout(build(['C4', 1], ['D4', 4])).pieces.map((p) => [p.beats, !!p.tie])).toEqual([[1, false], [3, true], [1, false]]);
+    // whole note on beat 4: a quarter tied to a dotted half
+    const c = build(['C4', 2], ['D4', 1], ['E4', 4]);
+    expect(layout(c).pieces.map((p) => [p.beats, !!p.tie])).toEqual([[2, false], [1, false], [1, true], [3, false]]);
+    // a full 3/4 bar
+    const t = { ...build(['C4', 4]), meter: [3, 4] as [number, number] };
+    expect(layout(t).pieces.map((p) => [p.beats, !!p.tie])).toEqual([[3, true], [1, false]]);
+  });
+  it('the dotted half is also used for the trailing rest', () => {
+    expect(toTune(build(['C4', 1]))!.notes.slice(1)).toEqual([{ pitch: 'R', beats: 3 }]);
+  });
+  it('saved tunes written with a half tied to a quarter open as before and play the same', async () => {
+    const { parseTune, tuneEvents } = await import('../src/core/tune');
+    const old = parseTune('old', 'treble 4/4 84 C4q D4h~ D4q~ | D4q Rh.');
+    const comp = fromTune(old)!;
+    expect(comp.notes.map((n) => n.beats)).toEqual([1, 4]);
+    const again = toTune(comp)!;
+    const sounds = (t: typeof old) => tuneEvents(t, { accompaniment: false }).events.map((e) => [e.midi, e.beat, e.beats]);
+    expect(sounds(again)).toEqual(sounds(old));
+    // the re-saved text uses a dotted half where the old one tied a half to a quarter
+    expect(again.notes.map((n) => [n.pitch, n.beats])).toEqual([['C4', 1], ['D4', 3], ['D4', 1], ['R', 3]]);
   });
   it('the last bar is filled with rests, including an eighth rest', () => {
     const t = toTune(build(['C4', 1], ['D4', 1], ['E4', 1], ['G4', 0.5]))!;

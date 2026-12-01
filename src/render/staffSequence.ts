@@ -15,6 +15,7 @@ import {
   type SequenceLayout,
   BEAM_STEP,
   BEAM_THICKNESS,
+  LEDGER_OVERHANG,
   MIDDLE_LINE,
   STEM_WIDTH,
   layoutSequence,
@@ -80,7 +81,6 @@ const HEAD_GLYPH: Record<NoteValue, 'noteheadWhole' | 'noteheadHalf' | 'notehead
 };
 const REST_GLYPH = { whole: 'restWhole', half: 'restHalf', quarter: 'restQuarter', eighth: 'rest8th', sixteenth: 'rest16th' } as const;
 const FLAG_GLYPH = { 1: { up: 'flag8thUp', down: 'flag8thDown' }, 2: { up: 'flag16thUp', down: 'flag16thDown' } } as const;
-const LEDGER_OVERHANG = 8;
 /** A tie's gap from the head's centre line, and its thickness at the middle, in viewBox units. */
 const TIE_OFFSET = 0.6 * SP;
 const TIE_THICKNESS = 4;
