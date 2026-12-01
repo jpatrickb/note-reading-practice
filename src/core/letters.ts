@@ -197,6 +197,8 @@ export const LETTER_MATH = defineItemSet<LetterItem, string>({
   placeable: (i) => i.rung !== 'enh',
   // Items of a rung predict each other: ace a few and the rest of the rung opens (see PACING).
   skillOf: (i) => i.rung,
+  // Owner-tuned pacing (#25): no end-of-session revisit (#147 proposes one; the owner decides).
+  pacing: { revisitNearEnd: false },
 });
 
 export const LETTER_ITEMS = LETTER_MATH.items;
