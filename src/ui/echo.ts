@@ -23,7 +23,7 @@ const TAPPED_KEY_LEAD_BEATS = 1.2;
 const MIDDLE_C_MIDI = midi(parseNote('C4'));
 
 /** What the kid reads when the sound is off. */
-export const NEEDS_SOUND = 'Echo needs sound! Tap the speaker button at the top to turn it on.';
+export const NEEDS_SOUND = 'Echo needs sound! Tap the speaker button at the top to turn it on, or the X to go back.';
 
 /** The note events of a question's play plan (reference first, then the second note). */
 export function planEvents(item: EchoItem, lead = 0): NoteEvent[] {
