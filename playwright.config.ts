@@ -19,7 +19,7 @@ export default defineConfig({
     // to emulate the iPad viewport + touch in Chromium instead; CI always runs real WebKit.
     process.env.NO_WEBKIT
       ? { name: 'ipad-emulated', use: { ...devices['iPad (gen 7) landscape'], browserName: 'chromium' as const } }
-      : { name: 'ipad-webkit', use: { ...devices['iPad (gen 7) landscape'] } },
+      : { name: 'ipad-webkit', use: { ...devices['iPad (gen 7) landscape'] }, timeout: 75_000 }, // 2.5 x the 30 s default: CI's WebKit job runs ~2.5x slower, see e2e/support/budget.ts
   ],
   webServer: process.env.E2E_BASE_URL
     ? undefined

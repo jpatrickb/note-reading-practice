@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Both with a gentle start (#137): a new profile defaults to Both and begins with treble alone; the bass clef
 // joins once treble is getting solid, with a kind message; a kid who picks Bass or Treble gets exactly that.
@@ -24,7 +25,7 @@ async function answerNext(page: Page): Promise<string> {
 }
 
 test('a new profile defaults to Both and the first session is treble only', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: /Start/ }).click();

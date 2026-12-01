@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 // Echo: hear a reference note, then find the second note on the piano (relative pitch only).
 
@@ -36,7 +37,7 @@ test('the home screen offers Echo under Listen', async ({ page }) => {
 });
 
 test('a perfect session; the reference is named and glows before every answer', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   await start(page);
   for (let i = 0; i < 20; i++) {
     const id = await itemId(page);

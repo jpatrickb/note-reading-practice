@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { budget } from './support/budget';
 
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 const shift = (l: string, n: number) => LETTERS[(((LETTERS.indexOf(l) + n) % 7) + 7) % 7]!;
@@ -24,7 +25,7 @@ async function start(page: Page, clef: 'Treble' | 'Bass' | 'Both' = 'Treble') {
 
 /** A full session takes ~15–20 s by design (pauses after correct answers), so allow more time. */
 async function playPerfectSession(page: Page) {
-  test.setTimeout(90_000);
+  test.setTimeout(budget(90_000));
   for (let i = 0; i < 20; i++) {
     const { letter } = await nextNote(page);
     await tap(page, letter);
