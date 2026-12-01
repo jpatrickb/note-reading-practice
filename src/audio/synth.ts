@@ -4,6 +4,7 @@
 // Everything audible goes through `voiceAt`, which tracks live voices so stopAll() can silence them
 // and the polyphony cap can keep old iPads from stuttering. Timing math lives in ./sequence (pure).
 
+import { type Facts, FROZEN_EPS, diagnose, isActivating, rebuildAllowed } from './health';
 import { Sampler, freqToMidi } from './sampler';
 import { SilentSwitchKeepAlive } from './silentSwitch';
 import { type NoteEvent, type VoiceKind, dueNotes, midiToFreq, pickVoiceToSteal, scheduleSequence } from './sequence';
@@ -75,6 +76,23 @@ export interface SynthDeps {
   sampler?: Sampler | null;
   /** The master limiter (default on). Off only for measuring how much it does. */
   limiter?: boolean;
+  /** Rebuild a demonstrably broken context at a tap (default: on, except in automated browsers). */
+  repair?: boolean;
+  /** Is the page visible? Default: the document's visibility. */
+  isVisible?: () => boolean;
+}
+
+/** The sequence tick gives up this long (ms) after the written end if the audio clock never got there (a dead clock must not hang `done`). */
+const END_GRACE_MS = 5000;
+
+function defaultRepair(): boolean {
+  if (typeof window === 'undefined') return false;
+  if ((window as unknown as { __NR_AUDIO_REPAIR__?: boolean }).__NR_AUDIO_REPAIR__) return true; // lets an automated test switch it on
+  return !(typeof navigator !== 'undefined' && navigator.webdriver);
+}
+
+function defaultVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
 }
 
 function defaultContext(): AudioContext | null {
@@ -97,12 +115,37 @@ export class Synth {
   private audibleUntil = 0;
   /** Set only while stopAll(fadeMs) runs: the fade its kills use. */
   private fadeSec: number | undefined;
+  private readonly repair: boolean;
+  private readonly isVisible: () => boolean;
+  // Health bookkeeping for the current context (see ./health). Reset whenever a context is built.
+  private shownAt = -Infinity;
+  private changedAt = -Infinity;
+  private askedAt: number | null = null;
+  private pending = false;
+  private sample: { time: number; at: number } | null = null;
+  private streak = 0;
+  private lastRebuildAt = -Infinity;
+  private _rebuilds = 0;
 
   constructor(deps: SynthDeps = {}) {
+    this.repair = deps.repair ?? defaultRepair();
+    this.isVisible = deps.isVisible ?? defaultVisible;
     this.createContext = deps.createContext ?? defaultContext;
     this.keepAlive = deps.keepAlive ?? new SilentSwitchKeepAlive();
     this.sampler = deps.sampler === undefined ? new Sampler() : deps.sampler;
     this.useLimiter = deps.limiter ?? true;
+    // The idle release of the iPhone media channel must never cut in while something is sounding.
+    this.keepAlive.holdWhile?.(() => this.sounding());
+  }
+
+  /** How many times a broken context was replaced (for diagnostics and tests). */
+  get rebuilds(): number {
+    return this._rebuilds;
+  }
+
+  /** Is a sequence running or a voice still audible (wall clock, so a dead audio clock cannot make this true forever)? */
+  private sounding(): boolean {
+    return this.sequences.size > 0 || this.audibleUntil > performance.now();
   }
 
   get muted(): boolean {
@@ -143,18 +186,122 @@ export class Synth {
     return Math.max(0, this.audibleUntil - performance.now());
   }
 
-  unlock(): void {
-    if (!this.ctx) {
-      this.ctx = this.createContext();
-      if (!this.ctx) return;
-      this.master = this.ctx.createGain();
-      this.master.gain.value = 1;
-      this.master.connect(this.limiter(this.ctx));
-    }
-    void this.sampler?.load(this.ctx); // after the first gesture; notes use the synth until it is decoded
+  /**
+   * Call from a user gesture. `gesture` is the event type: only an activating one (pointerup, touchend,
+   * click) may rebuild a broken context, because only then does iOS allow a new context to start.
+   */
+  unlock(gesture?: string): void {
     this.unlocked = true;
+    // The media session first: setting it after the context exists is unproven (and not known to matter), before is harmless.
     if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iOS uses the media channel
-    this.wake();
+    const activating = isActivating(gesture);
+    if (this.ctx && this.repair && !this._muted && activating) this.repairIfBroken();
+    if (!this.ctx) this.build();
+    if (!this.ctx) return;
+    void this.sampler?.load(this.ctx); // after the first gesture; notes use the synth until it is decoded
+    this.wake(activating);
+  }
+
+  /** The page came back into view: a context needs time to settle, so nothing counts as stuck yet. */
+  pageShown(): void {
+    this.shownAt = performance.now();
+    this.sample = null;
+  }
+
+  /** Create the context and wire master gain and limiter. Leaves `ctx` null when the browser has no (or refuses) audio. */
+  private build(): void {
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = this.createContext();
+    } catch {
+      ctx = null;
+    }
+    this.ctx = ctx;
+    this.master = null;
+    this.askedAt = null;
+    this.pending = false;
+    this.sample = null;
+    this.changedAt = -Infinity;
+    if (!ctx) return;
+    this.master = ctx.createGain();
+    this.master.gain.value = 1;
+    this.master.connect(this.limiter(ctx));
+    try {
+      ctx.addEventListener?.('statechange', () => {
+        if (this.ctx !== ctx) return;
+        this.changedAt = performance.now();
+        this.sample = null;
+      });
+    } catch {
+      /* no events: the gesture checks still work */
+    }
+  }
+
+  /** At an activating gesture: replace the context if (and only if) it is demonstrably broken. Never throws. */
+  private repairIfBroken(): void {
+    try {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const now = performance.now();
+      const facts: Facts = {
+        state: ctx.state,
+        now,
+        visible: this.isVisible(),
+        shownAt: this.shownAt,
+        changedAt: this.changedAt,
+        askedAt: this.askedAt,
+        pending: this.pending,
+        time: ctx.currentTime,
+        sample: this.sample,
+      };
+      const verdict = diagnose(facts);
+      if (ctx.state === 'running') {
+        this.askedAt = null;
+        if (!this.sample || ctx.currentTime - this.sample.time >= FROZEN_EPS) {
+          if (this.sample) this.streak = 0; // the clock moved: this context is proven healthy
+          this.sample = { time: ctx.currentTime, at: now };
+        }
+      } else this.sample = null;
+      if (verdict === 'ok' || !rebuildAllowed(this.streak, this.lastRebuildAt, now)) return;
+      this.rebuild(now);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  /** Throw away the broken context and start a fresh one: silence and finish everything first, close the old (Safari allows few). */
+  private rebuild(now: number): void {
+    const old = this.ctx;
+    this.streak++;
+    this.lastRebuildAt = now;
+    this._rebuilds++;
+    this.silenceAll();
+    this.voices.clear();
+    this.audibleUntil = 0;
+    try {
+      this.master?.disconnect();
+    } catch {
+      /* already gone */
+    }
+    try {
+      void Promise.resolve(old?.close()).catch(() => {});
+    } catch {
+      /* already closed */
+    }
+    this.build();
+    this.sampler?.retryNow(); // decoded buffers are kept when they work on the new context; a half-finished load starts over
+  }
+
+  /** Stop every sequence (their `done` resolves) and kill every voice, whatever state the context is in. */
+  private silenceAll(): void {
+    for (const stop of [...this.sequences]) {
+      try {
+        stop();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    for (const v of [...this.voices]) this.killVoice(v);
   }
 
   /**
@@ -162,13 +309,19 @@ export class Synth {
    * a running context back to 'suspended' or 'interrupted' (backgrounding, a call), so every gesture retries.
    * Never plays anything. Safe to call often; a refused resume is retried at the next gesture.
    */
-  wake(): void {
+  wake(activating = false): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state === 'running') return;
+    // Only a resume asked inside an activating gesture is evidence; the first ask of a spell stays the reference.
+    if (activating && this.askedAt === null) this.askedAt = performance.now();
+    this.pending = true;
+    const settle = () => {
+      if (this.ctx === ctx) this.pending = false;
+    };
     try {
-      void Promise.resolve(ctx.resume()).catch(() => {});
+      Promise.resolve(ctx.resume()).then(settle, settle);
     } catch {
-      /* retried at the next gesture */
+      settle(); // retried at the next gesture
     }
   }
 
@@ -218,6 +371,7 @@ export class Synth {
     const mine = new Set<Voice>();
     let finish!: () => void;
     const done = new Promise<void>((r) => (finish = r));
+    const wallStart = performance.now();
 
     let stopped = false;
     const end = (silence: boolean) => {
@@ -252,7 +406,7 @@ export class Synth {
           console.error(e); // a throwing callback must not repeat every tick or stop the music
         }
       }
-      if (!stopped && now >= tl.total) end(false);
+      if (!stopped && (now >= tl.total || performance.now() - wallStart > (START_DELAY + tl.total) * 1000 + END_GRACE_MS)) end(false);
     };
 
     this.sequences.add(stop);
@@ -317,7 +471,11 @@ export class Synth {
 
   private killVoice(v: Voice): void {
     this.voices.delete(v);
-    v.kill(this.ctx?.currentTime ?? 0, this.fadeSec);
+    try {
+      v.kill(this.ctx?.currentTime ?? 0, this.fadeSec);
+    } catch {
+      /* a dead context: nothing left to silence */
+    }
   }
 
   /** Use the piano for these notes? Only when it is decoded for all of them. */

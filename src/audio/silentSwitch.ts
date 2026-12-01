@@ -82,6 +82,7 @@ export class SilentSwitchKeepAlive {
   /** Sound is allowed (unlocked and not muted). */
   private wanted = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private busy: () => boolean = () => false;
   private readonly make: () => AudioElementLike;
   private readonly isIPhone: () => boolean;
   private readonly isIOS: () => boolean;
@@ -100,6 +101,11 @@ export class SilentSwitchKeepAlive {
         else if (this.wanted) this.run();
       });
     }
+  }
+
+  /** While `fn` says something is sounding, the idle release never happens (the countdown just restarts). */
+  holdWhile(fn: () => boolean): void {
+    this.busy = fn;
   }
 
   /** Call inside a user gesture (a pointerdown) when sound is on. Safe to call repeatedly. */
@@ -129,6 +135,7 @@ export class SilentSwitchKeepAlive {
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
+      if (this.busy()) return this.armIdle();
       this.halt(); // `wanted` stays true: the next touch()/start() brings it back
     }, this.idleMs);
   }
