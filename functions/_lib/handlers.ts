@@ -30,7 +30,7 @@ import { type Client, clientId, codeKey, hasPepper } from './keys.ts';
 import { reserveCreate, reserveLookups, settleLookups } from './rateLimit.ts';
 import * as store from './store.ts';
 
-/** A progress code is at most 3,600 characters; with the JSON around it this is a generous cap on the body. */
+/** A progress code is at most MAX_PROGRESS_CHARS characters; with the JSON around it this is a generous cap on the body. */
 const MAX_PUT_BYTES = MAX_PROGRESS_CHARS + 512;
 /** 60 codes of at most 80 characters each, plus JSON. */
 const MAX_BATCH_BYTES = 8 * 1024;
