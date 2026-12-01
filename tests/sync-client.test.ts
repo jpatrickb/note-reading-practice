@@ -265,7 +265,7 @@ describe('syncRound', () => {
       [503, 'unavailable'],
       [400, 'failed'],
       [403, 'failed'],
-      [413, 'failed'],
+      [413, 'too_large'],
     ])('a %i is %s', async (status, kind) => {
       const server = fakeServer();
       server.failWith(status);
