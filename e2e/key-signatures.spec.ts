@@ -24,9 +24,9 @@ async function tapAnswer(page: Page, answer: string) {
 
 const itemId = async (page: Page) => (await page.getByTestId('ks-question').getAttribute('data-item'))!;
 
-async function start(page: Page) {
+async function start(page: Page, clef?: 'Treble' | 'Bass' | 'Both') {
   await page.goto('/');
-  await openGame(page, 'keysig');
+  await openGame(page, 'keysig', clef);
   await skipPlacement(page);
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
 }
@@ -39,9 +39,20 @@ test('name the key: a signature on the staff, the ♯/♭ pad is always there, t
   expect(id).toMatch(/^ks:(treble|bass):[A-G][b#]?$/);
   // The staff does not say the key before it is answered.
   await expect(page.locator('.staff--keysig text')).toHaveCount(0);
+  // A right answer moves on by itself after about a second, so on a slow device the name can already be gone when a
+  // locator looks: watch the staff for the name appearing instead of racing the next question.
+  await page.evaluate(() => {
+    const w = window as unknown as { __sawName: boolean; __sawRight: boolean };
+    w.__sawName = false;
+    w.__sawRight = false;
+    new MutationObserver(() => {
+      if (document.querySelector('.staff--keysig text')) w.__sawName = true;
+      if (document.querySelector('.pad__key--right')) w.__sawRight = true;
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  });
   await tapAnswer(page, id.split(':')[2]!);
-  await expect(page.locator('.pad__key--right').first()).toBeVisible();
-  await expect(page.locator('.staff--keysig text')).toHaveCount(1); // the key's name shows only now
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __sawRight: boolean }).__sawRight)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __sawName: boolean }).__sawName)).toBe(true); // the key's name shows only now
 });
 
 test('a wrong answer explains with the teaching rule, after the answer only', async ({ page }) => {
@@ -91,7 +102,7 @@ test('spell three notes in a key: the signature changes some of them', async ({ 
 });
 
 /** Open only these items (everything else stays locked), then start Key Signatures. */
-async function startWith(page: Page, ids: string[]) {
+async function startWith(page: Page, ids: string[], clef?: 'Treble' | 'Bass' | 'Both') {
   await page.addInitScript((open) => {
     const item = { unlocked: true, m: 0, s: 6, n: 0, c: 0, last: 0, rt: 0, best: 0, silverDay: -1 };
     const items: Record<string, unknown> = {};
@@ -102,11 +113,11 @@ async function startWith(page: Page, ids: string[]) {
       localStorage.setItem('nrp:v1:state:keysig', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
     }
   }, ids);
-  await start(page);
+  await start(page, clef);
 }
 
 test('minor keys: "Which minor key?", the relative-minor hint only after the answer', async ({ page }) => {
-  await startWith(page, ['A', 'E', 'B', 'F#', 'D', 'G', 'C'].map((k) => `ks:treble:min:${k}`));
+  await startWith(page, ['A', 'E', 'B', 'F#', 'D', 'G', 'C'].map((k) => `ks:treble:min:${k}`), 'Treble');
   await expect(page.getByText('Which minor key is this?')).toBeVisible();
   await expect(page.getByText(/share this signature/)).toHaveCount(0);
   const id = await itemId(page);
@@ -118,7 +129,7 @@ test('minor keys: "Which minor key?", the relative-minor hint only after the ans
 });
 
 test('seven sharps and seven flats are drawn, in either clef, and the key is named C♯ or C♭', async ({ page }) => {
-  await startWith(page, ['ks:treble:C#', 'ks:treble:Cb', 'ks:bass:C#', 'ks:bass:Cb']);
+  await startWith(page, ['ks:treble:C#', 'ks:treble:Cb', 'ks:bass:C#', 'ks:bass:Cb'], 'Both');
   const id = await itemId(page);
   await expect(page.locator('.staff__keysig-acc')).toHaveCount(7);
   await tapAnswer(page, id.split(':')[2]!);

@@ -110,8 +110,7 @@ void ORIGINALS;
 test('a black key before any black-key target is open is a tip, not an answer', async ({ page }) => {
   await seedLater(page, ['echo:fourthUp:C']);
   await page.goto('/');
-  await page.getByRole('radio', { name: /Echo/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'echo');
   await skipPlacement(page);
   const id = await itemId(page);
   // Some question from the forty or the new leap is up: a black key is only a tip.
@@ -124,8 +123,7 @@ test('a black key before any black-key target is open is a tip, not an answer', 
 test('once a black-key target is open, every black key is a real answer on its second tap, on every question, and says how far off in half steps', async ({ page }) => {
   await seedLater(page, ['echo:halfUp:C']);
   await page.goto('/');
-  await page.getByRole('radio', { name: /Echo/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'echo');
   await skipPlacement(page);
   const id = await itemId(page);
   expect(id).toMatch(/^echo:/);
@@ -156,8 +154,7 @@ test('once a black-key target is open, every black key is a real answer on its s
 test('a half step up from C: the right answer is the black key C♯ and it is named C♯', async ({ page }) => {
   await seedLater(page, ['echo:halfUp:C'], false, false); // the half step is the only open question
   await page.goto('/');
-  await page.getByRole('radio', { name: /Echo/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'echo');
   await skipPlacement(page);
   expect(await itemId(page)).toBe('echo:halfUp:C');
   await key(page, 'C#4').click();
@@ -169,8 +166,7 @@ test('a half step up from C: the right answer is the black key C♯ and it is na
 test('with sound off a black key is not answered either', async ({ page }) => {
   await seedLater(page, ['echo:halfUp:C'], true);
   await page.goto('/');
-  await page.getByRole('radio', { name: /Echo/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'echo');
   await skipPlacement(page);
   await expect(page.getByTestId('echo-status')).toContainText('Echo needs sound');
   await key(page, 'C#4').click({ force: true });
@@ -181,8 +177,7 @@ test('with sound off a black key is not answered either', async ({ page }) => {
 test('a tap meant for a white key that lands on a black one costs nothing: pick another key', async ({ page }) => {
   await seedLater(page, ['echo:halfUp:C']);
   await page.goto('/');
-  await page.getByRole('radio', { name: /Echo/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'echo');
   await skipPlacement(page);
   const id = await itemId(page);
   // A white key that is NOT the answer (a right answer moves on by itself, with no "Got it" button).
