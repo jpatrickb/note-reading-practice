@@ -19,7 +19,7 @@ describe('precacheList', () => {
   });
 
   it('leaves the sound-check page and its own files out too', () => {
-    const files = [...DIST, 'sound-check.html', 'assets/sound-check-abc.js', 'assets/sound-check-def.css'];
+    const files = [...DIST, 'sound-check.html', 'sound-check-build.json', 'assets/sound-check-abc.js', 'assets/sound-check-def.css'];
     expect(precacheList(files)).toEqual(precacheList(DIST));
   });
 

@@ -46,3 +46,5 @@
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-cache
   Referrer-Policy: no-referrer
+/sound-check-build.json
+  Cache-Control: no-cache

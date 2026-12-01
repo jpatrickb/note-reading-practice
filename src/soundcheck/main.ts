@@ -3,7 +3,8 @@
 // network calls except the page's own files and the piano samples, and results stay on screen.
 
 import './sound-check.css';
-import { SETUP_QUESTIONS, type Answer, type Setup, type StepResult, formatReport, parseSwVersion, patternNote, readMuted, summaryLines } from './pure';
+import { SAFARI_QUESTIONS, SETUP_QUESTIONS, type Answer, type Setup, type StepResult, formatReport, modeName, parseReport, parseSwVersion, patternNote, readMuted, sideBySide, summaryLines } from './pure';
+import { watchSection } from './watchPanel';
 import { type Env, type FollowUp, STEPS, type Step, diag, log, noteError, runStep, sessionType } from './steps';
 
 const COMMIT = typeof __BUILD_COMMIT__ === 'string' ? __BUILD_COMMIT__ : 'unknown';
@@ -20,14 +21,16 @@ const setup: Partial<Setup> = {};
 const results: StepResult[] = STEPS.map((s) => ({ id: s.id, title: s.title, answer: null, error: '', facts: [] }));
 let swVersion = 'checking...';
 let swState = 'checking...';
+let swCache = 'checking...';
+let newest = 'checking...';
 
 // ---- live readout --------------------------------------------------------------------------------
 
-function standalone(): string {
+function isStandalone(): boolean {
   const nav = navigator as unknown as { standalone?: boolean };
-  const dm = typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches;
-  return nav.standalone || dm ? 'home-screen app (standalone)' : 'Safari / browser tab';
+  return !!nav.standalone || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
 }
+const standalone = (): string => (isStandalone() ? 'home-screen app (standalone)' : 'Safari tab (browser)');
 
 function readSetting(): string {
   try {
@@ -43,15 +46,16 @@ function readoutLines(): string[] {
   const s = diag.sampler;
   const gestures = Object.entries(diag.gestures).map(([k, n]) => `${k} x${n}`).join(', ') || 'none yet';
   return [
-    `Build: ${COMMIT}`,
-    `Service worker: ${swState}; version ${swVersion}`,
+    `Build of this page: ${COMMIT}; newest deployed: ${newest}${newest.startsWith('checking') || newest.startsWith('cannot') ? '' : newest === COMMIT ? ' (this page is current)' : ' (THIS PAGE IS OLD)'}`,
+    `Service worker: ${swState}; newest version on server ${swVersion}`,
+    `Kids' app cached on this device: ${swCache}`,
     `Device: ${navigator.userAgent}`,
     `Platform: ${navigator.platform}; touch points: ${navigator.maxTouchPoints}`,
     `Opened as: ${standalone()}`,
     `Page visible: ${document.visibilityState}; left and returned ${diag.hideShow} time(s)`,
     `User activation: ${nav.userActivation ? `active now ${nav.userActivation.isActive}, ever ${nav.userActivation.hasBeenActive}` : 'not reported'}`,
     `audioSession: ${nav.audioSession ? `supported, type '${sessionType()}'` : 'not supported'}`,
-    `App's saved setting: ${readSetting()}`,
+    `App's saved setting in THIS storage (a Safari tab and the home-screen icon keep separate ones): ${readSetting()}`,
     `Last test context (${p?.label ?? 'none'}): now '${p?.ctx.state ?? 'n/a'}'`,
     `  state at creation '${p?.created ?? 'n/a'}', after resume '${p?.afterResume ?? 'n/a'}' (resume ${p?.resume ?? 'n/a'})`,
     `  clock advanced: ${p?.advanced ?? 'n/a'}; base latency ${p?.baseLatency ?? 'n/a'}; output latency ${p?.outputLatency ?? 'n/a'}; sample rate ${p?.sampleRate ?? 'n/a'}`,
@@ -61,7 +65,7 @@ function readoutLines(): string[] {
   ];
 }
 
-const reportText = () => formatReport({ commit: COMMIT, when: new Date().toISOString(), setup, results, readout: readoutLines(), log: diag.lines });
+const reportText = () => formatReport({ commit: COMMIT, mode: standalone(), when: new Date().toISOString(), setup, results, readout: readoutLines(), log: diag.lines });
 
 // ---- page ----------------------------------------------------------------------------------------
 
@@ -74,32 +78,73 @@ const copyStatus = el('p', { class: 'copy-status', 'data-hook': 'copy-status', r
 function refresh(): void {
   const text = readoutLines().join('\n');
   if (readoutEl.textContent !== text) readoutEl.textContent = text;
-  const lg = diag.lines.slice(-60).join('\n');
+  const lg = diag.lines.slice(-120).join('\n');
   if (logEl.textContent !== lg) logEl.textContent = lg;
   summaryEl.replaceChildren(
     ...summaryLines(results).map((line, i) => el('p', { class: `sum ${results[i]!.answer ?? 'none'}` }, line)),
     el('p', { class: 'sum-note' }, patternNote(results)),
     el('p', { class: 'sum-note' }, SETUP_QUESTIONS.map((q) => `${q.question} ${setup[q.key] ?? '?'}`).join('  |  ')),
-    el('p', { class: 'sum-note' }, `Build ${COMMIT}`),
+    el('p', { class: 'sum-note' }, `Build ${COMMIT}. Opened as: ${standalone()}`),
   );
 }
 
-function setupSection(): HTMLElement {
-  const sec = el('section', { class: 'card' }, el('h2', {}, 'First, tell us'));
-  for (const q of SETUP_QUESTIONS) {
-    const row = el('div', { class: 'choices', role: 'group', 'aria-label': q.question });
-    for (const c of q.choices) {
-      const b = el('button', { type: 'button', class: 'choice', 'aria-pressed': 'false', 'data-hook': `setup-${q.key}` }, c);
-      b.addEventListener('click', () => {
-        setup[q.key] = c;
-        for (const x of row.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
-        refresh();
-      });
-      row.append(b);
-    }
-    sec.append(el('p', { class: 'q' }, q.question), row);
+function questionBlock(q: { key: keyof Setup; question: string; how?: string; choices: string[] }): Node[] {
+  const row = el('div', { class: 'choices', role: 'group', 'aria-label': q.question });
+  for (const c of q.choices) {
+    const b = el('button', { type: 'button', class: 'choice', 'aria-pressed': 'false', 'data-hook': `setup-${q.key}` }, c);
+    b.addEventListener('click', () => {
+      setup[q.key] = c;
+      for (const x of row.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+      refresh();
+    });
+    row.append(b);
   }
-  return sec;
+  const nodes: Node[] = [el('p', { class: 'q' }, q.question)];
+  if (q.how) nodes.push(el('p', { class: 'plain' }, q.how));
+  nodes.push(row);
+  return nodes;
+}
+
+function setupSection(): HTMLElement {
+  return el('section', { class: 'card' }, el('h2', {}, 'First, tell us'), ...SETUP_QUESTIONS.flatMap(questionBlock));
+}
+
+function safariSection(): HTMLElement {
+  return el(
+    'section',
+    { class: 'card', 'data-hook': 'safari-checks' },
+    el('h2', {}, 'Safari settings to check'),
+    el('p', { class: 'plain' }, 'These are settings only you can see. If this page is open in a Safari tab, check each one. If it is open from the home-screen icon, you can skip them.'),
+    ...SAFARI_QUESTIONS.flatMap(questionBlock),
+  );
+}
+
+function compareSection(): HTMLElement {
+  const box = el('textarea', { class: 'report', rows: '5', 'data-hook': 'paste', 'aria-label': 'Paste the other results here', placeholder: 'Paste the copied results from the OTHER way of opening this page (Safari tab or home-screen icon).' });
+  const out = el('div', { 'data-hook': 'compare-out' });
+  const go = el('button', { type: 'button', class: 'big', 'data-hook': 'compare' }, 'Compare');
+  go.addEventListener('click', () => {
+    const other = parseReport(box.value);
+    if (!other) {
+      out.replaceChildren(el('p', { class: 'error' }, 'That does not look like results copied from this page.'));
+      return;
+    }
+    const here = isStandalone() ? 'standalone' : 'safari';
+    const rows = sideBySide(new Map(results.map((r) => [r.id, r.answer === 'yes' ? 'HEARD' : r.answer === 'no' ? 'NOT HEARD' : r.answer === 'skipped' ? 'skipped' : 'not tried'])), other.tests, results.map((r) => r.id));
+    // Safari on the left, home screen on the right, whichever one is pasted.
+    const flip = here === 'standalone' && other.mode !== 'standalone';
+    const label = (mode: string, own: boolean) => `${modeName(mode as 'safari' | 'standalone' | 'unknown')}${own ? ' (this page)' : ' (pasted)'}`;
+    const [l, r] = flip ? [label(other.mode, false), label(here, true)] : [label(here, true), label(other.mode, false)];
+    const table = el('table', { class: 'cmp' }, el('tr', {}, el('th', {}, 'Test'), el('th', {}, l), el('th', {}, r)));
+    for (const row of rows) {
+      const a = flip ? row.theirs : row.mine;
+      const b = flip ? row.mine : row.theirs;
+      const tr = el('tr', { class: row.differs ? 'differs' : '' }, el('td', {}, String(row.id)), el('td', {}, a), el('td', {}, b));
+      table.append(tr);
+    }
+    out.replaceChildren(table, el('p', { class: 'sum-note' }, `Builds: this page ${COMMIT}, pasted ${other.build}. Highlighted rows differ.`));
+  });
+  return el('section', { class: 'card', 'data-hook': 'compare-card' }, el('h2', {}, 'Compare Safari and the home-screen icon'), el('p', { class: 'plain' }, 'Run the tests both ways. Copy the results in one, paste them here in the other.'), box, go, out);
 }
 
 function stepCard(step: Step, result: StepResult): HTMLElement {
@@ -251,10 +296,14 @@ function build(): void {
   const app = document.getElementById('app')!;
   app.append(
     el('h1', {}, 'Sound check'),
+    el('p', { class: 'mode', 'data-hook': 'mode' }, `This page is open as: ${isStandalone() ? 'HOME-SCREEN ICON' : 'SAFARI TAB'}`),
     el('p', { class: 'plain' }, 'Do the tests in order. Keep the iPad volume up. Nothing you do here is sent anywhere.'),
     setupSection(),
+    safariSection(),
     ...STEPS.map((s, i) => stepCard(s, results[i]!)),
+    watchSection(refresh),
     resultsSection(),
+    compareSection(),
     el('section', { class: 'card' }, el('h2', {}, 'What this device says'), readoutEl),
     el('section', { class: 'card' }, el('h2', {}, 'Log'), logEl),
     el('p', { class: 'foot' }, `Build ${COMMIT}`),
@@ -281,8 +330,21 @@ function watch(): void {
       diag.hideShow++;
     }
   });
+  window.addEventListener('pagehide', (e) => log(`pagehide (persisted ${e.persisted})`));
+  window.addEventListener('pageshow', (e) => log(`pageshow (persisted ${e.persisted})`));
+  document.addEventListener('freeze', () => log('page frozen by the browser'));
+  document.addEventListener('resume', () => log('page resumed by the browser'));
   window.addEventListener('error', (e) => noteError('window error', e.error ?? e.message));
   window.addEventListener('unhandledrejection', (e) => noteError('unhandled rejection', e.reason));
+}
+
+async function lookAtNewest(): Promise<void> {
+  try {
+    const res = await fetch(new URL('sound-check-build.json', document.baseURI).href, { cache: 'no-store' });
+    newest = res.ok ? String(((await res.json()) as { commit?: unknown }).commit ?? 'unknown') : `HTTP ${res.status}`;
+  } catch (e) {
+    newest = `cannot read (${String(e)})`;
+  }
 }
 
 async function lookAtServiceWorker(): Promise<void> {
@@ -296,6 +358,12 @@ async function lookAtServiceWorker(): Promise<void> {
     swState = reg ? `registered, ${reg.active ? 'active' : 'no active worker'}, ${navigator.serviceWorker.controller ? 'controls this page' : 'not controlling this page'}` : 'none registered';
     const res = await fetch(new URL('sw.js', document.baseURI).href, { cache: 'no-store' });
     swVersion = res.ok ? (parseSwVersion(await res.text()) ?? 'not found in sw.js') : `HTTP ${res.status}`;
+    try {
+      const names = ('caches' in window ? await caches.keys() : []).filter((k) => k.startsWith('nrp-precache-')).map((k) => k.slice('nrp-precache-'.length));
+      swCache = names.length ? `${names.join(', ')}${names.includes(swVersion) ? ' (matches the newest)' : ' (NOT the newest: old kids app cached)'}` : 'nothing cached';
+    } catch (e) {
+      swCache = `cannot read (${String(e)})`;
+    }
   } catch (e) {
     swVersion = `cannot read (${String(e)})`;
   }
@@ -307,6 +375,7 @@ try {
   refresh();
   setInterval(refresh, 1000);
   void lookAtServiceWorker().then(refresh);
+  void lookAtNewest().then(refresh);
   log(`sound check started, build ${COMMIT}`);
 } catch (e) {
   const text = noteError('start', e);

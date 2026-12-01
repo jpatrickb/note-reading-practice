@@ -76,8 +76,8 @@ export interface Step {
   run(env: Env): Promise<FollowUp | void>;
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | 'timeout'> => Promise.race([p, sleep(ms).then(() => 'timeout' as const)]);
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | 'timeout'> => Promise.race([p, sleep(ms).then(() => 'timeout' as const)]);
 
 // ---- audioSession --------------------------------------------------------------------------------
 
@@ -91,7 +91,7 @@ export const sessionType = (): string => {
     return `error: ${String(e)}`;
   }
 };
-function setSession(type: string, env: Env): void {
+export function setSession(type: string, env: Env): void {
   const s = session();
   if (!s) return env.fact(`audioSession not supported (cannot set '${type}')`);
   try {
@@ -116,7 +116,7 @@ function resetSession(env: Env): void {
 // ---- contexts ------------------------------------------------------------------------------------
 
 /** Create a context. Call it synchronously inside the tap. */
-function newContext(label: string, env: Env): AudioContext {
+export function newContext(label: string, env: Env): AudioContext {
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) throw new Error('This browser has no AudioContext');
   const ctx = new Ctor();
@@ -145,7 +145,7 @@ function attach(ctx: AudioContext, label: string, env: Env): Probe {
 }
 
 /** resume(), then check the clock moves. The resume promise can hang on iOS, so it is timed out. */
-async function startContext(ctx: AudioContext, env: Env): Promise<void> {
+export async function startContext(ctx: AudioContext, env: Env): Promise<void> {
   const p = diag.probe!;
   let result = 'resolved';
   try {
@@ -164,7 +164,7 @@ async function startContext(ctx: AudioContext, env: Env): Promise<void> {
   env.fact(`state before resume '${p.created}', after '${p.afterResume}' (resume ${result}); clock advanced: ${p.advanced}`);
 }
 
-function tone(ctx: AudioContext, dest: AudioNode, freq = 440, secs = 1): void {
+export function tone(ctx: AudioContext, dest: AudioNode, freq = 440, secs = 1): void {
   const t = ctx.currentTime + 0.05;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -223,7 +223,11 @@ function decode(ctx: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
 
 // ---- real Synth ----------------------------------------------------------------------------------
 
-interface Rig {
+/** Close functions of rigs kept past the next test (the watch page's). */
+const closers = new WeakMap<Synth, () => void>();
+export const closeRig = (r: Rig): void => closers.get(r.synth)?.();
+
+export interface Rig {
   synth: Synth;
   sampler: Sampler | null;
   keepAlive: SilentSwitchKeepAlive;
@@ -233,7 +237,7 @@ interface Rig {
 const synthCtx = (s: Synth) => (s as unknown as { ctx: AudioContext | null }).ctx;
 
 /** The app's Synth, unlocked inside the tap exactly as the app does (Synth.unlock). */
-function unlockSynth(env: Env, label: string, withSampler: boolean, idleMs?: number): Rig {
+export function unlockSynth(env: Env, label: string, withSampler: boolean, idleMs?: number, keep = false): Rig {
   const keepAlive = new SilentSwitchKeepAlive(idleMs ? { idleMs } : {});
   const sampler = withSampler ? new Sampler({ fetchFn: trackedFetch }) : null;
   const synth = new Synth({ sampler, keepAlive });
@@ -241,16 +245,18 @@ function unlockSynth(env: Env, label: string, withSampler: boolean, idleMs?: num
   const ctx = synthCtx(synth);
   if (!ctx) throw new Error('Synth.unlock() made no AudioContext');
   attach(ctx, label, env);
-  diag.cleanups.push(() => {
+  const close = () => {
     synth.stopAll();
     keepAlive.stop();
     void ctx.close().catch(() => {});
-  });
+  };
+  if (keep) closers.set(synth, close);
+  else diag.cleanups.push(close);
   env.fact(`after Synth.unlock(): keep-alive active ${keepAlive.active}, audioSession '${sessionType()}'`);
   return { synth, sampler, keepAlive, ctx };
 }
 
-async function waitRunning(ctx: AudioContext, ms: number): Promise<void> {
+export async function waitRunning(ctx: AudioContext, ms: number): Promise<void> {
   const end = performance.now() + ms;
   while (ctx.state !== 'running' && performance.now() < end) await sleep(50);
   const p = diag.probe!;
@@ -262,7 +268,7 @@ async function waitRunning(ctx: AudioContext, ms: number): Promise<void> {
   p.outputLatency = fmtNum((ctx as unknown as { outputLatency?: number }).outputLatency);
 }
 
-async function waitPiano(rig: Rig, env: Env, ms: number): Promise<void> {
+export async function waitPiano(rig: Rig, env: Env, ms: number): Promise<void> {
   const end = performance.now() + ms;
   const s = diag.sampler;
   const count = () => ((rig.sampler as unknown as { buffers: Map<number, unknown> }).buffers.size);
@@ -275,7 +281,7 @@ async function waitPiano(rig: Rig, env: Env, ms: number): Promise<void> {
   env.fact(`piano samples: manifest ${s.manifest}, ${s.decoded} decoded, ${s.failed} failed${s.errors.length ? `, errors: ${s.errors.join('; ')}` : ''}`);
 }
 
-function playReal(rig: Rig, env: Env): void {
+export function playReal(rig: Rig, env: Env): void {
   const { synth, ctx, sampler, keepAlive } = rig;
   const piano = !!sampler?.covers([60]);
   env.fact(`note C4 requested with context '${ctx.state}', piano used: ${piano ? 'yes (sample)' : 'no (oscillators)'}`);

@@ -48,6 +48,7 @@ describe('_headers', () => {
     for (const path of ['/sound-check', '/sound-check.html']) {
       expect(rules.get(path), path).toEqual(expect.arrayContaining(['X-Robots-Tag: noindex, nofollow', 'Cache-Control: no-cache', 'Referrer-Policy: no-referrer']));
     }
+    expect(rules.get('/sound-check-build.json')).toContain('Cache-Control: no-cache');
     expect(read('sound-check.html')).toMatch(/<meta name="robots" content="noindex, nofollow"/);
     expect(read('sound-check.html')).not.toMatch(/rel="manifest"/);
   });

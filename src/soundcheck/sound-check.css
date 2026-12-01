@@ -36,3 +36,10 @@ button:disabled { opacity: 0.45; }
 .log { max-height: 320px; overflow: auto; }
 .foot { font-size: 14px; color: #5b5240; text-align: center; }
 @media (max-width: 480px) { body { font-size: 18px; } .summary { font-size: 20px; } h1 { font-size: 28px; } }
+.mode { font-size: 24px; font-weight: 800; border: 3px solid var(--ink); border-radius: 12px; padding: 8px 12px; background: #ffe9a8; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 18px; margin: 8px 0; }
+.cmp th, .cmp td { border: 2px solid var(--line); padding: 6px 8px; text-align: left; }
+.cmp tr.differs { background: #ffd9d6; font-weight: 700; }
+.rec { margin: 8px 0; }
+.rec .plain { margin-top: 0; font-size: 17px; }
+.choices { margin-top: 8px; }
