@@ -443,7 +443,15 @@ describe('progress code v3', () => {
       // use the biggest set of modes that still fits one.
       let modes = CORE_MODES;
       let code = encodeProfile(fullProfile(modes), now);
-      while (modes.length > 1 && scannableQr(APP, code, code.length) === null) {
+      // (A code far past the QR limit makes the encoder throw rather than answer null: both mean "no QR".)
+      const noQr = (c: string) => {
+        try {
+          return scannableQr(APP, c, c.length) === null;
+        } catch {
+          return true;
+        }
+      };
+      while (modes.length > 1 && noQr(code)) {
         modes = modes.slice(0, -1);
         code = encodeProfile(fullProfile(modes), now);
       }

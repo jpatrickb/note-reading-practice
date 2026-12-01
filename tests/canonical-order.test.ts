@@ -84,20 +84,25 @@ const PLACE_IT_GOLDEN = [
   'place:bass:A2', 'place:bass:C4', 'place:bass:B3', 'place:bass:F2',
 ];
 
-/** Snowman Chords: index 0..40 (21 natural: spell, treble, bass; then #46 quality 14 and hear 6 appended; never reorder). */
+/** Snowman Chords: index 0..52 (21 natural: spell, treble, bass; then #46 quality 14 and hear 6; then #122 appended 12 chord pairs; never reorder). */
 const SNOWMAN_GOLDEN = [
   ...['spell', 'treble', 'bass'].flatMap((lane) => ['C', 'G', 'F', 'A', 'D', 'E', 'B'].map((l) => `snow:${lane}:${l}`)),
   ...['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]),
   ...['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`),
+  // #122: twelve chord pairs
+  ...['Bb:major+A:minor', 'Eb:major+D:minor', 'Bb:minor+D:major', 'Eb:minor+F:major', 'Eb:major+C:minor', 'F#:minor+G:major', 'Ab:major+E:minor', 'Db:major+B:minor', 'C:dim+F:major', 'G:aug+A:minor', 'D:aug+C:minor', 'B:dim+E:major'].map((k) => `snow:pair:${k}`),
 ];
 
 /** Key to Staff: index 0..23 (same 12 notes per clef as Place It; append new ones at the end). */
-/** Step or Skip: index 0..27 (14 treble, then 14 bass). */
+/** Step or Skip: index 0..27 (14 treble, then 14 bass), 28..41 the by-ear lane (#109). */
 const STEP_SKIP_GOLDEN = [
   'ss:treble:up2', 'ss:treble:up3', 'ss:treble:up4', 'ss:treble:down2', 'ss:treble:down3', 'ss:treble:down4', 'ss:treble:up5',
   'ss:treble:down5', 'ss:treble:up8', 'ss:treble:down8', 'ss:treble:up6', 'ss:treble:down6', 'ss:treble:up7', 'ss:treble:down7',
   'ss:bass:up2', 'ss:bass:up3', 'ss:bass:up4', 'ss:bass:down2', 'ss:bass:down3', 'ss:bass:down4', 'ss:bass:up5',
   'ss:bass:down5', 'ss:bass:up8', 'ss:bass:down8', 'ss:bass:up6', 'ss:bass:down6', 'ss:bass:up7', 'ss:bass:down7',
+  // #109: by ear, appended
+  'ss:hear:up2', 'ss:hear:up3', 'ss:hear:up5', 'ss:hear:up8', 'ss:hear:down2', 'ss:hear:down3', 'ss:hear:down5', 'ss:hear:down8',
+  'ss:hear:up4', 'ss:hear:down4', 'ss:hear:up6', 'ss:hear:down6', 'ss:hear:up7', 'ss:hear:down7',
 ];
 
 const KEY_TO_STAFF_GOLDEN = [

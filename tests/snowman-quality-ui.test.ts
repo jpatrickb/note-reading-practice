@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Synth } from '../src/audio/synth';
 import { startSession } from '../src/core/session';
-import { SNOWMAN_MODE, chordMidis, patternQualities, snowEngine, snowItem, splitNames } from '../src/core/snowman';
+import { SNOWMAN, SNOWMAN_MODE, chordMidis, patternQualities, snowEngine, snowItem, splitNames } from '../src/core/snowman';
 import { h } from '../src/ui/dom';
 import { renderSnowMap, snowmanMode, snowmanPlay } from '../src/ui/snowman';
 import { T0 } from './helpers';
@@ -12,11 +12,14 @@ const synth = { note: vi.fn(), chord: vi.fn(), stopAll: vi.fn() } as unknown as 
 const tick = () => Promise.resolve();
 const cont = () => document.querySelector<HTMLButtonElement>('[data-testid=continue]');
 
-function setup(groups: string[]) {
+function setup(groups: string[], only?: string) {
   const session = startSession(groups, 5, SNOWMAN_MODE);
+  const state = snowEngine.newStudent();
+  // `only`: that one item is open and nothing else (to meet a later chord at once).
+  if (only) for (const i of SNOWMAN.items) state.items[i.id]!.unlocked = i.id === only;
   const host = {
     session,
-    state: snowEngine.newStudent(),
+    state,
     now: () => T0,
     save: vi.fn(),
     announce: vi.fn(),
@@ -44,6 +47,75 @@ beforeEach(() => {
   for (const f of [synth.note, synth.chord, synth.stopAll]) vi.mocked(f).mockClear();
 });
 afterEach(() => vi.useRealTimers());
+
+describe('chord pairs: two chords on screen, four notes, fix either', () => {
+  const PAIR = 'snow:pair:Bb:major+A:minor';
+  it('shows both chords at once; nothing sounds before the answer; the first empty slot is marked', async () => {
+    setup(['pair'], PAIR);
+    await tick();
+    expect(document.querySelector('.snow-question')!.textContent).toContain('B♭ major and A minor');
+    expect(document.querySelectorAll('.snow-pairchord')).toHaveLength(2);
+    expect(document.querySelectorAll('.snow-pair .snow-slot')).toHaveLength(4);
+    expect(document.querySelectorAll('.snow-pair .snow-root')[0]!.textContent).toBe('B♭');
+    expect(document.querySelectorAll('.snow-pair .snow-root')[1]!.textContent).toBe('A');
+    expect(document.querySelectorAll('.snow-pair .snow-slot.is-current')).toHaveLength(1);
+    expect(document.querySelectorAll('.apad [data-modifier]')).toHaveLength(2);
+    expect(synth.chord).not.toHaveBeenCalled();
+  });
+
+  it('four notes in order answer once; right is correct, both chords are played in turn, the staff shows both', async () => {
+    const s = setup(['pair'], PAIR);
+    await tick();
+    for (const n of ['D', 'F', 'C']) note(n);
+    expect(s.session.results).toHaveLength(0);
+    note('E');
+    expect(s.session.results[0]!.outcome).toBe('correct');
+    expect(synth.chord).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(synth.chord).mock.calls[0]![0]).toEqual(chordMidis('Bb', 'major'));
+    expect(vi.mocked(synth.chord).mock.calls[1]![0]).toEqual(chordMidis('A', 'minor'));
+    expect(document.querySelector('.snow-reveal svg')).not.toBeNull();
+  });
+
+  it('a note can be fixed in either chord before the answer: tap its slot, then enter the right one', async () => {
+    const s = setup(['pair'], PAIR);
+    await tick();
+    note('Db'); // wrong third for B-flat major
+    note('F');
+    note('C');
+    const slots = document.querySelectorAll<HTMLButtonElement>('.snow-pair .snow-slot');
+    slots[0]!.click(); // fix the first chord's third
+    expect(slots[0]!.textContent).toBe('?');
+    expect(slots[1]!.textContent).toBe('F'); // the others stay
+    expect(slots[2]!.textContent).toBe('C');
+    note('D'); // fills the first empty slot
+    expect(s.session.results).toHaveLength(0);
+    note('E');
+    expect(s.session.results[0]!.outcome).toBe('correct');
+  });
+
+  it('a wrong pair says which chord was right and spells the other; "?" is honest', async () => {
+    const s = setup(['pair'], PAIR);
+    await tick();
+    for (const n of ['D', 'F', 'C', 'Eb']) note(n);
+    expect(s.session.results[0]!.outcome).toBe('wrong');
+    const hint = document.querySelector('.hint')!.textContent!;
+    expect(hint).toContain('B♭ major was right');
+    expect(hint).toContain('A minor is A-C-E');
+    document.querySelector<HTMLButtonElement>('[data-testid=continue]')!.click();
+    click('.apad [data-answer="?"]');
+    expect(s.session.results[1]!.outcome).toBe('idk');
+    expect(document.querySelector('.hint')!.textContent).toContain('B♭ major is B♭-D-F');
+  });
+
+  it('the map shows a Chord pairs row once practiced, one numbered square per pair', () => {
+    const state = snowEngine.newStudent();
+    state.items[PAIR]!.n = 2;
+    const map = renderSnowMap(state, T0);
+    expect(map.querySelectorAll('[data-item^="snow:pair"]')).toHaveLength(12);
+    expect(map.textContent).toContain('Chord pairs');
+    expect(map.querySelector(`[data-item="${PAIR}"]`)!.getAttribute('aria-label')).toContain('B♭ major and A minor');
+  });
+});
 
 describe('quality lane: Make D major', () => {
   it('shows the root and the quality, the pad has sharp and flat, and nothing sounds before the answer', async () => {
