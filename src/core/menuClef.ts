@@ -61,17 +61,23 @@ export function practisedClefs(profile: Readonly<Record<string, { items: Record<
 
 /**
  * What the new menu's clef switch shows before a child has ever touched it (nothing is stored then).
- * The rule is "nobody loses a clef they use": the union of every clef they chose for any game (the old
- * menu's per-game `lanes`), the clef choice they saved (`savedClefs`: the old menu's last choice, or the
- * both a new player saved), and every clef they have answered in (so an imported or synced code counts
- * too). Only when there is none of these (a brand-new player, or a default filled in on load), the
- * `clefs` setting decides: Both for a new player. The old per-game choices are never touched, so
- * `?menu=old` shows them as they were.
+ *
+ * Only a REAL choice narrows it. The one sure sign of a real choice is a per-game `lanes` entry (only the old
+ * menu's clef buttons write it). `Settings.clefs` alone is not one: `loadSettings` fills it with a default (Both
+ * for a new player, Treble once something was answered) and every later save of anything (mute, theme, a song
+ * seen) writes that default back, so it can look like a choice nobody made. Hence:
+ *   - lanes entries: the union of them and of every clef answered in (so an imported or synced code counts);
+ *   - no lanes, `clefs` is exactly Bass: that can never be a default, so Bass (plus any clef answered in);
+ *   - otherwise: Both. The gentle start (gentleClef.ts) plays the practised clef first, so a treble-only or
+ *     bass-only player still starts where they were, and the other clef joins once the first is solid.
+ * The old per-game choices are never touched, so `?menu=old` shows them as they were.
  */
-export function inferMenuClef(settings: Pick<Settings, 'clefs' | 'lanes'>, profile: Profile, savedClefs: boolean): ClefChoice {
-  const used = new Set<Clef>(practisedClefs(profile as never));
+export function inferMenuClef(settings: Pick<Settings, 'clefs' | 'lanes'>, profile: Profile): ClefChoice {
+  const used = new Set<Clef>();
   for (const clefs of Object.values(settings.lanes ?? {})) for (const c of clefs) used.add(c);
-  if (savedClefs) for (const c of settings.clefs) used.add(c);
-  if (used.size === 0) for (const c of settings.clefs) used.add(c);
+  const bassOnly = settings.clefs.length === 1 && settings.clefs[0] === 'bass';
+  if (used.size === 0 && !bassOnly) return 'both';
+  if (used.size === 0) used.add('bass');
+  for (const c of practisedClefs(profile as never)) used.add(c);
   return choiceOfClefs((['treble', 'bass'] as Clef[]).filter((c) => used.has(c)));
 }

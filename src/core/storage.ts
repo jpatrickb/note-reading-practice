@@ -151,12 +151,6 @@ function cleanClefs(value: unknown): Clef[] | null {
   return clefs.length > 0 ? clefs : null;
 }
 
-/** Did this device ever save a clef choice (rather than `Settings.clefs` being a default filled in on load)? */
-export function hasSavedClefs(store: KeyValueStore): boolean {
-  const saved = readJson<Record<string, unknown>>(store, SETTINGS_KEY);
-  return typeof saved === 'object' && saved !== null && !Array.isArray(saved) && cleanClefs(saved.clefs) !== null;
-}
-
 /**
  * Saved settings, repaired: a missing or malformed field takes its default, and a saved mode that is
  * not a known one (an old build's, or one this build no longer has) falls back to Name It.

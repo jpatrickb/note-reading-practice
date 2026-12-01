@@ -25,7 +25,7 @@ async function seed(page: Page, { silver = [], ago = 3_600_000, theme = 'sunny',
       if ((ids as string[]).length > 0) {
         localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
       }
-      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true, theme: themeId, calm: calmOn, songsSeen: ['hot-cross-buns', 'twinkle'] }));
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], lanes: { name: ['treble'] }, muted: true, theme: themeId, calm: calmOn, songsSeen: ['hot-cross-buns', 'twinkle'] }));
     },
     [silver, ago, theme, calm] as const,
   );
@@ -160,6 +160,10 @@ test.describe('the new menu', () => {
     await game(page, 'name').focus();
     await page.keyboard.press('ArrowRight');
     await expect(game(page, 'place')).toBeFocused();
+    // The keyboard ring shows on the focused tile: solid, 4px, in a visible color.
+    await expect(game(page, 'place')).toHaveCSS('outline-style', 'solid');
+    await expect(game(page, 'place')).toHaveCSS('outline-width', '4px');
+    await expect(game(page, 'place')).not.toHaveCSS('outline-color', 'rgba(0, 0, 0, 0)');
     await page.keyboard.press('ArrowDown');
     await expect(game(page, 'find')).toBeFocused(); // same place in the next row
     await page.keyboard.press('ArrowUp');
@@ -268,7 +272,7 @@ test.describe('the clef switch', () => {
     await expect(pressed(page, 'Both')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('bass progress and no settings at all (a restored device) first sees Bass', async ({ page }) => {
+  test('bass progress and no settings at all (a restored device) shows Both, and the game starts on bass (gentle start)', async ({ page }) => {
     await page.addInitScript(() => {
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
@@ -277,7 +281,9 @@ test.describe('the clef switch', () => {
       localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
     });
     await page.goto('/');
-    await expect(pressed(page, 'Bass')).toHaveAttribute('aria-pressed', 'true');
+    await expect(pressed(page, 'Both')).toHaveAttribute('aria-pressed', 'true');
+    await game(page, 'name').click();
+    await expect(page.locator('svg.staff')).toHaveAttribute('data-clef', 'bass');
   });
 
   test('does not touch the per-mode choices the old menu keeps', async ({ page }) => {
@@ -363,6 +369,23 @@ test.describe('the gentle start from the new menu (#137)', () => {
       localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
       localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble', 'bass'], muted: true, songsSeen: ['x'] }));
     }, ids);
+
+  test('REGRESSION: a fresh child answers some treble questions, then reloads (and changes a setting): still Both, so bass can join', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await game(page, 'name').click();
+    await page.waitForTimeout(400);
+    if (await page.getByTestId('placement-skip').isVisible()) await page.getByTestId('placement-skip').click();
+    for (let i = 0; i < 6; i++) expect(await answerNext(page)).toBe('treble');
+    await page.getByRole('button', { name: 'Stop and go home' }).click();
+    for (let reload = 0; reload < 3; reload++) {
+      await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await page.getByRole('button', { name: /Turn sound (off|on)/ }).first().click(); // a settings save that writes the default clef back
+      await page.reload();
+    }
+    await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    expect(await page.evaluate(() => localStorage.getItem('nrp:v1:menu-clef'))).toBeNull(); // nobody chose; nothing stored
+  });
 
   test('a new player defaults to Both and the first session from the menu is treble only, with no toast', async ({ page }) => {
     test.setTimeout(90_000);
