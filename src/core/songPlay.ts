@@ -6,11 +6,17 @@
 
 import { midi, parseNote } from './music';
 import { type Song, songStaff } from './songs';
+import { pitchesOf } from './tune';
 
-/** A line of the song: tune notes `from` up to (not including) `to`. */
+/**
+ * A line of the song: the notes the player taps, `from` up to (not including) `to` (indices into the song's taps),
+ * and the staff events it covers, `staffFrom` up to `staffTo` (rests included, so the line dims right).
+ */
 export interface Phrase {
   from: number;
   to: number;
+  staffFrom: number;
+  staffTo: number;
 }
 
 /** Lines hold about this many notes: a bar is never split, so a line may run a little over when a bar needs it. */
@@ -20,31 +26,39 @@ export const LINE_NOTES = 8;
  * Splits a song into lines of whole bars to play one at a time: bars are added to a line while it stays within
  * `LINE_NOTES` notes (a bar is never split, so a long bar may push a line a little over). A short last line
  * (under 3 notes) joins the line before it when that stays within 10 notes. The pickup counts as part of the first bar.
+ * Notes are counted as the player sees them: a rest or a note tied into is no note to play, and a line is never
+ * only rests.
  */
 export function phrasesOf(song: Song): Phrase[] {
-  const { notes, bars } = songStaff(song);
-  const edges = [0, ...bars.map((i) => i + 1), notes.length];
+  const { events, taps, options } = songStaff(song);
+  const tapsBefore = (staffIndex: number) => taps.filter((t) => t < staffIndex).length;
+  const edges = [0, ...options.bars.map((i) => i + 1), events.length];
   const lines: Phrase[] = [];
   let from = 0;
+  const make = (a: number, b: number): Phrase => ({ from: tapsBefore(a), to: tapsBefore(b), staffFrom: a, staffTo: b });
   for (let b = 1; b < edges.length; b++) {
     const end = edges[b]!;
     const next = edges[b + 1];
     // Close the line here when the following bar would take it past the cap.
-    if (next === undefined || next - from > LINE_NOTES) {
-      lines.push({ from, to: end });
+    if (next === undefined || tapsBefore(next) - tapsBefore(from) > LINE_NOTES) {
+      lines.push(make(from, end));
       from = end;
     }
   }
   const last = lines.at(-1)!;
   const prev = lines.at(-2);
-  if (prev && last.to - last.from < 3 && last.to - prev.from <= 10) lines.splice(-2, 2, { from: prev.from, to: last.to });
+  const lastSize = last.to - last.from;
+  if (prev && (lastSize === 0 || (lastSize < 3 && last.to - prev.from <= 10))) lines.splice(-2, 2, { from: prev.from, to: last.to, staffFrom: prev.staffFrom, staffTo: last.staffTo });
   return lines;
 }
 
 export type Mark = 'right' | 'miss';
 
 export interface SongPlay {
+  /** The notes to tap, in order (rests and notes tied into are not here). */
   readonly pitches: readonly string[];
+  /** The staff event of each note to tap: where its colour, label and cursor are drawn. */
+  readonly staffIndex: readonly number[];
   readonly phrases: readonly Phrase[];
   /** Index of the line being played. */
   readonly phrase: number;
@@ -57,7 +71,8 @@ export interface SongPlay {
 }
 
 export const startSongPlay = (song: Song): SongPlay => ({
-  pitches: song.notes.map((n) => n.pitch),
+  pitches: pitchesOf(song),
+  staffIndex: songStaff(song).taps,
   phrases: phrasesOf(song),
   phrase: 0,
   cursor: 0,

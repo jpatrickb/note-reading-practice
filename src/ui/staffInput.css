@@ -77,10 +77,46 @@
 .staff-input__open .staff__ledger {
   stroke: var(--reveal);
 }
+/* The ghost that a press will choose (release to place, slide to change, slide off to cancel). */
+.staff-input__pick-ring {
+  fill: none;
+  stroke: var(--reveal);
+  stroke-width: 2.5;
+  pointer-events: none;
+}
 /* A short first-use pulse on the lowest open position (turned off by reduced motion, see styles.css). */
 .compose--first .staff-input__open--first .staff-input__open-head {
   animation: open-pulse 1.1s ease-in-out 3;
 }
 @keyframes open-pulse {
   50% { opacity: 0.3; }
+}
+
+/* Pages of open notes (compose, many notes open): two big buttons and a label under the staff. */
+.staff-input__pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.staff-input__pager-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 4px 14px;
+  border: 2px solid transparent;
+}
+.staff-input__pager-label {
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+/* A button that can't be used says so: no fill, a dashed outline and muted text (theme colours, contrast-checked). */
+.staff-input__pager-btn:disabled {
+  background: transparent;
+  color: var(--muted);
+  border: 2px dashed var(--line);
+  cursor: default;
+  opacity: 1;
+  box-shadow: none;
 }

@@ -153,7 +153,18 @@ export interface Pacing {
    */
   cleanMinCorrect: number;
   cleanRun: number;
+  /**
+   * Near the end of a session that has gone (almost) perfectly but earned no silver yet, revisit
+   * already-correct items (#147): a fast learner's batch unlock spreads the questions over many items,
+   * so none was asked twice, and silver needs repeated evidence (D66). Needs a session accuracy of
+   * `REVISIT_ACCURACY` over at least `REVISIT_MIN` answers, which a guesser never reaches.
+   */
+  revisitNearEnd: boolean;
 }
+
+/** A session must be this accurate, over at least REVISIT_MIN answers, before its last questions revisit correct items. */
+export const REVISIT_ACCURACY = 0.85;
+export const REVISIT_MIN = 10;
 
 export const PACING: Pacing = {
   firstTryP: 0.9,
@@ -169,6 +180,7 @@ export const PACING: Pacing = {
   cruiseNewBoost: 12,
   cleanMinCorrect: 2,
   cleanRun: 3,
+  revisitNearEnd: true,
 };
 
 /** The original pacing (one item at a time, each seen twice). Kept for comparisons in tests. */
@@ -186,6 +198,7 @@ export const STRICT_PACING: Pacing = {
   cruiseNewBoost: 1,
   cleanMinCorrect: 3,
   cleanRun: Infinity,
+  revisitNearEnd: false,
 };
 
 const HOUR = 3_600_000;
@@ -438,7 +451,7 @@ export interface Engine<I extends PracticeItem = PracticeItem, A extends string 
     now: number,
     rng: Rng,
     recent?: RecentAnswer[],
-    mode?: 'normal' | 'finish',
+    mode?: 'normal' | 'finish' | 'revisit',
   ): string;
 }
 
@@ -575,6 +588,11 @@ export function createEngine<I extends PracticeItem, A extends string = Letter>(
    * fewer unlocked items isn't crowded out.
    *
    * 'finish': easy wins so the session ends on a success (peak-end rule).
+   *
+   * 'revisit': 'finish', but among the open items that have never been missed, are not yet silver and
+   * have been answered at least once (one more correct answer can earn the silver); with none, plain
+   * 'finish'. Session.ts asks for it only near the end of a near-perfect session with no silver yet, and
+   * only when `pacing.revisitNearEnd` is on (else it is 'finish').
    */
   function selectItem(
     state: StudentState,
@@ -582,8 +600,9 @@ export function createEngine<I extends PracticeItem, A extends string = Letter>(
     now: number,
     rng: Rng,
     recent: RecentAnswer[] = [],
-    mode: 'normal' | 'finish' = 'normal',
+    mode: 'normal' | 'finish' | 'revisit' = 'normal',
   ): string {
+    if (mode === 'revisit' && !pacing.revisitNearEnd) mode = 'finish';
     const open = () => set.items.filter((i) => !retired.has(i.id) && groups.includes(set.groupOf(i)) && state.items[i.id]!.unlocked);
     let candidates = open();
     if (candidates.length === 0 && set.retired.some((i) => groups.includes(set.groupOf(i)) && state.items[i.id]!.unlocked)) {
@@ -595,6 +614,16 @@ export function createEngine<I extends PracticeItem, A extends string = Letter>(
       candidates = open();
     }
     if (candidates.length === 0) throw new Error('No unlocked items for these groups');
+    if (mode === 'revisit') {
+      const due = candidates.filter((i) => {
+        const it = state.items[i.id]!;
+        return it.best === 0 && it.n > 0 && it.c === it.n;
+      });
+      // Fresh evidence only: never the item just asked.
+      const fresh = due.filter((i) => i.id !== recent.at(-1)?.itemId);
+      if (fresh.length > 0) candidates = fresh;
+      mode = 'finish';
+    }
     const avoid = recent.slice(-2).map((r) => r.itemId);
     if (candidates.length > avoid.length + 1) candidates = candidates.filter((i) => !avoid.includes(i.id));
 

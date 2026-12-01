@@ -7,19 +7,43 @@
 // `overflow-x: auto` container (we scroll rather than wrap, so the cursor and note indexes stay on one line).
 
 import { type Accidental, type Clef, type Note, noteId, spokenName, staffPosition } from '../core/music';
-import { type LayoutMetrics, type NoteValue, layoutSequence } from '../core/staffLayout';
+import {
+  type BeamLayout,
+  type BeamPiece,
+  type LayoutMetrics,
+  type NoteValue,
+  type SequenceLayout,
+  BEAM_STEP,
+  BEAM_THICKNESS,
+  LEDGER_OVERHANG,
+  MIDDLE_LINE,
+  STEM_WIDTH,
+  layoutSequence,
+} from '../core/staffLayout';
 import '../ui/staffSequence.css';
 import { GLYPHS } from './glyphs';
 import { ACCIDENTAL_GLYPH, HEIGHT, K, SP, el, glyph, yOf } from './geometry';
 import { keySignatureGroup, keySignatureWidth } from './keySignature';
 
-/** One thing to read: a single note, or a chord (notes stacked on the same beat). */
-export type StaffEvent = Note | readonly Note[];
+/** A rest: takes its place in the spacing, the beats and the cursor like a note, but has no pitch. */
+export interface RestEvent {
+  readonly rest: true;
+}
+/** One thing to read: a single note, a chord (notes stacked on the same beat) or a rest. */
+export type StaffEvent = Note | readonly Note[] | RestEvent;
 export type NoteState = 'idle' | 'right' | 'wrong' | 'reveal';
 
 export interface SequenceOptions {
   /** Note value per event. Omitted: every event is a whole note (no stems), like the single-note staff. */
   beats?: readonly NoteValue[];
+  /** An augmentation dot after each event (1.5 x its value). Omitted: no dots. */
+  dotted?: readonly boolean[];
+  /** Tie each event to the next (the same pitches; may cross a bar line): a tie arc curving away from the stems. */
+  ties?: readonly boolean[];
+  /** Time signature (default 4/4): decides which eighths and sixteenths share a beam (the beat, or the dotted quarter in 6/8). */
+  meter?: readonly [number, number];
+  /** Length in beats of a short first bar (the upbeat), so beams follow the beat. */
+  pickup?: number;
   /** Draw a bar line after each of these event indices. */
   bars?: readonly number[];
   /** Reserve room after the clef for this many key-signature accidentals (filled in later by #50): see `.staff-seq__key-slot`. */
@@ -52,11 +76,17 @@ const HEAD_GLYPH: Record<NoteValue, 'noteheadWhole' | 'noteheadHalf' | 'notehead
   whole: 'noteheadWhole',
   half: 'noteheadHalf',
   quarter: 'noteheadBlack',
+  eighth: 'noteheadBlack',
+  sixteenth: 'noteheadBlack',
 };
-const STEM_WIDTH = 2.2;
-const LEDGER_OVERHANG = 8;
+const REST_GLYPH = { whole: 'restWhole', half: 'restHalf', quarter: 'restQuarter', eighth: 'rest8th', sixteenth: 'rest16th' } as const;
+const FLAG_GLYPH = { 1: { up: 'flag8thUp', down: 'flag8thDown' }, 2: { up: 'flag16thUp', down: 'flag16thDown' } } as const;
+/** A tie's gap from the head's centre line, and its thickness at the middle, in viewBox units. */
+const TIE_OFFSET = 0.6 * SP;
+const TIE_THICKNESS = 4;
 
-const toNotes = (e: StaffEvent): readonly Note[] => ('letter' in e ? [e] : e);
+const isRestEvent = (e: StaffEvent): e is RestEvent => 'rest' in e;
+const toNotes = (e: StaffEvent): readonly Note[] => (isRestEvent(e) ? [] : 'letter' in e ? [e] : e);
 const answered = (s: NoteState | undefined) => s !== undefined && s !== 'idle';
 
 export function renderStaffSequence(
@@ -69,6 +99,10 @@ export function renderStaffSequence(
   const keyW = sigW || (opts.keySignatureSlot ? opts.keySignatureSlot * KEY_ACC_WIDTH + 6 : 0);
   const metrics: LayoutMetrics = {
     headWidth: (v) => GLYPHS[HEAD_GLYPH[v]].bounds[2] * K,
+    restWidth: (v) => GLYPHS[REST_GLYPH[v]].bounds[2] * K,
+    flagWidth: (n) => GLYPHS[FLAG_GLYPH[n].up].bounds[2] * K,
+    dotWidth: GLYPHS.augmentationDot.bounds[2] * K,
+    dotGap: 0.45 * SP,
     accWidth: (a: Accidental) => {
       const g = ACCIDENTAL_GLYPH[a];
       return g ? GLYPHS[g].bounds[2] * K : 0;
@@ -84,15 +118,22 @@ export function renderStaffSequence(
     ledgerAccGap: 10,
     accPad: 2,
   };
+  // A note tied from the one before it keeps no accidental of its own (the tie carries it over).
+  const tiedIn = (i: number, n: Note) => !!opts.ties?.[i - 1] && groups[i - 1]!.some((p) => noteId(p) === noteId(n));
+  const accOf = groups.map((notes, i) => notes.map((n) => (tiedIn(i, n) ? 0 : (n.acc ?? 0)) as Accidental));
   const layout = layoutSequence(
     groups.map((notes, i) => ({
       positions: notes.map((n) => staffPosition(n, clef)),
-      accs: notes.map((n) => n.acc ?? 0),
+      accs: accOf[i]!,
       value: opts.beats?.[i] ?? 'whole',
+      ...(opts.dotted?.[i] ? { dotted: true } : {}),
+      ...(isRestEvent(events[i]!) ? { rest: true } : {}),
     })),
     opts.bars ?? [],
     metrics,
+    { meter: opts.meter, pickup: opts.pickup },
   );
+  const ties = tieArcs(layout, groups, opts.ties ?? [], metrics);
 
   // Vertical extent: the usual 190 tall, grown for extreme ledger lines, stems and the label row.
   // Vertical extent of each event (heads, ledger lines, stem) and of the whole drawing: the usual 190
@@ -111,8 +152,8 @@ export function renderStaffSequence(
     }
     return { top: top - 4, bottom: bottom + 4 };
   });
-  const minY: number = Math.min(0, ...extents.map((x) => x.top - MARK_ROOM));
-  let maxY: number = Math.max(HEIGHT, ...extents.map((x) => x.bottom));
+  const minY: number = Math.min(0, ...extents.map((x) => x.top - MARK_ROOM), ...ties.map((t) => t.top - 4));
+  let maxY: number = Math.max(HEIGHT, ...extents.map((x) => x.bottom), ...ties.map((t) => t.bottom + 4));
   // Label row: a fixed 14 above the bottom of the standard drawing, or 30 below the lowest note
   // (maxY - SP is the lowest head's centre) so labels never collide with ledger-line notes or stems.
   const labelY = Math.max(HEIGHT - 14, maxY - SP + 30);
@@ -151,7 +192,8 @@ export function renderStaffSequence(
     const notes = groups[i]!;
     const state = opts.states?.[i] ?? 'idle';
     const done = answered(state);
-    const names = notes.map(spokenName).join(', ');
+    const rest = ev.rest;
+    const names = rest ? 'rest' : notes.map(spokenName).join(', ');
     const g = el('g', {
       class: `staff-seq__group staff-seq__group--${state}${opts.cursor === i ? ' staff-seq__group--cursor' : ''}${opts.dim?.[i] ? ' staff-seq__group--dim' : ''}`,
       role: 'img',
@@ -159,8 +201,10 @@ export function renderStaffSequence(
       'data-note': notes.map(noteId).join(' '),
       'data-value': ev.value,
       // Note names only once answered: the DOM text must never give the answer away.
-      'aria-label': done ? names : `note ${i + 1} of ${events.length}`,
+      'aria-label': rest ? `rest ${i + 1} of ${events.length}` : done ? names : `note ${i + 1} of ${events.length}`,
     });
+    if (rest) g.setAttribute('data-rest', '');
+    if (opts.dotted?.[i]) g.setAttribute('data-dotted', '');
     if (opts.cursor === i) {
       g.setAttribute('aria-current', 'true');
       g.append(
@@ -193,6 +237,12 @@ export function renderStaffSequence(
     if (ev.stem && ev.stemSpan && ev.stemX !== null) {
       const dir = ev.stem === 'up' ? -1 : 1; // attach just above (up) or below (down) the head's centre
       const x = ev.x + ev.stemX + (ev.stem === 'up' ? -STEM_WIDTH / 2 : STEM_WIDTH / 2);
+      if (ev.flags) {
+        // Flag glyph: origin at the stem tip, left edge on the stem's left edge.
+        const flag = glyph(FLAG_GLYPH[ev.flags][ev.stem], x - STEM_WIDTH / 2, yOf(ev.stemSpan.to), 'staff-seq__flag');
+        flag.dataset.flags = String(ev.flags);
+        g.append(flag);
+      }
       g.append(
         el('line', {
           x1: x,
@@ -205,14 +255,25 @@ export function renderStaffSequence(
       );
     }
 
+    // Beam pieces: the stretch of each beam between this note's stem and the next (cut so the beam takes the note's colour).
+    for (const piece of ev.beamPieces) g.append(beamPolygon(layout.beams[piece.beam]!, piece));
+
     const hw = metrics.headWidth(ev.value);
     for (const h of ev.heads) {
       const head = glyph(HEAD_GLYPH[ev.value], ev.x + h.x - hw / 2, yOf(h.pos), 'staff__note');
       head.dataset.note = noteId(notes[h.index]!);
       head.dataset.pos = String(h.pos);
       g.append(head);
-      const acc = ACCIDENTAL_GLYPH[notes[h.index]!.acc ?? 0];
+      const acc = ACCIDENTAL_GLYPH[accOf[i]![h.index]!];
       if (acc && h.accX !== null) g.append(glyph(acc, ev.x + h.accX, yOf(h.pos), 'staff__note staff__accidental'));
+    }
+    if (rest) {
+      const r = glyph(REST_GLYPH[ev.value], ev.x - ev.left, yOf(ev.value === 'whole' ? 6 : 4), 'staff__note staff-seq__rest');
+      r.dataset.value = ev.value;
+      g.append(r);
+    }
+    if (ev.dotX !== null) {
+      for (const p of ev.dotPositions) g.append(glyph('augmentationDot', ev.x + ev.dotX, yOf(p), 'staff__note staff-seq__dot'));
     }
 
     if (state === 'right' || state === 'wrong') {
@@ -235,7 +296,71 @@ export function renderStaffSequence(
     }
     svg.append(g);
   });
+  for (const t of ties) {
+    const arc = el('path', {
+      d: t.d,
+      class: `staff-seq__tie${opts.dim?.[t.from] ? ' staff-seq__tie--dim' : ''}`,
+      'data-from': t.from,
+      'data-dir': t.side,
+    });
+    svg.append(arc);
+  }
   return svg;
+}
+
+/** The filled polygon for one stretch of a beam (see BeamPiece): thick band whose outer edge follows the beam line. */
+function beamPolygon(beam: BeamLayout, piece: BeamPiece): SVGPolygonElement {
+  const outer = (x: number) => yOf(beam.posFrom + ((beam.posTo - beam.posFrom) * (x - beam.xFrom)) / (beam.xTo - beam.xFrom));
+  const shift = (piece.level * BEAM_STEP * SP) / 2;
+  const thick = (BEAM_THICKNESS * SP) / 2;
+  const sign = beam.dir === 'up' ? 1 : -1; // the second beam sits inside (toward the heads)
+  const edge = (x: number) => outer(x) + sign * shift;
+  const other = (x: number) => edge(x) + sign * thick;
+  const r = (n: number) => Math.round(n * 100) / 100;
+  const { xFrom: a, xTo: b } = piece;
+  const pts = [`${r(a)},${r(edge(a))}`, `${r(b)},${r(edge(b))}`, `${r(b)},${r(other(b))}`, `${r(a)},${r(other(a))}`].join(' ');
+  return el('polygon', { points: pts, class: 'staff-seq__beam', 'data-level': piece.level });
+}
+
+interface TieArc {
+  from: number;
+  side: 'above' | 'below';
+  d: string;
+  top: number;
+  bottom: number;
+}
+
+/** Tie arcs between same-pitch heads of consecutive events: curving away from the stems, over any bar line between. */
+function tieArcs(layout: SequenceLayout, groups: readonly (readonly Note[])[], ties: readonly boolean[], m: LayoutMetrics): TieArc[] {
+  const out: TieArc[] = [];
+  groups.forEach((notes, i) => {
+    const next = groups[i + 1];
+    if (!ties[i] || !next) return;
+    const a = layout.events[i]!;
+    const b = layout.events[i + 1]!;
+    for (const h of a.heads) {
+      const id = noteId(notes[h.index]!);
+      const hn = b.heads.find((x) => noteId(next[x.index]!) === id);
+      if (!hn) continue;
+      const stem = a.stem ?? (h.pos >= MIDDLE_LINE ? 'down' : 'up'); // a whole note leans the way its stem would
+      const side = stem === 'up' ? 'below' : 'above';
+      const sign = side === 'below' ? 1 : -1;
+      const hwA = m.headWidth(a.value);
+      const hwB = m.headWidth(b.value);
+      const x1 = (a.dotX === null ? a.x + h.x + hwA / 2 : a.x + a.dotX + (m.dotWidth ?? 0)) + 1.5;
+      const x2 = b.x + hn.x - hwB / 2 - 1.5;
+      if (x2 - x1 < 6) continue;
+      const y = yOf(h.pos) + sign * TIE_OFFSET;
+      const rise = Math.max(7, Math.min(16, (x2 - x1) * 0.18));
+      const cx = (x1 + x2) / 2;
+      const outer = y + sign * 2 * rise;
+      const inner = y + sign * 2 * (rise - TIE_THICKNESS / 2);
+      const f = (n: number) => Math.round(n * 100) / 100;
+      const d = `M${f(x1)} ${f(y)}Q${f(cx)} ${f(outer)} ${f(x2)} ${f(y)}Q${f(cx)} ${f(inner)} ${f(x1)} ${f(y)}Z`;
+      out.push({ from: i, side, d, top: Math.min(y, y + sign * rise), bottom: Math.max(y, y + sign * rise) });
+    }
+  });
+  return out;
 }
 
 export interface MountedStaffSequence {

@@ -506,6 +506,9 @@ const PAIRS: Pair[] = [
   ['reveal', 'bg', 'large', 'focus ring when the staff sits on the page'],
   ['right', 'card', 'large', 'right note + ✓ (24px bold)'],
   ['wrong', 'card', 'large', 'wrong note + ✗ (24px bold)'],
+  ['muted', 'card', 'text', 'the pager label and a disabled Lower / Higher button (compose pages)'],
+  ['line', 'card', 'large', 'the dashed outline of a disabled Lower / Higher button'],
+  ['ink', 'secondary', 'text', 'an enabled Lower / Higher button'],
 ];
 
 /** `fg` at `alpha` over `bg`, as #rrggbb. */

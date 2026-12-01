@@ -13,6 +13,8 @@ import { FIND_ALL_MODE } from '../src/core/findAll';
 import { KEY_TO_STAFF_MODE, keyAnswerSpace } from '../src/core/keyToStaff';
 import { PLACE_IT_MODE, placeAnswerSpace } from '../src/core/placeIt';
 import { PARAMS, recall, type StudentState } from '../src/core/engine';
+import { openGentleStart } from '../src/core/gentleClef';
+import type { Clef } from '../src/core/music';
 import { CORE_MODES } from '../src/core/modes';
 import { newStudent } from '../src/core/engine';
 import { ITEMS } from '../src/core/items';
@@ -299,12 +301,19 @@ const LONG_SESSIONS = 60;
 const LONG_SEEDS = 25;
 const LONG_MARGIN = 0.05;
 let nameItLong: number | undefined;
-const longRate = (mode: SessionMode<string>, groups: string[]) => {
+/**
+ * Silver per run at 60 sessions. 25 seeds is too few for a rate near 0.05: its standard error is ~0.04 (Find All's "0.12" in #115
+ * was 3 silvers in 25 runs; over 800 seeds it is 0.059 +- 0.009 against Name It's 0.037: measurably easier, difference about 0.02 to 0.04, but inside the margin). The reference and
+ * Find All therefore use REFERENCE_SEEDS (about 2s each).
+ */
+const REFERENCE_SEEDS = 120;
+const longRate = (mode: SessionMode<string>, groups: string[], seeds = LONG_SEEDS) => {
   let silver = 0;
-  for (let seed = 1; seed <= LONG_SEEDS; seed++) silver += informedRun(mode, groups, seed, LONG_SESSIONS).silver;
-  return silver / LONG_SEEDS;
+  for (let seed = 1; seed <= seeds; seed++) silver += informedRun(mode, groups, seed, LONG_SESSIONS).silver;
+  return silver / seeds;
 };
-function informedRun(mode: SessionMode<string>, groups: string[], seed: number, sessions = INFORMED_SESSIONS) {
+/** `opener`: the clef whose fresh lane opens its first five notes first (what Both does, `openGentleStart`). */
+function informedRun(mode: SessionMode<string>, groups: string[], seed: number, sessions = INFORMED_SESSIONS, opener?: Clef) {
   const { engine } = mode;
   let state: StudentState | null = null;
   const spy: SessionMode<string> = {
@@ -319,7 +328,14 @@ function informedRun(mode: SessionMode<string>, groups: string[], seed: number, 
     },
     pCorrect: () => 0,
   };
-  return simulate({ mode: spy, groups, policy, sessions, seed });
+  return simulate({
+    mode: spy,
+    groups,
+    groupsFor: opener ? (st) => (openGentleStart(engine.set, st, opener), groups) : undefined,
+    policy,
+    sessions,
+    seed,
+  });
 }
 
 describe('guardrails: an informed guesser (answers of the open items only) gains nothing (D63)', () => {
@@ -347,14 +363,12 @@ describe('guardrails: an informed guesser (answers of the open items only) gains
       expect(rate, 'silvers per run').toBeLessThanOrEqual(letterMath ? 0.25 : (informedCeiling ?? MAX_SILVER_PER_RUN));
       expect(unlocked / INFORMED_SEEDS, 'unlocks per run').toBeLessThanOrEqual(letterMath ? 0.06 : 0.03);
     });
-    // TODO(#115): Find All reaches ~0.15 silver per run over 60 sessions (Name It ~0.03): only 7 letters, so a
-    // guesser who learns the open answers keeps stumbling into silvers. Needs a design decision (e.g. a stricter silver
-    // for single-lane modes); not fixed here because it would change owner-tuned pacing.
-    // TODO(#115): fix or accept Find All's 60-session rate (it.fails until then).
-    const longGap = name.startsWith('Find All') ? it.fails : it;
-    longGap(`${name}: over ${LONG_SESSIONS} sessions silver per run is ${letterMath ? 'under its measured ceiling (owner exception, #25)' : `no more than Name It's plus ${LONG_MARGIN}`}`, { timeout: 60000 }, () => {
-      const rate = longRate(mode, groups);
-      const reference = (nameItLong ??= mode === NAME_IT_MODE ? rate : longRate(NAME_IT_MODE, ['treble', 'bass']));
+    // #115: Find All is measurably easier than Name It (0.059 +- 0.009 against 0.037 +- 0.007 over 800 seeds, a difference of about
+    // 0.02 to 0.04 at 60 sessions) but inside the +0.05 margin; the old 0.12 was 3 silvers in 25 runs. It is held with REFERENCE_SEEDS runs so the noise cannot fail or pass it by luck.
+    const seeds = name.startsWith('Find All') ? REFERENCE_SEEDS : LONG_SEEDS;
+    it(`${name}: over ${LONG_SESSIONS} sessions silver per run is ${letterMath ? 'under its measured ceiling (owner exception, #25)' : `no more than Name It's plus ${LONG_MARGIN}`}`, { timeout: 60000 }, () => {
+      const rate = longRate(mode, groups, seeds);
+      const reference = (nameItLong ??= longRate(NAME_IT_MODE, ['treble', 'bass'], REFERENCE_SEEDS));
       expect(rate, 'silvers per run').toBeLessThanOrEqual(letterMath ? 0.65 : reference + LONG_MARGIN);
     });
   }
@@ -368,5 +382,84 @@ describe('guardrails: only new mastery is rewarded (D12, D14)', () => {
     expect(earned(0), 'something was earned at first').toBeGreaterThan(14);
     expect(earned(15), 'nothing after session 15').toBe(0);
     expect(r.gold).toBeGreaterThan(0);
+  });
+});
+
+// ───────────── single clef: the shared cases above use both clefs (the blind spot of #141) ─────────────
+
+/**
+ * With ONE clef chosen a lane starts with its own initial notes: 3 in Name It, Place It, Key to Staff, Note Catcher and Word
+ * Decoder, against 5 answers D104 asks for. An informed guesser then earns ~0.18 silver per 10-session run (0.57 over 60), 5x Name It.
+ * Both clefs get the five via `openGentleStart`; an explicit Treble or Bass does not (OWNER DECISION PENDING, #141: opening five costs
+ * the first silver about one session, every other milestone gets earlier). Those modes are `it.fails` below, with a reference proving
+ * the fix works and a ceiling so the gap cannot grow.
+ */
+const SINGLE_CLEF_MODES: [string, SessionMode<string>][] = [
+  ['Name It', NAME_IT_MODE],
+  ['Place It', PLACE_IT_MODE],
+  ['Key to Staff', KEY_TO_STAFF_MODE],
+  ['Note Catcher', NOTE_CATCHER_MODE],
+  ['Word Decoder', WORD_MODE],
+  ['Step or Skip', STEP_SKIP_MODE],
+  ['Key Signatures', KEY_SIG_MODE],
+  ['Melody Boss', MELODY_MODE],
+];
+/** 80 seeds: SE ~0.015 at the 0.18 an unfixed lane shows, ~0.01 at the bar (the shared 150 would add ~10s here). */
+const SINGLE_SEEDS = 80;
+const informedRate = (mode: SessionMode<string>, groups: string[], opener?: Clef) => {
+  let silver = 0;
+  for (let seed = 1; seed <= SINGLE_SEEDS; seed++) silver += informedRun(mode, groups, seed, INFORMED_SESSIONS, opener).silver;
+  return silver / SINGLE_SEEDS;
+};
+describe('guardrails: an informed guesser with ONE clef chosen (#141)', () => {
+  for (const [name, mode] of SINGLE_CLEF_MODES) {
+    // Bass differs from treble only in Word Decoder (12 words against 21); the other lanes are the same size.
+    for (const clef of name === 'Word Decoder' ? (['treble', 'bass'] as const) : (['treble'] as const)) {
+      const opens = mode.engine.set.laneInitialUnlock?.[clef] ?? mode.engine.set.initialUnlock ?? PARAMS.initialUnlock;
+      const unfixed = opens < 5;
+      (unfixed ? it.fails : it)(`${name} (${clef} only): silver per run stays at the Name It rate${unfixed ? ' (UNFIXED, owner decides #141)' : ''}`, { timeout: 30000 }, () => {
+        expect(informedRate(mode, [clef])).toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
+      });
+      if (unfixed) {
+        it(`${name} (${clef} only) reference: now under its measured ceiling; with five opening notes it meets the bar`, { timeout: 30000 }, () => {
+          expect(informedRate(mode, [clef]), 'today').toBeLessThanOrEqual(0.3);
+          expect(informedRate(mode, [clef], clef), 'with openGentleStart').toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
+        });
+      }
+    }
+  }
+});
+
+// ───────────── a perfect learner's first session (#147) ─────────────
+
+/**
+ * A child who answers every question right, fast, should earn something in the first session. Share of seeded first sessions
+ * with no silver, per mode (measured over 3,000 seeds: Letter Math 3.3%; every other mode 0 to 0.5%, 0 with the end-of-session revisit).
+ * Letter Math's owner-tuned pacing (#25) is not changed here: it is `it.fails` with a reference ceiling.
+ */
+const PERFECT_SEEDS = 150;
+const perfectNoSilver = (mode: SessionMode<string>, groups: string[]) => {
+  let none = 0;
+  for (let seed = 1; seed <= PERFECT_SEEDS; seed++) {
+    const r = simulate({ mode, groups, policy: knower<string>(1, 800, mode.engine.set.items.map((i) => mode.engine.answerOf(i.id))), sessions: 1, seed });
+    if (r.silver === 0) none++;
+  }
+  return none / PERFECT_SEEDS;
+};
+describe('guardrails: a perfect learner earns silver in the first session (#147)', () => {
+  // One entry per mode and lane choice (Note Catcher's window variants and the like share their lanes); Find All's far stage opens late.
+  const all: [string, SessionMode<string>, string[]][] = [
+    ...CASES.filter((c) => CORE_MODES.some((m) => m.engine === c.mode.engine)).map((c): [string, SessionMode<string>, string[]] => [c.name, c.mode, c.mode === FIND_ALL_MODE ? ['near'] : c.groups]),
+    ...SINGLE_CLEF_MODES.flatMap(([n, m]) => (['treble', 'bass'] as const).map((c): [string, SessionMode<string>, string[]] => [`${n} (${c} only)`, m, [c]])),
+  ];
+  const cases = all.filter(([, m, g], i) => all.findIndex(([, m2, g2]) => m2 === m && g2.join() === g.join()) === i);
+  for (const [name, mode, groups] of cases) {
+    const letterMath = name === 'Letter Math';
+    (letterMath ? it.fails : it)(`${name}: at most 2% of perfect first sessions earn no silver${letterMath ? ' (owner exception, #25: measured 3.3%)' : ''}`, () => {
+      expect(perfectNoSilver(mode, groups)).toBeLessThanOrEqual(0.02);
+    });
+  }
+  it('Letter Math reference: stays under its measured ceiling', () => {
+    expect(perfectNoSilver(LETTER_MATH_MODE, [LETTER_GROUP])).toBeLessThanOrEqual(0.08);
   });
 });

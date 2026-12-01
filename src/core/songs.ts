@@ -6,7 +6,8 @@
 // Which unlocks the kid has already been told about lives in Settings (`songsSeen`), per device.
 //
 // AUTHORING RULES (a test enforces them): the tune format of src/core/tune.ts, plus what the staff can draw
-// today (whole, half and quarter notes: no rests, ties or dotted values), only natural notes (Name It teaches
+// today (the staff and play-along now handle every duration, dot, rest and tie, but the library stays on whole, half
+// and quarter notes until the teacher check, #127), only natural notes (Name It teaches
 // sharps and flats later, so a song with one could never open), and `credit` with a source and the public-domain
 // licence. No lyrics in v1 (owner decision on #12). Songs are listed easiest first (see `byDifficulty`).
 // Only melodies that are public domain (traditional, or by composers long dead and published before 1930) go
@@ -15,9 +16,9 @@
 import { TEACHING_ORDER } from './items';
 import { type StudentState } from './engine';
 import { type MelodyItem, canUnlockPhrase, silverNoteIds } from './melodyBoss';
-import { type Clef, type Note, parseNote } from './music';
-import type { NoteValue } from './staffLayout';
-import { type Tune, autoChords, barBeats, parseTune, pitchesOf, tuneEvents } from './tune';
+import { type Clef } from './music';
+import { tuneStaff } from './tuneStaff';
+import { type Tune, autoChords, parseTune, pitchesOf, tuneEvents } from './tune';
 
 export interface Song extends Tune {
   title: string;
@@ -135,22 +136,13 @@ export function newlyUnlocked(name: StudentState | undefined, seen: readonly str
 
 // ───────────────────────────── drawing a song (shared by listening, #51, and play-along, #52) ─────────────────────────────
 
-/** What the staff needs to draw a song: one note per tune note (songs have no rests or ties), and where the bar lines fall. */
-export function songStaff(song: Song): { notes: Note[]; beats: NoteValue[]; bars: number[] } {
-  const notes = song.notes.map((n) => parseNote(n.pitch));
-  const beats = song.notes.map((n): NoteValue => (n.beats >= 4 ? 'whole' : n.beats >= 2 ? 'half' : 'quarter'));
-  const bar = barBeats(song.meter);
-  const bars: number[] = [];
-  let at = 0;
-  let barEnd = song.pickup ?? bar;
-  song.notes.forEach((n, i) => {
-    at += n.beats;
-    if (Math.abs(at - barEnd) < 1e-9) {
-      if (i < song.notes.length - 1) bars.push(i);
-      barEnd += bar;
-    }
-  });
-  return { notes, beats, bars };
+/**
+ * What the staff needs to draw a song: one event per tune note (rests included, so the staff index is the tune
+ * note index), with values, dots, ties, bar lines, meter and pickup (see `tuneStaff`). `taps[k]` is the staff
+ * index of the k-th note the player taps (rests and notes tied into need no tap); `tapOf` maps the other way.
+ */
+export function songStaff(song: Song) {
+  return tuneStaff(song);
 }
 
 /** The tune note (staff index) that each playback event starts, for moving the cursor from `onNote(eventIndex)`. */

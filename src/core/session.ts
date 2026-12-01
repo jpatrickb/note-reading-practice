@@ -3,7 +3,7 @@
 // and is generic over the mode's answer type `A` (a Letter unless the mode says otherwise).
 
 import { diagnose } from './diagnose';
-import { type Engine, type MasteryEvent, type Outcome, type Rng, type StudentState, nameEngine } from './engine';
+import { type Engine, type MasteryEvent, type Outcome, REVISIT_ACCURACY, REVISIT_MIN, type Rng, type StudentState, nameEngine } from './engine';
 import type { PracticeItem } from './itemset';
 import type { Letter } from './music';
 
@@ -55,7 +55,12 @@ export function isFinished(session: Session<string>): boolean {
 
 export function nextQuestion(session: Session<string>, state: StudentState, now: number, rng: Rng): Question {
   const remaining = session.length - session.results.length;
-  const pick = remaining <= FINISH_EASY ? 'finish' : 'normal';
+  // The last questions are easy wins; in a near-perfect session with no silver yet they revisit items answered
+  // right once, so a child who got everything right can still earn something (#147). A guesser never gets here.
+  const n = session.results.length;
+  const nearPerfect = n >= REVISIT_MIN && session.results.filter((r) => r.outcome === 'correct').length >= REVISIT_ACCURACY * n;
+  const noSilverYet = !session.events.some((e) => e.kind === 'silver');
+  const pick = remaining <= FINISH_EASY ? (nearPerfect && noSilverYet ? 'revisit' : 'finish') : 'normal';
   const recent = session.results.map((r) => ({ itemId: r.itemId, correct: r.outcome === 'correct' }));
   session.current = { itemId: session.mode.engine.selectItem(state, session.groups, now, rng, recent, pick), shownAt: now };
   return session.current;

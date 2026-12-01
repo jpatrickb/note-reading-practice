@@ -1,11 +1,14 @@
 import { type BrowserContext, type Page, expect, test } from '@playwright/test';
-import { codeFor, fakeCode } from '../tests/teacherFixtures';
+import { fakeCode } from '../tests/teacherFixtures';
+import { NOON_ISH, atLocal, codeForIn, freezeClock } from './support/fixedClock';
 
 // The teacher page (#42) with /api/* mocked by Playwright (never the real service). The mock is a tiny
 // read-only server: GET /api/sync, POST /api/sync/batch, GET /api/health. Every request is recorded, so
 // the tests can prove that nothing is ever written and that names never leave the page.
 
-test.use({ serviceWorkers: 'block' });
+test.use({ serviceWorkers: 'block', timezoneId: 'UTC' });
+// Every date is computed from one fixed instant (NOON_ISH, in UTC): the page, the mocked server and the fixtures.
+const NOW = NOON_ISH;
 
 interface Rec {
   progress: string;
@@ -16,10 +19,12 @@ interface Api {
   requests: { method: string; url: string; code: string | null; body: string | null }[];
   limitNext: number;
   offline: boolean;
+  /** The mocked server's clock (its Date header and updatedAt). */
+  at: number;
 }
 
 async function mockApi(api: Api, context: BrowserContext): Promise<void> {
-  const date = () => new Date().toUTCString();
+  const date = () => new Date(api.at).toUTCString();
   const json = (route: import('@playwright/test').Route, status: number, body: unknown, headers: Record<string, string> = {}) =>
     route.fulfill({ status, headers: { date: date(), ...headers }, contentType: 'application/json', body: JSON.stringify(body) });
   await context.route('**/api/**', async (route) => {
@@ -34,24 +39,25 @@ async function mockApi(api: Api, context: BrowserContext): Promise<void> {
     if (url.pathname === '/api/health') return json(route, 200, { ok: true });
     if (url.pathname === '/api/sync/batch' && req.method() === 'POST') {
       const { codes } = JSON.parse(req.postData() ?? '{}') as { codes: string[] };
-      return json(route, 200, { records: codes.map((c) => (api.records.has(c) ? { ...api.records.get(c), updatedAt: Date.now() } : null)) });
+      return json(route, 200, { records: codes.map((c) => (api.records.has(c) ? { ...api.records.get(c), updatedAt: api.at } : null)) });
     }
     if (url.pathname === '/api/sync' && req.method() === 'GET') {
       const code = req.headers()['x-sync-code'] ?? '';
       const rec = api.records.get(code);
-      return rec ? json(route, 200, { ...rec, updatedAt: Date.now() }) : json(route, 404, { error: 'not_found' });
+      return rec ? json(route, 200, { ...rec, updatedAt: api.at }) : json(route, 404, { error: 'not_found' });
     }
     return json(route, 405, { error: 'method_not_allowed' });
   });
 }
 
-const newApi = (): Api => ({ records: new Map(), requests: [], limitNext: 0, offline: false });
+const newApi = (): Api => ({ records: new Map(), requests: [], limitNext: 0, offline: false, at: NOW });
 const code = (n: number) => fakeCode(n);
 const progress = (name: { silver?: number; gold?: number; faded?: number }, extra: Record<string, { silver?: number }> = {}) =>
-  codeFor({ modes: { name: { learning: 2, ...name }, ...extra }, lastAgoHours: 6, daysAgo: [0, 1, 3] }, Date.now());
+  codeForIn('UTC', { modes: { name: { learning: 2, ...name }, ...extra }, lastAgoHours: 6, daysAgo: [0, 1, 3] }, NOW);
 
 async function open(page: Page, api: Api, context: BrowserContext) {
   await mockApi(api, context);
+  await freezeClock(context, api.at);
   await page.goto('/teacher.html');
 }
 
@@ -81,7 +87,7 @@ test('empty state explains the three steps, then two students show in the overvi
   await expect(page.getByTestId('empty')).toHaveCount(0);
 
   const ava = rows(page).filter({ hasText: 'Ava' });
-  await expect(ava).toContainText(/Today|Yesterday/); // the last answer was 6 hours ago: after midnight that is yesterday
+  await expect(ava).toContainText('Today'); // the last answer was 6 hours before the fixed clock, the same day
   await expect(ava).toContainText(/[0-3] of 4 days/);
   await expect(ava.getByLabel('3 silver')).toBeVisible();
   await expect(ava.getByLabel('1 gold')).toBeVisible();
@@ -223,3 +229,34 @@ test('remove everyone and forget this device is a two-step', async ({ page, cont
   await page.reload();
   await expect(page.getByTestId('empty')).toBeVisible();
 });
+
+// The label and the week count come from the same local day, whatever the time of day, week or zone.
+// Wednesday 2029-06-13 (week starts Monday 06-11) and Monday 2029-06-18; the last answer is 6 hours before "now".
+const CASES: { zone: string; wall: string; label: string; days: number }[] = [];
+for (const zone of ['America/Los_Angeles', 'Pacific/Auckland']) {
+  CASES.push(
+    { zone, wall: '2029-06-13 00:05', label: 'Yesterday', days: 1 }, // answered Tue 18:05; Tue counts, Sun does not
+    { zone, wall: '2029-06-13 05:59', label: 'Yesterday', days: 1 }, // answered Tue 23:59
+    { zone, wall: '2029-06-13 23:59', label: 'Today', days: 2 }, // answered Wed 17:59; today and Tue count
+    { zone, wall: '2029-06-18 00:05', label: 'Yesterday', days: 0 }, // Monday: Sunday's practice belongs to last week
+  );
+}
+for (const c of CASES) {
+  test.describe(`${c.zone} ${c.wall}`, () => {
+    test.use({ timezoneId: c.zone });
+    test(`the last answer reads "${c.label}" and the week shows ${c.days} of 4 days`, async ({ page, context }) => {
+      const at = atLocal(c.zone, c.wall);
+      const api = newApi();
+      api.at = at;
+      api.records.set(code(1), { progress: codeForIn(c.zone, { modes: { name: { silver: 3, learning: 2 } }, lastAgoHours: 6, daysAgo: [0, 1, 3] }, at), version: 1 });
+      await open(page, api, context);
+      await addStudent(page, 'Ava', code(1));
+      const ava = rows(page).filter({ hasText: 'Ava' });
+      await expect(ava).toHaveCount(1);
+      await expect(ava).toContainText(c.label);
+      await expect(ava).not.toContainText(c.label === 'Today' ? 'Yesterday' : 'Today');
+      await expect(ava).toContainText(`${c.days} of 4 days`);
+      await expect(ava.getByTitle(`${c.days} of 4 days this week`)).toBeVisible();
+    });
+  });
+}

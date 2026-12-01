@@ -18,7 +18,20 @@ const open = async (page: Page) => {
   await page.goto('/');
   await page.getByRole('button', { name: /Compose/ }).click();
 };
-const tapNote = (page: Page, id: string) => page.locator(`.staff-input__hit[data-note="${id}"]`).click();
+/**
+ * Tap a note the way a child does: on its ghost when it is open (taps pick the nearest ghost, #134), else along its
+ * line or space at the right-hand end, away from every ghost (a locked position, or a note on another page).
+ */
+async function tapNote(page: Page, id: string) {
+  const hit = page.locator(`.staff-input__hit[data-note="${id}"]`);
+  const pos = await hit.getAttribute('data-pos');
+  const head = page.locator(`.staff-input__open[data-pos="${pos}"] .staff-input__open-head`);
+  if (await head.count()) await head.click({ force: true });
+  else {
+    const box = (await hit.boundingBox())!;
+    await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2);
+  }
+}
 const noteCount = (page: Page) => page.locator('[data-testid="compose-song"] .staff-seq__group');
 
 test('with nothing mastered, Compose explains how to open it', async ({ page }) => {
@@ -117,4 +130,23 @@ test('targets are big enough and the page needs no scrolling', async ({ page }) 
   expect(small, 'buttons under 44px tall').toEqual([]);
   const size = page.viewportSize()!;
   if (size.width >= 800) expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
+});
+
+test('eighth notes: pick Eighth, notes beam in pairs and the bar still fills', async ({ page }) => {
+  await seed(page, ['C4', 'D4', 'E4', 'F4', 'G4']);
+  await open(page);
+  await page.getByTestId('compose-length').getByText('Eighth').click();
+  for (const n of ['C4', 'D4', 'E4', 'F4']) await tapNote(page, n);
+  await expect(noteCount(page)).toHaveCount(4);
+  // Two pairs joined by beams inside the song staff; no flags.
+  await expect(page.locator('[data-testid="compose-song"] polygon.staff-seq__beam')).not.toHaveCount(0);
+  await expect(page.locator('[data-testid="compose-song"] .staff-seq__flag')).toHaveCount(0);
+  // Two beats of eighths, then a whole note: it crosses the bar line, so it is drawn as two tied halves.
+  await page.getByTestId('compose-length').getByText('Whole').click();
+  await tapNote(page, 'G4');
+  await expect(page.locator('[data-testid="compose-song"] path.staff-seq__tie')).toHaveCount(1);
+  // The length buttons and the page fit without sideways scroll.
+  const seg = page.getByTestId('compose-length');
+  expect(await seg.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 });
