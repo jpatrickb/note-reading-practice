@@ -204,6 +204,14 @@ export class PlayShell<A extends string = string> {
     this.ask();
   }
 
+  /** The question on screen is a by-ear one and the sound is off. */
+  private earSilenced(): boolean {
+    const { session } = this.host;
+    if (!session.current || !this.host.isMuted?.()) return false;
+    const group = session.mode.engine.set.groupOf(session.mode.engine.set.get(session.current.itemId));
+    return (this.mode.earGroups ?? []).includes(group);
+  }
+
   /** Removes the ear lanes from the session's lanes; false when that would leave none. */
   private dropEar(): boolean {
     const ear = this.mode.earGroups ?? [];
@@ -243,6 +251,7 @@ export class PlayShell<A extends string = string> {
     const { session, state } = this.host;
     if (this.host.placement) return this.active() && this.phase === 'asking' ? this.answerPlacement(answer) : undefined;
     if (!this.active() || this.phase !== 'asking' || !session.current) return;
+    if (this.earSilenced()) return; // an ear question without sound is never answered, whichever way the answer came in
     if (performance.now() < this.settleUntil) return; // the double tap of a skip
     if (this.stale.size > 0) return; // released after the question changed: that press was for the last one
     const itemId = session.current.itemId;
@@ -360,6 +369,8 @@ export class PlayShell<A extends string = string> {
     }
     if (this.phase === 'asking') {
       if (performance.now() < this.settleUntil || e.repeat) return;
+      // A by-ear question with the sound off takes no answer key at all, "?" included: nothing is recorded.
+      if (this.earSilenced()) return;
       const a = this.input.fromKey(e);
       if (a !== undefined) {
         e.preventDefault();

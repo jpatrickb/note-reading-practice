@@ -43,7 +43,7 @@ afterEach(() => vi.useRealTimers());
 
 describe('Snowman hear lane with the sound off', () => {
   it('a hear question met with sound off cannot be answered blind, and can be left with no score', async () => {
-    setup(['hear', 'spell']);
+    const shell = setup(['hear', 'spell']);
     await tick();
     // Get to a hear question (spelling answered with "?" on the way).
     for (let i = 0; i < 30 && lane() !== 'hear'; i++) {
@@ -58,6 +58,7 @@ describe('Snowman hear lane with the sound off', () => {
     expect(q('[data-testid=hear-major]')).toHaveProperty('disabled', true);
     for (let i = 0; i < 3; i++) q('[data-testid=hear-major]').click();
     q('.snow-hear-pad [data-answer="?"]').click();
+    for (const key of ['?', '/', '1', '2']) shell.onKey(new KeyboardEvent('keydown', { key }));
     expect(session.results).toHaveLength(done);
     // Leave: another question, nothing scored, and no ear question for the rest of the session even with sound back.
     q('[data-testid=snow-skip-ear]').click();

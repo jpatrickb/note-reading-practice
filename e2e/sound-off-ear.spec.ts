@@ -38,6 +38,10 @@ async function startSnow(page: Page) {
   await skipPlacement(page);
 }
 
+/** Everything the app saved, as one string: a muted ear question must leave it byte-identical. */
+const saved = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort()));
+const PRESS = ['?', '/', '1', '2', 'a', 'B', 'Backspace', 'r', 'R'];
+
 const lane = async (page: Page) => (await page.getByTestId('snow-question').getAttribute('data-lane'))!;
 
 test('Snowman started with the sound off never asks a hear question', async ({ page }) => {
@@ -66,6 +70,12 @@ test('Snowman: sound goes off during a hear question: no blind answer, a way out
   await expect(page.getByTestId('snow-nosound')).toBeVisible();
   await expect(page.getByTestId('hear-major')).toBeDisabled();
   await expect(page.locator('.snow-hear-pad [data-answer="?"]')).toBeDisabled();
+  // Keys cannot answer it either: "?" and "/" record nothing, the saved state stays byte-identical.
+  const before = await saved(page);
+  for (const k of PRESS) await page.keyboard.press(k);
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  await expect(page.getByTestId('snow-nosound')).toBeVisible();
+  expect(await saved(page)).toBe(before);
   await page.getByTestId('snow-skip-ear').click();
   await expect(page.getByTestId('snow-question')).toBeVisible();
   expect(await lane(page)).not.toBe('hear');
@@ -87,6 +97,11 @@ test('Echo with the sound off keeps its message and can be left through the X', 
   await page.getByRole('button', { name: /Start/ }).click();
   await skipPlacement(page);
   await expect(page.getByTestId('echo-status')).toContainText('or the X to go back');
+  const before = await saved(page);
+  for (const k of PRESS) await page.keyboard.press(k);
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  await expect(page.getByTestId('echo-status')).toContainText('needs sound');
+  expect(await saved(page)).toBe(before);
   await page.getByRole('button', { name: 'Stop and go home' }).click();
   await expect(page.getByRole('heading', { name: /What do you want to practice/ })).toBeVisible();
 });
