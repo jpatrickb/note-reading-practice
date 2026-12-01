@@ -112,3 +112,23 @@ test('targets are big enough and the page needs no scrolling', async ({ page }) 
   const size = page.viewportSize()!;
   if (size.width >= 800) expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
 });
+
+test('eighth notes: pick Eighth, notes beam in pairs and the bar still fills', async ({ page }) => {
+  await seed(page, ['C4', 'D4', 'E4', 'F4', 'G4']);
+  await open(page);
+  await page.getByTestId('compose-length').getByText('Eighth').click();
+  for (const n of ['C4', 'D4', 'E4', 'F4']) await tapNote(page, n);
+  await expect(noteCount(page)).toHaveCount(4);
+  // Two pairs joined by beams inside the song staff; no flags.
+  await expect(page.locator('[data-testid="compose-song"] polygon.staff-seq__beam')).not.toHaveCount(0);
+  await expect(page.locator('[data-testid="compose-song"] .staff-seq__flag')).toHaveCount(0);
+  // Two beats of eighths, then two half notes: the second crosses the bar line and is tied.
+  await page.getByTestId('compose-length').getByText('Half').click();
+  await tapNote(page, 'G4');
+  await tapNote(page, 'G4');
+  await expect(page.locator('[data-testid="compose-song"] path.staff-seq__tie')).toHaveCount(1);
+  // The length buttons and the page fit without sideways scroll.
+  const seg = page.getByTestId('compose-length');
+  expect(await seg.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+});

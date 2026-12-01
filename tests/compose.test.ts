@@ -202,3 +202,35 @@ describe('playback with the accompaniment', () => {
     }
   });
 });
+
+describe('eighth notes (#128)', () => {
+  it('are a choice, and fill a bar in pairs', () => {
+    const c = build(['C4', 0.5], ['D4', 0.5], ['E4', 1], ['G4', 2]);
+    const { pieces, bars } = layout(c);
+    expect(pieces.map((p) => p.beats)).toEqual([0.5, 0.5, 1, 2]);
+    expect(bars).toEqual([3]);
+    expect(validateTune(toTune(c)!)).toEqual([]);
+  });
+  it('a note crossing the bar line splits into tied pieces, a dotted quarter when 1.5 beats are left', () => {
+    const c = build(['C4', 1], ['D4', 1], ['E4', 0.5], ['G4', 2]);
+    const { pieces } = layout(c);
+    expect(pieces.map((p) => [p.beats, !!p.tie])).toEqual([[1, false], [1, false], [0.5, false], [1.5, true], [0.5, false]]);
+    const t = toTune(c)!;
+    expect(validateTune(t)).toEqual([]);
+    expect(t.notes.filter((n) => n.tie)).toHaveLength(1);
+  });
+  it('without eighths the splitting is unchanged', () => {
+    const c = build(['C4', 1], ['D4', 4]);
+    expect(layout(c).pieces.map((p) => p.beats)).toEqual([1, 2, 1, 1]);
+  });
+  it('the last bar is filled with rests, including an eighth rest', () => {
+    const t = toTune(build(['C4', 1], ['D4', 1], ['E4', 1], ['G4', 0.5]))!;
+    expect(t.notes.slice(-1)[0]).toEqual({ pitch: 'R', beats: 0.5 });
+    expect(validateTune(t)).toEqual([]);
+  });
+  it('a saved tune with eighths opens again for editing', () => {
+    const c = build(['C4', 0.5], ['D4', 0.5], ['E4', 1], ['G4', 2]);
+    expect(fromTune(toTune(c)!)).toEqual(c);
+    expect(setNoteBeats(c, 2, 0.5).ok).toBe(true);
+  });
+});

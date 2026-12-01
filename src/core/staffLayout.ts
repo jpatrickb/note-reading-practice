@@ -63,7 +63,10 @@ export function stemSpan(sorted: readonly number[], stem: StemDir, extra = 0): {
 /** Stem direction for a beamed group: set by the note farthest from the middle line (down on a tie). */
 export function groupStemDirection(positions: readonly number[]): StemDir {
   let far = 0;
-  for (const p of positions) if (Math.abs(p - MIDDLE_LINE) > Math.abs(far)) far = p - MIDDLE_LINE;
+  for (const p of positions) {
+    const d = p - MIDDLE_LINE;
+    if (Math.abs(d) > Math.abs(far) || (Math.abs(d) === Math.abs(far) && d > 0)) far = d;
+  }
   return far > 0 ? 'down' : far < 0 ? 'up' : 'down';
 }
 
