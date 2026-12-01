@@ -19,6 +19,7 @@ import {
   sharpsOrFlats,
   tonicTriad,
   keyTitle,
+  minorTitle,
 } from '../core/keySignatures';
 import { coreMode } from '../core/modes';
 import { type AnswerName, type Clef } from '../core/music';
@@ -109,9 +110,9 @@ export function keySigInput(onAnswer: (answer: string | null) => void): KeySigIn
         draw();
       }
     },
-    markRight: (id) => (keySigItem(id).rung === 'name' ? pad.markRight(id) : slotRow),
+    markRight: (id) => (keySigItem(id).rung !== 'inKey' ? pad.markRight(id) : slotRow),
     markWrong(id, answer) {
-      if (keySigItem(id).rung === 'name') return pad.markWrong(id, `pad:${answer}` as AccidentalAnswer);
+      if (keySigItem(id).rung !== 'inKey') return pad.markWrong(id, `pad:${answer}` as AccidentalAnswer);
       const want = keySigAnswer(keySigItem(id)).split(' ');
       picked = answer.split(' ');
       wrong = picked.map((n, i) => n !== want[i]);
@@ -142,8 +143,9 @@ export function keySignaturesPlay(host: PlayHost<string>, synth: Synth): PlayShe
     promptEl.dataset.item = item.id;
     const answer = reveal ? keySigAnswer(item) : '';
     let staff: SVGSVGElement;
-    if (item.rung === 'name') {
-      staff = renderKeyStaff(item.key.count, item.clef, { state: reveal ?? 'idle', label: reveal ? shown(answer) : undefined });
+    if (item.rung !== 'inKey') {
+      const label = item.rung === 'minor' ? minorTitle(answer) : shown(answer);
+      staff = renderKeyStaff(item.key.count, item.clef, { state: reveal ?? 'idle', label: reveal ? label : undefined });
     } else {
       const want = answer ? answer.split(' ') : [];
       const got = input?.given() ?? [];
@@ -180,7 +182,7 @@ export function keySignaturesPlay(host: PlayHost<string>, synth: Synth): PlayShe
       if (when === 'ask') return;
       const item = keySigItem(id);
       if (item.rung === 'inKey') return soundingMidis(item).forEach((m, i) => synth.note(frequencyOf(m), i * 0.55, 0.9));
-      const [r, t, f] = tonicTriad(item.key);
+      const [r, t, f] = tonicTriad(item.key, item.rung === 'minor');
       [r, t, f].forEach((m, i) => synth.note(frequencyOf(m), i * 0.2, 0.7));
       synth.chord([r, t, f], 0.6, 1.0);
     },
@@ -189,7 +191,11 @@ export function keySignaturesPlay(host: PlayHost<string>, synth: Synth): PlayShe
       const hint = keySigHint(item);
       const target = keySigAnswer(item);
       const answerIs =
-        item.rung === 'name' ? `This is ${keyTitle(item.key)}.` : `In ${keyTitle(item.key)} these notes are ${showAll(target)}.`;
+        item.rung === 'name'
+          ? `This is ${keyTitle(item.key)}.`
+          : item.rung === 'minor'
+            ? `This is ${minorTitle(target)}.`
+            : `In ${keyTitle(item.key)} these notes are ${showAll(target)}.`;
       const kind = keySigMistake(item, answer);
       const lead = kind
         ? `${kind} ${answerIs}`
@@ -283,7 +289,7 @@ export function renderKeySigMap(state: StudentState, now: number, lanes?: readon
                 title: lvl === 'locked' ? 'Coming soon' : label,
                 style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
               },
-              lvl === 'locked' ? '' : shown(item.key.name),
+              lvl === 'locked' ? '' : item.rung === 'minor' ? `${shown(keySigAnswer(item))}m` : shown(item.key.name),
             );
           }),
         ),
@@ -299,6 +305,7 @@ export function renderKeySigMap(state: StudentState, now: number, lanes?: readon
         clefs.length > 1 && h('h3', { class: 'map-head' }, clef === 'treble' ? 'Treble clef' : 'Bass clef'),
         row('Name the key', items.filter((i) => i.rung === 'name')),
         row('Spell notes in a key', items.filter((i) => i.rung === 'inKey')),
+        row('Name the minor key', items.filter((i) => i.rung === 'minor')),
       ];
     }),
   );
