@@ -141,6 +141,24 @@ test.describe('two tabs, one browser', () => {
     await stop(a);
   });
 
+  test('safety net, no lock: a running session is never changed by another tab\u2019s progress (its questions stay on what it started with)', async ({ context }) => {
+    const { a, b } = await twoTabs(context, {}, { lock: 'grant' });
+    await startLetters(b);
+    await answer(b, 1);
+    const open = new Set(Object.entries((await read(b, LM))!.items).filter(([, it]) => it.unlocked).map(([id]) => id));
+    // Another tab saves a far richer Letter Math (every question open) while B's session runs.
+    await a.evaluate((json) => localStorage.setItem('nrp:v1:state:letters', json), JSON.stringify(played.letters!));
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      seen.push((await b.getByTestId('lm-question').getAttribute('data-item'))!);
+      await answer(b, 1);
+    }
+    // B's own engine may open a new question or two as it answers; it must not suddenly draw from the other tab's whole lane.
+    expect(seen.filter((id) => !open.has(id)).length).toBeLessThanOrEqual(2);
+    // The richer progress is not lost: it is in storage, merged.
+    expect(unlocked(await read(b, LM))).toBeGreaterThan(open.size + 20);
+  });
+
   test('different modes: loading a code that carries one mode leaves the other mode alone', async ({ context }) => {
     const { a, b } = await twoTabs(context);
     await startLetters(a);
@@ -229,6 +247,9 @@ test.describe('two tabs, one browser', () => {
     // The tab that restored plays on normally too (it adopted the new generation).
     await stop(a);
     await b.getByRole('button', { name: 'Back' }).click();
+    // The window that restored is current: leaving the Save screen does not tell it about a change "from another window".
+    await expect(b.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expect(b.getByText(/updated from another window/i)).toHaveCount(0);
     await startLetters(b);
     await answer(b, 1);
     expect(sumN(await read(b, LM))).toBeGreaterThan(sumN(low));
@@ -364,6 +385,8 @@ test.describe('two tabs, one browser', () => {
     await b.getByRole('radio', { name: /Letter Math/ }).click();
     await b.getByRole('button', { name: /Start/ }).click();
     await expect(b.getByTestId('play-elsewhere')).toBeVisible();
+    // Everything behind the question is inert and hidden from screen readers.
+    await expect(b.locator('[inert][aria-hidden=true]')).toHaveCount(1);
     for (let i = 0; i < 4; i++) {
       await b.keyboard.press('Tab');
       expect(await b.evaluate(() => !!document.activeElement?.closest('[data-testid=play-elsewhere]'))).toBe(true);
