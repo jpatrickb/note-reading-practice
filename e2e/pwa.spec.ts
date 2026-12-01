@@ -102,6 +102,25 @@ test('the manifest is linked and valid, and its icons load', async ({ page, requ
   expect(pngSize(await (await request.get(new URL(touch!, page.url()).href)).body())).toBe('180x180');
 });
 
+// #173: on a first visit the page loads exactly once. The very first worker claims the page within milliseconds; it
+// once looked like an "update" and reloaded the page (seen on iPad WebKit, 150 ms after sw.js was fetched). Runs
+// on every project, WebKit included, with a fresh context each time.
+test('a first visit loads the page once: no reload when the first worker takes over, and no update banner', async ({ page }) => {
+  test.skip(!!process.env.E2E_BASE_URL, 'counts a local build');
+  const documents: string[] = [];
+  page.on('request', (r) => {
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) documents.push(r.url());
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Note Reader/ })).toBeVisible();
+  await waitForServiceWorker(page);
+  // Longer than the 3 s fallback reload an applied update has, so a late reload cannot slip past.
+  await page.waitForTimeout(4000);
+  await expect(page.getByTestId('update-ready')).toHaveCount(0);
+  expect(documents).toHaveLength(1);
+  expect(await page.evaluate(() => performance.getEntriesByType('navigation').length)).toBe(1);
+});
+
 test.describe('service worker (Chromium only)', () => {
   // Playwright can't emulate offline mode for service workers in WebKit, so these run in Chromium.
   // The real-iPad check is manual (see the PR's checklist).
