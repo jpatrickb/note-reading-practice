@@ -89,6 +89,31 @@ async function registerServiceWorker(screen: () => string | undefined): Promise<
   });
 }
 
+/** The version of the service worker controlling this page (what the offline copy is), or null if none answers within a second. */
+export function serviceWorkerVersion(): Promise<string | null> {
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+  const controller = sw?.controller;
+  if (!sw || !controller) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const finish = (v: string | null) => {
+      clearTimeout(timer);
+      sw.removeEventListener('message', onMessage);
+      resolve(v);
+    };
+    const onMessage = (e: MessageEvent) => {
+      const v = (e.data as { nrpVersion?: unknown } | null)?.nrpVersion;
+      if (typeof v === 'string') finish(v);
+    };
+    const timer = setTimeout(() => finish(null), 1000);
+    sw.addEventListener('message', onMessage);
+    try {
+      controller.postMessage('version');
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 /** Start the PWA features. `screen` reports the current screen (the update waits for "home"). */
 export function startPwa(screen: () => string | undefined): void {
   const touched = () => (interacted = true);

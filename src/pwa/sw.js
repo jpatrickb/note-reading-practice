@@ -54,6 +54,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('message', (event) => {
   if (event.data === 'skip-waiting') self.skipWaiting();
+  else if (event.data === 'version' && event.source) event.source.postMessage({ nrpVersion: VERSION }); // for the build line on the Save screen
 });
 
 /** The cached copy of `url` from this version, else the network. */

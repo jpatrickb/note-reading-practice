@@ -658,3 +658,11 @@ describe('installUnlock tells the synth which gesture it was', () => {
     off();
   });
 });
+
+describe('the build line', () => {
+  it('names the build, and the offline copy when a service worker answers', async () => {
+    const { buildStampText } = await import('../src/ui/pwa');
+    expect(buildStampText('abc1234', null)).toBe('Build abc1234');
+    expect(buildStampText('abc1234', '0123456789abcdef')).toBe('Build abc1234 · offline copy 01234567');
+  });
+});
