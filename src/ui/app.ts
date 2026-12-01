@@ -1124,6 +1124,9 @@ export class App {
                 const d = m.counts(this.profile[m.core.id]!);
                 return h('p', { class: 'muted', 'data-testid': 'import-less', 'data-mode': m.id }, `Careful: this code has ${c.gold} gold and ${c.silver} silver in ${m.title}; this device has ${d.gold} and ${d.silver}.`);
               }),
+              lessThanDevice.length > 0 && this.sync.code !== null
+                ? h('p', { class: 'muted', 'data-testid': 'import-sync-note' }, 'Sync is on: the next sync brings back any higher levels already saved with your sync code, because sync never lowers a level.')
+                : null,
               h(
                 'div',
                 { class: 'row' },

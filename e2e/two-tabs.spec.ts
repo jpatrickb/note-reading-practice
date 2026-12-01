@@ -669,4 +669,27 @@ test.describe('two tabs with sync on', () => {
     expect(api.puts).toBe(0);
     expect(medals(await read(b, LM))).toBe(medals(low));
   });
+  test('the Load screen says sync will bring back higher levels, only with sync on and a lower code', async ({ context, browser }) => {
+    const api = { record: null as { progress: string; version: number } | null, puts: 0, hold: null as Promise<void> | null };
+    const { a } = await syncTabs(context, api, { letters: played.letters! });
+    await a.setViewportSize({ width: 390, height: 844 });
+    await a.getByRole('button', { name: /Save/ }).first().click();
+    await a.getByLabel('Progress code to load').fill(lowCode());
+    await a.getByRole('button', { name: 'Load…' }).click();
+    const note = a.getByTestId('import-sync-note');
+    await expect(note).toBeVisible();
+    await expect(note).toHaveText('Sync is on: the next sync brings back any higher levels already saved with your sync code, because sync never lowers a level.');
+    await expect(a.getByTestId('confirm-import')).toBeInViewport();
+    // Sync off (a fresh browser context, nothing seeded): no note.
+    const off = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const p = await off.newPage();
+    await p.addInitScript((l) => localStorage.setItem('nrp:v1:state:letters', l), JSON.stringify(played.letters));
+    await p.goto('/');
+    await p.getByRole('button', { name: /Save/ }).first().click();
+    await p.getByLabel('Progress code to load').fill(lowCode());
+    await p.getByRole('button', { name: 'Load…' }).click();
+    await expect(p.getByTestId('import-less')).toBeVisible();
+    await expect(p.getByTestId('import-sync-note')).toHaveCount(0);
+    await off.close();
+  });
 });
