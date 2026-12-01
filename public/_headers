@@ -36,3 +36,15 @@
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-cache
   Referrer-Policy: no-referrer
+
+# The sound-check page (owner diagnostic): same treatment as /teacher. Not linked from anywhere.
+/sound-check
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-cache
+  Referrer-Policy: no-referrer
+/sound-check.html
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-cache
+  Referrer-Policy: no-referrer
+/sound-check-build.json
+  Cache-Control: no-cache
