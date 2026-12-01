@@ -10,6 +10,7 @@ import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
 import { SYNC_KEY, type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
 import { SyncManager } from '../core/syncManager';
+import { PLAY_KEY, PlayLock } from '../core/playLock';
 import { ProfileStore, progressKeys } from '../core/profileStore';
 import { restoreBackup, restoreOffer } from '../core/syncRestore';
 import {
@@ -55,6 +56,8 @@ type Screen = 'compose' | 'home' | 'play' | 'summary' | 'map' | 'save' | 'import
 type ClefChoice = 'treble' | 'bass' | 'both';
 
 const OFFSET_KEY = 'nrp:debug:clockOffset';
+/** The screens of a game session (or a placement round): the window on one of these holds the play lock. */
+const PLAY_SCREENS = ['offer', 'play', 'placed'];
 
 const clefsFor = (c: ClefChoice): Clef[] => (c === 'both' ? ['treble', 'bass'] : [c]);
 const choiceOf = (clefs: readonly Clef[]): ClefChoice => (clefs.length === 2 ? 'both' : clefs[0]!);
@@ -73,8 +76,17 @@ export class App {
   private readonly ps = new ProfileStore(localStorage);
   /** Another tab saved, and this one has not taken it up yet (it waits for a moment that is not mid-question). */
   private pendingRefresh = false;
-  /** Progress was replaced in another tab while a session ran here, so the session's answers were not saved. */
-  private lostPlay = false;
+  /** Progress was replaced in another tab while a session ran here: the session ends at its next safe point. */
+  private interrupt = false;
+  /** The family has already been told about that (so the later refresh does not say it again). */
+  private noted = false;
+  /** Numbers changed from another tab while this one showed them: repaint when this tab is looked at again (never on every answer elsewhere). */
+  private viewStale = false;
+  /** One window plays at a time (see playLock.ts). */
+  private readonly lock: PlayLock;
+  private lockAsk = false;
+  /** How to start again, for "Play here instead". */
+  private lastStart: (() => void) | null = null;
   private importCode = '';
   /** Optional sync (#41): off unless the family turned it on on the Save screen. */
   private readonly sync: SyncManager;
@@ -130,16 +142,40 @@ export class App {
       },
     });
     window.addEventListener('online', () => this.sync.request('online'));
+    this.lock = new PlayLock(
+      {
+        ...(typeof navigator !== 'undefined' && 'locks' in navigator ? { locks: navigator.locks as never } : {}),
+        store: localStorage,
+        now: () => Date.now(),
+        setInterval: (fn, ms) => window.setInterval(fn, ms),
+        clearInterval: (hd) => window.clearInterval(hd as number),
+      },
+      () => this.playTakenOver(),
+    );
     const watched = [...progressKeys(), 'nrp:v1:settings'];
     window.addEventListener('storage', (e) => {
       // Another tab turned sync off (or restored): follow it, so this tab never syncs a code that was turned off.
       if (e.key === null || e.key === SYNC_KEY) this.sync.reload();
+      if (e.key === PLAY_KEY) this.lock.check();
       if (e.storageArea !== localStorage || (e.key !== null && !watched.includes(e.key))) return;
       this.pendingRefresh = true;
       if (!this.canRefresh()) return; // go() takes it up when the screen is not mid-decision
-      const changed = this.takeUpStorage();
+      // Only the numbers: nothing is rebuilt under a kid who is looking at this screen (no focus jump, no moment used up).
+      if (this.takeUpStorage()) this.viewStale = true;
+    });
+    const repaint = () => {
+      if (!this.viewStale || !this.canRefresh() || document.visibilityState !== 'visible') return;
+      this.viewStale = false;
       const screen = this.root.dataset.screen;
-      if (changed && (screen === 'home' || screen === 'map')) this.go(screen);
+      if (screen === 'home' || screen === 'map') this.go(screen);
+    };
+    document.addEventListener('visibilitychange', repaint);
+    window.addEventListener('focus', repaint);
+    // A window that is leaving (or going into the back/forward cache) lets go of the play lock; coming back takes it again.
+    window.addEventListener('pagehide', () => this.lock.release());
+    window.addEventListener('pageshow', (e) => {
+      if (!e.persisted || !PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) return;
+      void this.lock.acquire().then((r) => r === 'busy' && this.playTakenOver());
     });
     this.sync.request('start');
 
@@ -184,8 +220,9 @@ export class App {
       if (this.root.dataset.screen !== 'theme') applyTheme(getTheme(this.settings.theme));
     }
     if (outcome === 'replaced') {
-      this.toast(this.lostPlay ? 'Your progress was replaced in another window, so that last practice wasn’t kept.' : 'Your progress was updated from another window.', 'unlock');
-      this.lostPlay = false;
+      if (!this.noted) this.toast('Your progress was updated from another window.', 'unlock');
+      this.noted = false;
+      this.interrupt = false;
     }
     if (outcome !== 'same') this.sync.resume();
     return outcome !== 'same';
@@ -245,7 +282,69 @@ export class App {
   private saveMode(mode: UiMode): void {
     // A running session is never changed from here: other tabs' progress goes to storage now and into memory later.
     const outcome = this.ps.saveMode(this.profile[mode.core.id]!, mode.core, this.root.dataset.screen === 'play');
-    if (outcome === 'stale') this.lostPlay = true;
+    if (outcome === 'stale' && !this.interrupt) {
+      // Told at once, and the session ends at its next safe point: at most this one answer is lost.
+      this.interrupt = true;
+      this.noted = true;
+      this.toast('Your progress was replaced in another window, so this practice isn’t being kept. Let’s start again from there.', 'unlock');
+    }
+  }
+
+  /** Another window took the play lock (the family chose to play there): this session ends calmly, with what it saved. */
+  private playTakenOver(): void {
+    if (!PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) return;
+    const answered = this.session && !this.placing ? summarize(this.session).total > 0 : false;
+    this.toast('You started playing in another window, so this practice ended here.', 'unlock');
+    this.go(answered ? 'summary' : 'home');
+  }
+
+  /** Hold the play lock while a session runs. Busy = another window is playing: ask before taking over. */
+  private holdPlayLock(): void {
+    if (this.lock.held) return;
+    void this.lock.acquire().then((r) => {
+      if (!PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) return this.lock.release();
+      if (r === 'busy') this.askPlayHere();
+    });
+  }
+
+  private askPlayHere(): void {
+    if (this.lockAsk) return;
+    const start = this.lastStart;
+    this.go('home');
+    this.lockAsk = true;
+    const close = () => {
+      this.lockAsk = false;
+      box.remove();
+    };
+    const box = h(
+      'div',
+      { class: 'lock-ask', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Playing in another window', 'data-testid': 'play-elsewhere' },
+      h(
+        'section',
+        { class: 'card' },
+        h('p', {}, 'You’re playing in another window. Play here instead?'),
+        h(
+          'div',
+          { class: 'row' },
+          h(
+            'button',
+            {
+              class: 'primary',
+              'data-testid': 'play-here',
+              onClick: () =>
+                void this.lock.acquire(true).then(() => {
+                  close();
+                  start?.();
+                }),
+            },
+            'Play here instead',
+          ),
+          h('button', { class: 'secondary', 'data-testid': 'play-not-now', onClick: close }, 'Not now'),
+        ),
+      ),
+    );
+    document.body.append(box);
+    box.querySelector<HTMLElement>('[data-testid=play-here]')?.focus();
   }
 
   /** The mode the home screen has chosen: the saved one if it is known and open, else Name It. */
@@ -280,7 +379,9 @@ export class App {
     clear(this.root);
     this.root.dataset.screen = screen;
     delete this.root.dataset.layout;
-    if (this.pendingRefresh && this.canRefresh()) this.takeUpStorage();
+    if ((this.pendingRefresh || this.ps.isStale()) && this.canRefresh()) this.takeUpStorage();
+    if (PLAY_SCREENS.includes(screen)) this.holdPlayLock();
+    else this.lock.release();
     setWorldMode(screen);
     // A finished session is the moment to sync (debounced; never during a game). Leaving a game runs what waited.
     if (screen === 'summary' || screen === 'placed') this.sync.request('session-end');
@@ -591,7 +692,9 @@ export class App {
   /** Start practice. A mode that opts in offers placement first, on a lane with no progress only. */
   private startPlay(mode: UiMode, offer = true, offerBoth = false): void {
     this.synth.unlock();
-    if (this.canRefresh()) this.takeUpStorage(); // start from the newest progress, whichever tab earned it
+    this.lastStart = () => this.startPlay(mode, offer, offerBoth);
+    this.interrupt = false;
+    this.takeUpStorage(); // start from the newest progress, whichever tab earned it (a session is not running yet)
     // Both starts gently (#137): the clefs practiced now come from progress; an explicit Treble or Bass is used as chosen.
     // `chosen` is the new menu's one clef switch for a clef-based game (else the mode's own saved choice).
     const chosen = this.clefsFor(mode);
@@ -626,6 +729,7 @@ export class App {
       state: this.profile[mode.core.id]!,
       now: () => this.now(),
       save: () => this.saveMode(mode),
+      interrupted: () => this.interrupt,
       announce: (events: MasteryEvent[]) => this.announce(events),
       muteButton: () => this.muteButton(),
       quit: () => this.go('home'),

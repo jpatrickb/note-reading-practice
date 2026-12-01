@@ -53,6 +53,8 @@ export interface PlayHost<A extends string = string> {
   state: StudentState;
   now(): number;
   save(): void;
+  /** True once this session cannot go on (its progress was replaced in another window): it ends at the next safe point, between questions. */
+  interrupted?(): boolean;
   announce(events: MasteryEvent[]): void;
   muteButton(): HTMLElement;
   quit(): void;
@@ -266,6 +268,7 @@ export class PlayShell<A extends string = string> {
     this.downAt = null;
     if (skipped) this.host.stopSound();
     if (this.host.placement) return this.askPlacement();
+    if (this.host.interrupted?.()) return this.host.finish();
     if (this.lesson) return this.showLesson(this.lesson);
     if (isFinished(this.host.session)) return this.host.finish();
     this.ask();

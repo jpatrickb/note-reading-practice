@@ -5,7 +5,7 @@
 
 import { type DecodedCode, type Profile, decodeProfileSections, encodeProfile } from './codec';
 import { CORE_MODES } from './modes';
-import { GEN_KEY, randomId } from './profileStore';
+import { GEN_KEY, randomId, setAsideUnusable } from './profileStore';
 import { type KeyValueStore, loadProfile, stateKey } from './storage';
 import { BACKUP_KEY, BUILD_SLACK_MS, SYNC_KEY, loadSync } from './syncClient';
 
@@ -109,6 +109,7 @@ export function restoreBackup(store: KeyValueStore, current: Profile, now: numbe
   }
   const syncWasOn = loadSync(store, now) !== null;
   const gen = (hooks.newId ?? randomId)();
+  setAsideUnusable(store, CORE_MODES); // progress this build cannot read is kept aside before it is replaced
   const newBackup = JSON.stringify({ at: now, progress: encodeProfile(current, now) });
 
   const rollback = (): boolean => {

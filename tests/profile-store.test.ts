@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type StudentState } from '../src/core/engine';
+import { mergeStates } from '../src/core/merge';
 import { CORE_MODES, type CoreMode } from '../src/core/modes';
 import { GEN_KEY, ProfileStore, assignState } from '../src/core/profileStore';
 import { DEFAULT_SETTINGS, type KeyValueStore, type Settings, loadSettings, mergeSettings, refreshSettings, saveSettings, stateKey } from '../src/core/storage';
@@ -495,5 +496,229 @@ describe('settings from two tabs', () => {
     s.muted = true;
     expect(() => saveSettings(store, s)).not.toThrow();
     expect(s.muted).toBe(true);
+  });
+});
+
+describe('a missing generation is not a replacement', () => {
+  it('storage cleared under an open tab: the tab keeps its progress, saves it back and restores its generation', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    a.ps.replace({ name: NAME.engine.newStudent() }, ['name']); // this tab now holds a generation
+    play(a.profile.name!, NAME, seededRng(21), T0, 30);
+    const mem = JSON.stringify(a.profile.name);
+    store.data.clear(); // evicted
+    expect(a.ps.isStale()).toBe(false);
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('saved');
+    expect(JSON.stringify(stored(store, NAME))).toBe(mem);
+    expect(store.data.get(GEN_KEY)).toBeDefined();
+    expect(a.ps.refresh(a.profile)).toBe('same');
+    expect(JSON.stringify(a.profile.name)).toBe(mem);
+  });
+
+  it('only a present, different id is a replacement (a tab with no id is stale against one)', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    a.ps.replace({ name: NAME.engine.newStudent() }, ['name']);
+    expect(b.ps.isStale()).toBe(true);
+  });
+
+  it('a refresh with the key gone keeps memory', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    a.ps.replace({ name: NAME.engine.newStudent() }, ['name']);
+    play(a.profile.letters!, LETTERS, seededRng(22), T0, 10);
+    a.ps.saveMode(a.profile.letters!, LETTERS, false);
+    const mem = JSON.stringify(a.profile.letters);
+    store.data.delete(GEN_KEY);
+    store.data.delete(stateKey(LETTERS.engine));
+    expect(a.ps.refresh(a.profile)).toBe('same');
+    expect(JSON.stringify(a.profile.letters)).toBe(mem);
+  });
+});
+
+describe('newer or damaged stored text is never overwritten', () => {
+  const key = stateKey(NAME.engine);
+  const future = JSON.stringify({ version: 2, items: {}, from: 'tomorrow' });
+
+  it('seen at load: the first save refuses (newer) and the text stays', () => {
+    const store = new MemStore();
+    store.data.set(key, future);
+    const a = openTab(store);
+    play(a.profile.name!, NAME, seededRng(23), T0, 3);
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('newer');
+    expect(store.data.get(key)).toBe(future);
+    expect(a.ps.saveAll(a.profile)).toBe('newer');
+    expect(store.data.get(key)).toBe(future);
+  });
+
+  it('damaged at load: a copy is kept aside before the first save writes', () => {
+    const store = new MemStore();
+    store.data.set(key, '{"version":1,"items":{"x"');
+    const a = openTab(store);
+    play(a.profile.name!, NAME, seededRng(24), T0, 3);
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('saved');
+    expect(store.data.get(`${key}:unreadable`)).toBe('{"version":1,"items":{"x"');
+  });
+
+  it('newer text arriving later is not overwritten by an idle refresh then a save', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    a.ps.saveMode(a.profile.name!, NAME, false);
+    store.data.set(key, future);
+    expect(a.ps.refresh(a.profile)).toBe('same');
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('newer');
+    expect(store.data.get(key)).toBe(future);
+  });
+
+  it('a replaced refresh with one damaged mode keeps the good memory for that mode', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    play(b.profile.name!, NAME, seededRng(25), T0, 40);
+    b.ps.saveMode(b.profile.name!, NAME, false);
+    a.ps.refresh(a.profile);
+    const mem = JSON.stringify(a.profile.name);
+    b.ps.replace({ letters: LETTERS.engine.newStudent() }, ['letters']);
+    store.data.set(key, '{"damaged"');
+    expect(a.ps.refresh(a.profile)).toBe('replaced');
+    expect(JSON.stringify(a.profile.name)).toBe(mem); // not swapped for a fresh learner
+    expect(store.data.get(key)).toBe('{"damaged"'); // and nothing was written by the refresh
+  });
+
+  it('only a bounded number of damaged copies is kept, newest first, none twice', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    for (const n of [1, 2, 3, 4, 4]) {
+      store.data.set(key, `{"bad${n}"`);
+      a.ps.refresh(a.profile);
+      const t = new ProfileStore(store, MODES);
+      const p = t.load() as unknown as Record<string, StudentState>;
+      t.saveMode(p.name!, NAME, false);
+    }
+    const kept = ['', '2', '3', '4'].map((s) => store.data.get(`${key}:unreadable${s}`) ?? null);
+    expect(kept).toEqual(['{"bad4"', '{"bad3"', '{"bad2"', null]);
+  });
+
+  it('a deliberate replacement or reset keeps unusable text aside first', () => {
+    const store = new MemStore();
+    store.data.set(key, future);
+    const a = openTab(store);
+    expect(a.ps.replace({ name: NAME.engine.newStudent() }, ['name'])).toBe('replaced');
+    expect(store.data.get(`${key}:unreadable`)).toBe(future);
+    store.data.set(key, '{"worse"');
+    expect(a.ps.reset()).toBe('replaced');
+    expect(store.data.get(`${key}:unreadable`)).toBe('{"worse"');
+  });
+});
+
+describe('what a replacement leaves behind (mutation checks)', () => {
+  it('the tab that replaced is current afterwards and saves normally', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    a.ps.replace({ name: NAME.engine.newStudent() }, ['name']);
+    expect(a.ps.isStale()).toBe(false);
+    play(a.profile.name!, NAME, seededRng(31), T0, 3);
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('saved');
+  });
+
+  it('a failed generation write rolls the progress it already wrote back', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    play(a.profile.name!, NAME, seededRng(32), T0, 10);
+    a.ps.saveMode(a.profile.name!, NAME, false);
+    const before = store.data.get(stateKey(NAME.engine));
+    const set = store.setItem.bind(store);
+    store.setItem = (k, v) => {
+      if (k === GEN_KEY) throw new Error('quota');
+      set(k, v);
+    };
+    expect(a.ps.replace({ name: NAME.engine.newStudent() }, ['name'])).toBe('failed');
+    expect(store.data.get(stateKey(NAME.engine))).toBe(before);
+    expect(a.ps.isStale()).toBe(false);
+  });
+
+  it('a restore that wrote the keys and generation itself is followed by adoptGeneration', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    store.data.set(stateKey(NAME.engine), JSON.stringify(NAME.engine.newStudent()));
+    store.data.set(GEN_KEY, 'from-restore');
+    expect(a.ps.isStale()).toBe(true);
+    a.ps.adoptGeneration();
+    expect(a.ps.isStale()).toBe(false);
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('saved');
+  });
+});
+
+describe('settings mutation checks', () => {
+  const lane = (c: 'treble' | 'bass') => [c];
+  it('a lane choice this tab did not change takes what is stored', () => {
+    const b: Settings = { ...DEFAULT_SETTINGS, lanes: { name: lane('treble'), letters: lane('treble') } };
+    const mine: Settings = structuredClone(b);
+    const stored: Settings = { ...b, lanes: { name: lane('treble'), letters: lane('bass') } };
+    expect(mergeSettings(b, mine, stored).lanes).toEqual({ name: ['treble'], letters: ['bass'] });
+  });
+
+  it('after taking up another tab, a later save does not undo a change that came after', () => {
+    const store = new MemStore();
+    const a = loadSettings(store);
+    const b = loadSettings(store);
+    const c = loadSettings(store);
+    b.theme = 'space';
+    saveSettings(store, b);
+    refreshSettings(store, a); // a now follows 'space'
+    c.theme = 'sunny';
+    saveSettings(store, c);
+    a.muted = true;
+    saveSettings(store, a);
+    expect(loadSettings(store).theme).toBe('sunny');
+    expect(loadSettings(store).muted).toBe(true);
+  });
+
+  it('missing or damaged stored settings: this tab’s settings are written back whole', () => {
+    for (const bad of [null, '{"theme":', '[]', '3']) {
+      const store = new MemStore();
+      if (bad !== null) store.data.set('nrp:v1:settings', bad);
+      const s = loadSettings(store);
+      s.theme = 'space';
+      s.calm = true;
+      s.lanes = { name: ['bass'] };
+      s.clefs = ['bass'];
+      store.data.delete('nrp:v1:settings');
+      if (bad !== null) store.data.set('nrp:v1:settings', bad);
+      s.muted = true;
+      saveSettings(store, s);
+      expect(loadSettings(store)).toMatchObject({ theme: 'space', calm: true, lanes: { name: ['bass'] }, clefs: ['bass'], muted: true });
+    }
+  });
+});
+
+describe('runs and unknown fields through a merge', () => {
+  it('a miss ends a run: the side that answered last decides the lane', () => {
+    const a = NAME.engine.newStudent();
+    const b = NAME.engine.newStudent();
+    const [id] = Object.keys(a.items);
+    a.items[id!]!.last = T0;
+    b.items[id!]!.last = T0 + 5000;
+    a.runs = { treble: 9, bass: 4 };
+    b.runs = { treble: 0 }; // answered later, and missed
+    const m = mergeStates(a, b);
+    expect(m.runs).toEqual({ treble: 0, bass: 4 });
+    expect(mergeStates(b, a).runs).toEqual(m.runs); // symmetric
+  });
+
+  it('with no later side the larger run stays', () => {
+    const a = NAME.engine.newStudent();
+    const b = NAME.engine.newStudent();
+    a.runs = { treble: 3 };
+    b.runs = { treble: 7 };
+    expect(mergeStates(a, b).runs).toEqual({ treble: 7 });
+  });
+
+  it('unknown top-level fields survive an ordinary merge', () => {
+    const a = { ...NAME.engine.newStudent(), future: { x: 1 } } as StudentState;
+    const b = NAME.engine.newStudent();
+    expect((mergeStates(a, b) as unknown as { future: unknown }).future).toEqual({ x: 1 });
+    expect((mergeStates(b, a) as unknown as { future: unknown }).future).toEqual({ x: 1 });
   });
 });

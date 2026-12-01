@@ -348,6 +348,21 @@ describe('syncRound', () => {
       expect(server.log.map((r) => r.method)).not.toContain('PUT');
     });
 
+    it('no record yet: a stale tab does not create one with the replaced progress', async () => {
+      const server = fakeServer();
+      const d = device(server, profileWith([ids[0]!]), { isCurrent: () => false });
+      expect(await syncRound(CODE, d.deps)).toEqual({ kind: 'deferred' });
+      expect(server.log.map((r) => r.method)).not.toContain('PUT');
+    });
+
+    it('turning sync on from a stale tab sends nothing and makes no code', async () => {
+      const server = fakeServer();
+      const d = device(server, profileWith([ids[0]!]), { isCurrent: () => false });
+      expect(await startSync(d.deps)).toEqual({ kind: 'deferred' });
+      expect(server.log.map((r) => r.method)).not.toContain('PUT');
+      expect(server.records.size).toBe(0);
+    });
+
     it('current progress syncs as before', async () => {
       const server = fakeServer();
       storeProfile(server, CODE, profileWith([ids[2]!]), T0);

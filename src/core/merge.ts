@@ -80,6 +80,18 @@ const maxByKey = (a: Readonly<Record<string, number>>, b: Readonly<Record<string
   return out;
 };
 
+/**
+ * Runs of correct answers per lane. A miss ends a run, so the side that answered last decides: its run for a lane is
+ * kept (a lane only the other side has stays as it was). With no difference in who answered last, the larger run.
+ */
+function mergeRuns(a: StudentState, b: StudentState): Record<string, number> | undefined {
+  if (!a.runs && !b.runs) return undefined;
+  const [la, lb] = [latest(a), latest(b)];
+  if (la === lb) return maxByKey(a.runs ?? {}, b.runs ?? {});
+  const [later, earlier] = la > lb ? [a, b] : [b, a];
+  return { ...earlier.runs, ...later.runs };
+}
+
 /** One mode's learner model on two devices (see the rules at the top of this file). */
 export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: StudentState): StudentState {
   const items: Record<string, ItemState> = {};
@@ -103,6 +115,8 @@ export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: Student
     .slice(-PARAMS.maxErrors)
     .map((e) => ({ ...e }));
   const out: StudentState = {
+    ...b,
+    ...a,
     version: 1,
     items,
     rtBaseline,
@@ -111,7 +125,9 @@ export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: Student
     practiceDays: [...new Set([...a.practiceDays, ...b.practiceDays])].sort((x, y) => x - y).slice(-PARAMS.maxPracticeDays),
     lessonsSeen: maxByKey(a.lessonsSeen, b.lessonsSeen),
   };
-  if (a.runs || b.runs) out.runs = maxByKey(a.runs ?? {}, b.runs ?? {});
+  delete out.runs;
+  const runs = mergeRuns(a, b);
+  if (runs) out.runs = runs;
   return out;
 }
 

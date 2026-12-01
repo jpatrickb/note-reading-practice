@@ -331,7 +331,7 @@ const isPut = (v: unknown): v is PutResponse => typeof v === 'object' && v !== n
 /** Join a code someone gave us (typed or scanned): it must already exist. */
 export const joinSync = (code: string, deps: SyncDeps): Promise<SyncOutcome> => syncRound(code, deps, true);
 
-export type StartOutcome = { kind: 'started'; code: string } | Exclude<SyncOutcome, { kind: 'synced' | 'not_found' | 'deferred' | 'busy' }>;
+export type StartOutcome = { kind: 'started'; code: string } | Exclude<SyncOutcome, { kind: 'synced' | 'not_found' | 'busy' }>;
 
 /**
  * Turn sync on with a new code: make one, and store this device's progress under it. A code that is
@@ -345,6 +345,8 @@ export async function startSync(deps: SyncDeps, random?: RandomBytes): Promise<S
   const at = await trustedServerTime(probe, undefined, deps);
   if (at === null) return { kind: 'clock' };
   for (let attempt = 0; attempt < 3; attempt++) {
+    // Progress replaced in another tab: this device's copy is old and must not get a code.
+    if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
     const code = generateSyncCode(random);
     const progress = encodeProfile(deps.getProfile(), at);
     if (progress.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed: false };

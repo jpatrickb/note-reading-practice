@@ -216,8 +216,11 @@ export function mergeSettings(base: Settings, mine: Settings, stored: Settings):
 
 /** What is stored now; a stored file with no clef choice (an older player's) keeps this tab's rather than taking the new-player default. */
 function storedSettings(store: KeyValueStore, mine: Settings): Settings {
+  const saved = readJson<unknown>(store, SETTINGS_KEY);
+  // Nothing readable stored (missing or damaged): this tab's settings are the settings, as they were before tabs were merged.
+  if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) return structuredClone(mine);
   const stored = loadSettings(store);
-  if (!cleanClefs(readJson<{ clefs?: unknown }>(store, SETTINGS_KEY)?.clefs)) stored.clefs = mine.clefs;
+  if (!cleanClefs((saved as { clefs?: unknown }).clefs)) stored.clefs = mine.clefs;
   return stored;
 }
 

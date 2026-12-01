@@ -31,6 +31,38 @@ export function randomId(): string {
   }
 }
 
+/** How many unusable stored texts are kept aside per key (oldest dropped). */
+export const MAX_ASIDE = 3;
+
+/** Keep a copy of stored text that is about to be overwritten but cannot be used (damaged, or from a newer game), best effort, bounded. */
+export function keepAside(store: KeyValueStore, key: string, raw: string): void {
+  try {
+    const slots = Array.from({ length: MAX_ASIDE }, (_, i) => `${key}:unreadable${i === 0 ? '' : i + 1}`);
+    const held = slots.map((k) => store.getItem(k));
+    if (held.includes(raw)) return;
+    for (let i = MAX_ASIDE - 1; i > 0; i--) {
+      const older = held[i - 1];
+      if (older !== null && older !== undefined) store.setItem(slots[i]!, older);
+    }
+    store.setItem(slots[0]!, raw);
+  } catch {
+    // Storage is full: nothing more can be done.
+  }
+}
+
+/** Before progress is replaced on purpose: keep aside any mode's stored text this build cannot read. */
+export function setAsideUnusable(store: KeyValueStore, modes: readonly CoreMode[] = CORE_MODES): void {
+  for (const m of modes) {
+    try {
+      const key = stateKey(m.engine);
+      const raw = store.getItem(key);
+      if (raw !== null && ['newer', 'bad'].includes(parseState(raw, m.engine).kind)) keepAside(store, key, raw);
+    } catch {
+      // Unreadable storage: the caller's write will fail too.
+    }
+  }
+}
+
 /** Every key that holds progress state or its generation (what a `storage` event must be about to matter). */
 export const progressKeys = (modes: readonly CoreMode[] = CORE_MODES): string[] => [GEN_KEY, ...modes.map((m) => stateKey(m.engine))];
 
@@ -77,17 +109,34 @@ export class ProfileStore {
     const profile: Record<string, StudentState> = {};
     for (const m of this.modes) {
       const raw = this.get(stateKey(m.engine)) ?? null;
-      this.seen.set(stateKey(m.engine), raw);
       const parsed = parseState(raw, m.engine);
+      // Only text this build understood counts as "read": anything else is looked at again (and never overwritten) on the first save.
+      if (parsed.kind === 'ok' || parsed.kind === 'none') this.seen.set(stateKey(m.engine), raw);
+      else this.seen.delete(stateKey(m.engine));
       profile[m.id] = parsed.kind === 'ok' ? parsed.state : m.engine.newStudent();
     }
     return profile as Profile;
   }
 
-  /** Was the progress replaced in another tab since this one last loaded or refreshed? */
+  /**
+   * Was the progress replaced in another tab since this one last loaded or refreshed? Only a generation that is
+   * present and different counts. A missing one (storage cleared or evicted under an open tab) is not a replacement:
+   * this tab keeps its progress and puts its own generation back.
+   */
   isStale(): boolean {
     const gen = this.get(GEN_KEY);
-    return gen !== undefined && gen !== this.gen;
+    return typeof gen === 'string' && gen !== this.gen;
+  }
+
+  /** The generation key vanished while this tab has one: write ours back (best effort). */
+  private restoreGeneration(): void {
+    if (this.gen !== null && this.get(GEN_KEY) === null) {
+      try {
+        this.store.setItem(GEN_KEY, this.gen);
+      } catch {
+        // Full: nothing is replaced either way.
+      }
+    }
   }
 
   /**
@@ -97,6 +146,7 @@ export class ProfileStore {
    */
   saveMode(state: StudentState, mode: CoreMode, live: boolean): SaveOutcome {
     if (this.isStale()) return 'stale';
+    this.restoreGeneration();
     const key = stateKey(mode.engine);
     const raw = this.get(key);
     if (raw === undefined) return 'failed';
@@ -107,7 +157,7 @@ export class ProfileStore {
     } else {
       const stored = parseState(raw, mode.engine);
       if (stored.kind === 'newer') return 'newer';
-      if (stored.kind === 'bad' && raw !== null) this.keepDamaged(key, raw);
+      if (stored.kind === 'bad' && raw !== null) keepAside(this.store, key, raw);
       const merged = stored.kind === 'ok' ? mergeStates(state, stored.state) : state;
       text = JSON.stringify(merged);
       if (!live && merged !== state) adopt = merged;
@@ -136,15 +186,6 @@ export class ProfileStore {
     return out;
   }
 
-  /** A stored text that cannot be read is about to be overwritten: keep one copy, best effort. */
-  private keepDamaged(key: string, raw: string): void {
-    try {
-      this.store.setItem(`${key}:unreadable`, raw);
-    } catch {
-      // Storage is full; the unreadable text goes, as it would have before.
-    }
-  }
-
   /**
    * Take up what other tabs saved. A newer generation replaces this tab's progress outright (in place, so every
    * reference stays valid); the same generation merges, which never lowers anything. Call only at a safe moment:
@@ -153,23 +194,37 @@ export class ProfileStore {
   refresh(profile: Record<string, StudentState | undefined>): RefreshOutcome {
     const gen = this.get(GEN_KEY);
     if (gen === undefined) return 'same';
-    if (gen !== this.gen) {
-      const fresh = this.load();
+    if (typeof gen === 'string' && gen !== this.gen) {
+      this.gen = gen;
       for (const m of this.modes) {
+        const key = stateKey(m.engine);
+        const raw = this.get(key);
+        if (raw === undefined) continue;
+        const stored = parseState(raw, m.engine);
+        // A mode whose stored text cannot be used keeps what this tab holds: never swap good memory for a fresh learner.
+        if (stored.kind === 'newer' || stored.kind === 'bad') {
+          this.seen.delete(key);
+          continue;
+        }
+        this.seen.set(key, raw);
+        const next = stored.kind === 'ok' ? stored.state : m.engine.newStudent();
         const mine = profile[m.id];
-        if (mine) assignState(mine, fresh[m.id]!);
-        else profile[m.id] = fresh[m.id]!;
+        if (mine) assignState(mine, next);
+        else profile[m.id] = next;
       }
       return 'replaced';
     }
+    this.restoreGeneration();
     let changed = false;
     for (const m of this.modes) {
       const key = stateKey(m.engine);
       const raw = this.get(key);
       if (raw === undefined || raw === this.seen.get(key)) continue;
-      this.seen.set(key, raw);
       const stored = parseState(raw, m.engine);
       const mine = profile[m.id];
+      // Text this build cannot use is not "read": the next save looks at it again (and never overwrites it).
+      if (stored.kind === 'newer' || stored.kind === 'bad') this.seen.delete(key);
+      else this.seen.set(key, raw);
       if (stored.kind !== 'ok') continue;
       if (!mine) {
         profile[m.id] = stored.state;
@@ -188,7 +243,12 @@ export class ProfileStore {
   /** The progress was replaced on purpose by this tab through other code (a restore wrote the keys and the generation): follow it. */
   adoptGeneration(): void {
     this.gen = this.get(GEN_KEY) ?? null;
-    for (const m of this.modes) this.seen.set(stateKey(m.engine), this.get(stateKey(m.engine)) ?? null);
+    for (const m of this.modes) {
+      const key = stateKey(m.engine);
+      const raw = this.get(key) ?? null;
+      if (['ok', 'none'].includes(parseState(raw, m.engine).kind)) this.seen.set(key, raw);
+      else this.seen.delete(key);
+    }
   }
 
   /**
@@ -203,6 +263,7 @@ export class ProfileStore {
     const before = keys.map((k) => [k, this.get(k)] as const);
     if (before.some(([, v]) => v === undefined)) return 'failed';
     const gen = this.makeId();
+    setAsideUnusable(this.store, touched);
     try {
       for (const m of touched) this.store.setItem(stateKey(m.engine), JSON.stringify(profile[m.id]));
       this.store.setItem(GEN_KEY, gen);
@@ -228,6 +289,7 @@ export class ProfileStore {
     const keys = this.modes.map((m) => stateKey(m.engine));
     const gen = this.makeId();
     const before = this.get(GEN_KEY);
+    setAsideUnusable(this.store, this.modes);
     try {
       this.store.setItem(GEN_KEY, gen); // first: if this fails, nothing was erased
       for (const k of keys) this.store.removeItem(k);

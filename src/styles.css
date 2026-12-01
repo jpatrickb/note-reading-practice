@@ -391,6 +391,20 @@ h3 {
   background: var(--lesson);
 }
 
+/* "You're playing in another window" (#154): a calm choice over the home screen */
+.lock-ask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.4);
+}
+.lock-ask .card {
+  max-width: 420px;
+}
+
 /* Toasts */
 .toasts {
   position: fixed;
