@@ -20,7 +20,7 @@ import {
   startSongPlay,
   tapSong,
 } from '../core/songPlay';
-import { type Song, noteOfEvent } from '../core/songs';
+import { type Song, noteOfEvent, songStaff } from '../core/songs';
 import { tuneEvents } from '../core/tune';
 import type { MountedStaffSequence, NoteState } from '../render/staffSequence';
 import { BLACK_KEY_TIP } from './melodyBoss';
@@ -53,6 +53,7 @@ export interface PlayAlong {
 
 export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
   const { song, synth, staff } = o;
+  const shape = songStaff(song);
   let st: SongPlay = startSongPlay(song);
   let help = false;
   let disposed = false;
@@ -107,16 +108,21 @@ export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
   }
 
   function drawStaff(): void {
-    const states = st.pitches.map((_, i): NoteState => {
-      const mark = st.marks[i];
-      if (i < st.cursor) return mark === 'miss' ? 'reveal' : 'right';
-      return i === st.cursor && mark === 'miss' ? 'wrong' : 'idle';
+    // Per staff event: a rest is just a rest; a note tied into takes the colour of the note that sounds it.
+    const stateOf = (k: number): NoteState => {
+      const mark = st.marks[k];
+      if (k < st.cursor) return mark === 'miss' ? 'reveal' : 'right';
+      return k === st.cursor && mark === 'miss' ? 'wrong' : 'idle';
+    };
+    const states = shape.tapOf.map((k): NoteState => (k < 0 ? 'idle' : stateOf(k)));
+    const labels = shape.events.map((_, i) => {
+      const k = st.staffIndex.indexOf(i);
+      return k >= 0 && st.marks[k] === 'miss' ? displayName(parseNote(st.pitches[k]!)) : undefined;
     });
-    const labels = st.pitches.map((p, i) => (st.marks[i] === 'miss' ? displayName(parseNote(p)) : undefined));
     const line = st.phrases[Math.min(st.phrase, st.phrases.length - 1)]!;
-    const dim = st.pitches.map((_, i) => i < line.from || i >= line.to);
+    const dim = shape.events.map((_, i) => i < line.staffFrom || i >= line.staffTo);
     staff.update({ states, labels, dim: isSongOver(st) ? undefined : dim });
-    staff.setCursor(isSongOver(st) ? undefined : st.cursor);
+    staff.setCursor(isSongOver(st) ? undefined : st.staffIndex[st.cursor]);
   }
 
   function draw(): void {
@@ -161,7 +167,7 @@ export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
     clear(slot);
     slot.append(piano.el);
     // Starts over the song's own range (nothing is graded, so this gives nothing away), the first note always in view.
-    const ms = song.notes.map((n) => midi(parseNote(n.pitch)));
+    const ms = st.pitches.map((p) => midi(parseNote(p)));
     piano.reveal([ms[0]!, Math.min(...ms), Math.max(...ms)], false);
   }
 
@@ -169,7 +175,7 @@ export function createPlayAlong(o: PlayAlongOptions): PlayAlong {
     st = nextLine(st);
     tip.textContent = '';
     draw();
-    staff.scrollToEvent(st.cursor); // "note 1" of the new line is what is on screen
+    if (!isSongOver(st)) staff.scrollToEvent(st.staffIndex[st.cursor]!); // "note 1" of the new line is what is on screen
     markNext();
   }
 

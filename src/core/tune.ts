@@ -103,8 +103,10 @@ const CHORD_INTERVALS: Readonly<Record<ChordQuality, readonly number[]>> = {
 export const barBeats = (meter: readonly [number, number]) => (meter[0] * 4) / meter[1];
 export const tuneBeats = (t: Pick<Tune, 'notes'>) => t.notes.reduce((a, n) => a + n.beats, 0);
 export const isRest = (n: TuneNote) => n.pitch === REST;
-/** The pitched notes only (rests dropped), as note ids in order. */
-export const pitchesOf = (t: Pick<Tune, 'notes'>): string[] => t.notes.filter((n) => !isRest(n)).map((n) => n.pitch);
+/** Whether a note is played by a tap: not a rest, and not tied into from the note before it (that one sounds on). */
+export const needsTap = (t: Pick<Tune, 'notes'>, i: number) => !isRest(t.notes[i]!) && !(i > 0 && t.notes[i - 1]!.tie);
+/** The notes a player plays, as note ids in order: rests and notes tied into by the one before are not tapped. */
+export const pitchesOf = (t: Pick<Tune, 'notes'>): string[] => t.notes.filter((_, i) => needsTap(t, i)).map((n) => n.pitch);
 
 /** Start of each note, in beats from the first note. */
 export function noteStarts(t: Pick<Tune, 'notes'>): number[] {

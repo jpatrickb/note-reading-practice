@@ -207,8 +207,10 @@ export function startTeacherPage(o: TeacherOptions): void {
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     if (busy) return;
-    void onAdd(nameInput.value, codeInput.value).then((ok) => {
-      if (ok) {
+    const [name, code] = [nameInput.value, codeInput.value];
+    void onAdd(name, code).then((ok) => {
+      // Clear the form only if she has not started typing the next student while the server was answering.
+      if (ok && nameInput.value === name && codeInput.value === code) {
         nameInput.value = '';
         codeInput.value = '';
         nameInput.focus();

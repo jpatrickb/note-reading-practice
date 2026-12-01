@@ -27,7 +27,8 @@ describe('lines', () => {
   it.each(SONGS.map((s) => [s.id]))('%s: lines cover every note once, in order, in whole bars', (id) => {
     const s = song(id);
     const lines = phrasesOf(s);
-    const { notes, bars } = songStaff(s);
+    const { events: notes, options } = songStaff(s);
+    const bars = options.bars;
     expect(lines[0]!.from).toBe(0);
     expect(lines.at(-1)!.to).toBe(notes.length);
     lines.forEach((l, i) => {
@@ -89,7 +90,7 @@ describe('playing', () => {
   });
 
   it('there is no clock in the state', () => {
-    expect(Object.keys(startSongPlay(song('twinkle'))).sort()).toEqual(['cursor', 'marks', 'misses', 'phrase', 'phrases', 'pitches']);
+    expect(Object.keys(startSongPlay(song('twinkle'))).sort()).toEqual(['cursor', 'marks', 'misses', 'phrase', 'phrases', 'pitches', 'staffIndex']);
   });
 
   it('a line ends and waits for "next line"; taps are ignored meanwhile', () => {

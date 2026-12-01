@@ -3,12 +3,12 @@
 // play the same seeded sessions side by side, fed the same answers, and after EVERY question must
 // agree on the item chosen, the outcome, the reward events, the lesson and the whole learner state.
 //
-// This guards a one-off refactor. If the learner model is changed on purpose, expect it to fail:
+// This guards a one-off refactor (the end-of-session revisit of #147 is switched off here: it is a deliberate change, tested in tests/revisit.test.ts). If the learner model is changed on purpose, expect it to fail:
 // delete this file and tests/reference/ (see the header of tests/reference/engine-pre18.ts).
 
 import { describe, expect, it } from 'vitest';
 import { diagnose } from '../src/core/diagnose';
-import { STRICT_PACING, createEngine } from '../src/core/engine';
+import { PACING, STRICT_PACING, createEngine } from '../src/core/engine';
 import type { ItemSet } from '../src/core/itemset';
 import { NAME_IT } from '../src/core/items';
 import { LETTER_GROUP, LETTER_MATH } from '../src/core/letters';
@@ -65,7 +65,7 @@ const POLICIES: [string, Policy][] = [
 
 /** Play `sessions` sessions with both implementations; throws on the first difference. */
 function lockstep(setup: Setup, strict: boolean, policy: Policy, seed: number, sessions: number, gapHours: number): number {
-  const mode: SessionMode = { engine: strict ? createEngine(setup.set, STRICT_PACING) : createEngine(setup.set), diagnose: setup.withDiagnose ? diagnose : undefined };
+  const mode: SessionMode = { engine: strict ? createEngine(setup.set, STRICT_PACING) : createEngine(setup.set, { ...PACING, ...setup.set.pacing, revisitNearEnd: false }), diagnose: setup.withDiagnose ? diagnose : undefined };
   const oldMode: old.SessionMode = {
     engine: strict ? createOldEngine(setup.set, STRICT_PACING) : createOldEngine(setup.set),
     diagnose: setup.withDiagnose ? diagnose : undefined,
