@@ -413,6 +413,8 @@ test.describe('two tabs, one browser', () => {
     // A second start from behind (a script, or a screen reader) does not stack a second question or start a second game.
     await b.evaluate(() => (document.querySelector('.nm-game[data-game="name"]') as HTMLElement | null)?.click());
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(1);
+    // (that script tap started the menu's short tap-swallowing window; Escape is a click on "Not now", so let it pass first)
+    await expect(b.locator('html')).not.toHaveAttribute('data-taps-held', 'true');
     await b.keyboard.press('Escape');
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
     await expect(b.getByTestId('lm-question')).toHaveCount(0); // B is not playing
