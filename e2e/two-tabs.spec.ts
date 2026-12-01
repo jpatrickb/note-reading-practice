@@ -514,6 +514,13 @@ test.describe('two tabs, one browser', () => {
     expect((await toasts(a)).filter((t) => /newer version of the game/i.test(t))).toHaveLength(0);
     await stop(a);
     expect((await toasts(a)).filter((t) => /newer version of the game/i.test(t))).toHaveLength(1);
+    await expect(a.getByTestId('notice')).toHaveCount(1);
+    // It never follows the child into the next game (on a phone it would cover the question), and comes back afterwards.
+    await startLetters(a);
+    await question(a);
+    await expect(a.getByTestId('notice')).toHaveCount(0);
+    await stop(a);
+    await expect(a.getByTestId('notice')).toHaveCount(1);
     expect(await a.evaluate(() => localStorage.getItem('nrp:v1:state:letters'))).toBe(JSON.stringify({ version: 2, items: {}, from: 'tomorrow' }));
   });
 

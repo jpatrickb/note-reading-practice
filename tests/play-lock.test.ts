@@ -291,3 +291,19 @@ describe('a lock granted after the window already left', () => {
     expect(a.held).toBe(true);
   });
 });
+
+describe('a start and a quit in the same task (heartbeat)', () => {
+  it('holds nothing and writes no key', async () => {
+    const store = new Mem();
+    const c = clock();
+    const l = new PlayLock({ store, ...c, makeId: () => 'A' } as PlayLockEnv, () => undefined);
+    const asking = l.acquire();
+    l.release(); // quit in the same task
+    await asking;
+    expect(l.held).toBe(false);
+    expect(store.data.has(PLAY_KEY)).toBe(false);
+    expect(c.timers.size).toBe(0);
+    const other = new PlayLock({ store, ...c, makeId: () => 'B' } as PlayLockEnv, () => undefined);
+    expect(await other.acquire()).toBe('got'); // not busy
+  });
+});

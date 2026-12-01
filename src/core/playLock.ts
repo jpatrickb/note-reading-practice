@@ -179,6 +179,7 @@ export class PlayLock {
   private acquireHeartbeat(steal: boolean): LockResult {
     const other = this.readKey();
     if (!steal && other && other.id !== this.id && this.env.now() - other.at < EXPIRY_MS) return 'busy';
+    if (this.cancelled) return 'busy'; // the window already left (start and quit in one task): nothing is held, no key is written
     this.held = true;
     // A key that cannot be written holds nobody out and tells nobody: play on with no lock (the merge is the safety net).
     if (!this.write()) return 'got';

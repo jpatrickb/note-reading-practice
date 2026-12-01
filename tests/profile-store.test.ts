@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type StudentState } from '../src/core/engine';
+import { type StudentState, dayIndex } from '../src/core/engine';
 import { mergeStates } from '../src/core/merge';
 import { CORE_MODES, type CoreMode } from '../src/core/modes';
 import { GEN_KEY, ProfileStore, assignState } from '../src/core/profileStore';
@@ -889,5 +889,180 @@ describe('an idle window takes the stored state as it is (runs only fall for rea
       t.ps.saveMode(t.profile.name!, NAME, false);
       prev = { treble: day + 3 };
     }
+  });
+});
+
+// The reviewer's ten probes of an idle window (#154): it always merges, and only the runs come from storage. Whatever happened to
+// storage (an older build overwrote it, it was cleared, a save failed, a sync round was never stored, writes crossed), the
+// answers this window holds are still there afterwards, and nothing raises a level.
+describe('an idle window never loses answers it holds (the ten probes)', () => {
+  const KEY = stateKey(NAME.engine);
+
+  /** A window that has answered `n` questions and saved them: idle (nothing since it last wrote). */
+  function windowWith(store: MemStore, n: number, seed: number) {
+    const w = openTab(store);
+    play(w.profile.name!, NAME, seededRng(seed), T0, n);
+    expect(w.ps.saveMode(w.profile.name!, NAME, false)).toBe('saved');
+    return w;
+  }
+  /** A save by another window (a few answers each time). */
+  const otherSaves = (store: MemStore, times: number, seed: number) => {
+    const o = openTab(store);
+    for (let i = 0; i < times; i++) {
+      play(o.profile.name!, NAME, seededRng(seed + i), T0 + i * 1000, 1);
+      o.ps.saveMode(o.profile.name!, NAME, false);
+    }
+    return o;
+  };
+  /** After one refresh and a save: how many answers this window and storage hold. */
+  const settle = (w: ReturnType<typeof openTab>, store: MemStore) => {
+    w.ps.refresh(w.profile);
+    otherSaves(store, 1, 990); // another window saves again, and this one looks again (the second refresh is the risky one)
+    w.ps.refresh(w.profile);
+    expect(w.ps.saveMode(w.profile.name!, NAME, false)).toBe('saved');
+    return [sumAnswers(w.profile.name!), sumAnswers(stored(store, NAME))] as const;
+  };
+
+  it('1. an older cached build overwrites storage with less', () => {
+    const store = new MemStore();
+    const w = windowWith(store, 30, 71);
+    const held = sumAnswers(w.profile.name!);
+    const old = NAME.engine.newStudent();
+    play(old, NAME, seededRng(72), T0, 1);
+    store.data.set(KEY, JSON.stringify(old));
+    const [mem, disk] = settle(w, store);
+    expect(mem).toBeGreaterThanOrEqual(held);
+    expect(disk).toBeGreaterThanOrEqual(held);
+  });
+
+  it('2. storage cleared, a new page plays one answer, the event seen', () => {
+    const store = new MemStore();
+    const w = windowWith(store, 30, 73);
+    const held = sumAnswers(w.profile.name!);
+    store.data.clear();
+    const fresh = openTab(store);
+    play(fresh.profile.name!, NAME, seededRng(74), T0, 1);
+    fresh.ps.saveMode(fresh.profile.name!, NAME, false);
+    const [mem, disk] = settle(w, store); // the storage event arrived: refresh, then its next save
+    expect(mem).toBeGreaterThanOrEqual(held);
+    expect(disk).toBeGreaterThanOrEqual(held);
+  });
+
+  it('3. the same, the event missed (its next save finds the other page\u2019s text)', () => {
+    const store = new MemStore();
+    const w = windowWith(store, 30, 75);
+    const held = sumAnswers(w.profile.name!);
+    store.data.clear();
+    const fresh = openTab(store);
+    play(fresh.profile.name!, NAME, seededRng(76), T0, 1);
+    fresh.ps.saveMode(fresh.profile.name!, NAME, false);
+    expect(w.ps.saveMode(w.profile.name!, NAME, false)).toBe('saved');
+    expect(sumAnswers(stored(store, NAME))).toBeGreaterThanOrEqual(held);
+  });
+
+  it('4. a save failed (full), room again, another window saves twice', () => {
+    const store = new MemStore();
+    const w = openTab(store);
+    play(w.profile.name!, NAME, seededRng(77), T0, 30);
+    store.full = true;
+    expect(w.ps.saveMode(w.profile.name!, NAME, false)).toBe('failed');
+    store.full = false;
+    const held = sumAnswers(w.profile.name!);
+    otherSaves(store, 2, 780);
+    const [mem, disk] = settle(w, store);
+    expect(mem).toBeGreaterThanOrEqual(held);
+    expect(disk).toBeGreaterThanOrEqual(held);
+  });
+
+  it('5. a sync round was applied in memory but could not be stored, another window saves twice', () => {
+    const store = new MemStore();
+    const w = openTab(store);
+    const merged = NAME.engine.newStudent();
+    play(merged, NAME, seededRng(79), T0, 25); // what the round brought together
+    store.full = true;
+    assignState(w.profile.name!, merged);
+    expect(w.ps.saveAll(w.profile)).not.toBe('saved');
+    store.full = false;
+    const held = sumAnswers(w.profile.name!);
+    otherSaves(store, 2, 790);
+    const [mem, disk] = settle(w, store);
+    expect(mem).toBeGreaterThanOrEqual(held);
+    expect(disk).toBeGreaterThanOrEqual(held);
+  });
+
+  it('6. the 51 to 6 probe with the current window idle: everything cleared, an older window saves', () => {
+    const store = new MemStore();
+    const old = openTab(store);
+    const cur = openTab(store);
+    cur.ps.replace({ name: NAME.engine.newStudent() }, ['name']);
+    play(cur.profile.name!, NAME, seededRng(81), T0, 50);
+    cur.ps.saveMode(cur.profile.name!, NAME, false);
+    const held = sumAnswers(cur.profile.name!);
+    store.data.clear();
+    play(old.profile.name!, NAME, seededRng(82), T0, 1);
+    old.ps.saveMode(old.profile.name!, NAME, false);
+    const [mem, disk] = settle(cur, store);
+    expect(mem).toBeGreaterThanOrEqual(held);
+    expect(disk).toBeGreaterThanOrEqual(held);
+  });
+
+  it('7. two windows\u2019 writes crossing', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    for (let i = 0; i < 10; i++) {
+      play(a.profile.name!, NAME, seededRng(830 + i), T0 + i * 1000, 1);
+      play(b.profile.name!, NAME, seededRng(840 + i), T0 + i * 1000 + 500, 1);
+      a.ps.saveMode(a.profile.name!, NAME, i % 2 === 0); // live and not, as a session and an idle window would
+      b.ps.saveMode(b.profile.name!, NAME, i % 3 === 0);
+    }
+    const [heldA, heldB] = [sumAnswers(a.profile.name!), sumAnswers(b.profile.name!)];
+    const [memA, diskA] = settle(a, store);
+    const [memB, diskB] = settle(b, store);
+    expect(memA).toBeGreaterThanOrEqual(heldA);
+    expect(memB).toBeGreaterThanOrEqual(heldB);
+    expect(Math.min(diskA, diskB)).toBeGreaterThanOrEqual(Math.max(heldA, heldB) - 0);
+  });
+
+  it('8. an older build writes beside an idle window; the window answers once more', () => {
+    const store = new MemStore();
+    const w = windowWith(store, 6, 85);
+    const old = NAME.engine.newStudent();
+    play(old, NAME, seededRng(86), T0, 1);
+    store.data.set(KEY, JSON.stringify(old)); // the older build played one answer and overwrote
+    play(w.profile.name!, NAME, seededRng(87), T0 + 5000, 1);
+    const held = sumAnswers(w.profile.name!);
+    expect(w.ps.saveMode(w.profile.name!, NAME, false)).toBe('saved');
+    expect(sumAnswers(stored(store, NAME))).toBeGreaterThanOrEqual(held);
+  });
+
+  it('9. storage cleared under an idle window, which then answers once more', () => {
+    const store = new MemStore();
+    const w = windowWith(store, 6, 88);
+    store.data.clear();
+    w.ps.refresh(w.profile);
+    play(w.profile.name!, NAME, seededRng(89), T0 + 5000, 1);
+    const held = sumAnswers(w.profile.name!);
+    expect(w.ps.saveMode(w.profile.name!, NAME, false)).toBe('saved');
+    expect(held).toBeGreaterThanOrEqual(7);
+    expect(sumAnswers(stored(store, NAME))).toBeGreaterThanOrEqual(held);
+  });
+
+  it('10. a kept silver does not take storage\u2019s "no silver day yet": the next right answer the same day is not gold', () => {
+    const store = new MemStore();
+    const w = openTab(store);
+    const id = Object.keys(w.profile.name!.items)[0]!;
+    const it = w.profile.name!.items[id]!;
+    Object.assign(it, { unlocked: true, n: 12, c: 12, best: 1, silverDay: dayIndex(T0), last: T0, m: 3, s: 80, rt: 1200 });
+    w.profile.name!.rtBaseline = 1500;
+    w.ps.saveMode(w.profile.name!, NAME, false);
+    const lowered = stored(store, NAME);
+    Object.assign(lowered.items[id]!, { best: 0, silverDay: -1 }); // an older build overwrote it without the silver
+    store.data.set(KEY, JSON.stringify(lowered));
+    w.ps.refresh(w.profile);
+    expect(w.profile.name!.items[id]!.best).toBe(1);
+    expect(w.profile.name!.items[id]!.silverDay).toBe(dayIndex(T0));
+    const res = NAME.engine.recordAnswer(w.profile.name!, id, 'correct', NAME.engine.answerOf(id), 800, T0 + 60_000);
+    expect(res.events.some((e) => e.kind === 'gold')).toBe(false);
   });
 });

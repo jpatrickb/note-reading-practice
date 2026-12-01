@@ -324,7 +324,7 @@ export class App {
   /** Notices said while a session runs wait until it is over: never over a question. */
   private queued: string[] = [];
   private notice(text: string): void {
-    if (this.root.dataset.screen === 'play') this.queued.push(text);
+    if (PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) this.queued.push(text);
     else this.showNotice(text);
   }
 
@@ -471,7 +471,15 @@ export class App {
         }),
     }[screen];
     this.root.append(render());
-    if (screen !== 'play' && this.queued.length > 0) for (const q of this.queued.splice(0)) this.showNotice(q);
+    // A note never follows the child into a game (on a phone it covers the question): it is put away when a play screen
+    // opens and shown again afterwards.
+    if (PLAY_SCREENS.includes(screen)) {
+      for (const n of document.querySelectorAll('.toast--notice')) {
+        const text = n.querySelector('span')?.textContent;
+        if (text && !this.queued.includes(text)) this.queued.push(text);
+        n.remove();
+      }
+    } else if (this.queued.length > 0) for (const q of this.queued.splice(0)) this.showNotice(q);
     (this.root.querySelector('[data-autofocus]') as HTMLElement | null)?.focus();
   }
 

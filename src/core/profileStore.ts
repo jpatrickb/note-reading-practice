@@ -14,7 +14,7 @@
 // alone, so nothing changes under the running engine; the next `refresh` after the session folds it in.
 
 import { type Profile } from './codec';
-import { PARAMS, type StudentState } from './engine';
+import type { StudentState } from './engine';
 import { mergeStates } from './merge';
 import { CORE_MODES, type CoreMode } from './modes';
 import { type KeyValueStore, parseState, stateKey } from './storage';
@@ -83,20 +83,6 @@ export type RefreshOutcome = 'same' | 'merged' | 'replaced';
 export function assignState(target: StudentState, source: StudentState): void {
   for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
   Object.assign(target, source);
-}
-
-/**
- * The stored state, for a tab with nothing of its own to protect. Nothing is lowered: a level this tab holds that storage
- * lacks (an older build overwrote it), practice days and items it knows are kept too.
- */
-function adoptStored(mine: StudentState, stored: StudentState): StudentState {
-  const out: StudentState = { ...stored, items: { ...stored.items } };
-  for (const [id, it] of Object.entries(mine.items)) {
-    const s = out.items[id];
-    out.items[id] = !s ? { ...it } : s.best >= it.best && (s.unlocked || !it.unlocked) ? s : { ...s, best: Math.max(s.best, it.best) as 0 | 1 | 2, unlocked: s.unlocked || it.unlocked };
-  }
-  out.practiceDays = [...new Set([...stored.practiceDays, ...mine.practiceDays])].sort((x, y) => x - y).slice(-PARAMS.maxPracticeDays);
-  return out;
 }
 
 export class ProfileStore {
@@ -255,10 +241,11 @@ export class ProfileStore {
         changed = true;
       } else {
         const now = JSON.stringify(mine);
-        // This tab has answered nothing since it last read or wrote storage: there is nothing local to protect, so the
-        // stored state is taken as it is (runs included; they only fall when answers really were concurrent). Levels,
-        // practice days and items it knows that storage lacks are still kept: nothing is ever lowered.
-        const next = now === this.mine.get(key) ? adoptStored(mine, stored.state) : mergeStates(mine, stored.state);
+        // Always the merge. A tab that has answered nothing since it last read or wrote storage also takes the stored runs
+        // as they are, since only real concurrent answers should shorten a run. Nothing else is taken wholesale: storage can
+        // hold less than this tab does (an older build overwrote it, a save failed, storage was cleared).
+        const next = mergeStates(mine, stored.state);
+        if (now === this.mine.get(key) && stored.state.runs) next.runs = { ...stored.state.runs };
         if (JSON.stringify(next) !== now) {
           assignState(mine, next);
           changed = true;
