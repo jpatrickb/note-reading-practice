@@ -1,0 +1,91 @@
+# One factor at a time (60 seeds; sessions until N of the original items are silver; median [95% CI], ">150" = more than half never got there; all open = every item unlocked). For the 30/20/10-item rows the "all" column is silver on all of them.
+
+## listener 75%
+| change | 10 silver | 20 | all of the (up to) 40 | reached all by 150 | all open |
+|---|---|---|---|---|---|
+| today | 37 [32-43] | 139 [124-146] | >150 [>150->150] | 0% | >150 [>150->150] |
+| silver needs recall 0.70, not 0.85 | 35 [30-42] | 132 [116-143] | >150 [>150->150] | 0% | >150 [>150->150] |
+| silver needs 2 correct, not 3 (2 clean) | 37 [32-43] | 139 [124-146] | >150 [>150->150] | 0% | >150 [>150->150] |
+| both of the above | 34 [28-39] | 111 [101-124] | >150 [>150->150] | 0% | >150 [>150->150] |
+| a miss costs nothing (model untouched) | 8 [8-8] | 17 [17-18] | 39 [38-39] | 100% | 31 [30-31] |
+| a miss costs half | 16 [15-17] | 38 [34-40] | 121 [114-127] | 88% | 101 [91-105] |
+| all 40 open from the start | 16 [16-17] | 30 [29-32] | 98 [93-101] | 93% | 1 [1-1] |
+| unlocking never waits for weak items | 16 [15-17] | 30 [29-31] | 104 [97-108] | 85% | 1 [1-1] |
+| session mix: 75% of questions on not-yet-silver items | 35 [29-41] | 117 [104-130] | >150 [>150->150] | 0% | >150 [>150->150] |
+| no forgetting between sessions (1 h gap) | 26 [23-28] | 106 [90-118] | >150 [>150->150] | 0% | >150 [>150->150] |
+| sessions of 40 questions (same days) | 16 [13-19] | 59 [53-67] | >150 [>150->150] | 0% | >150 [>150->150] |
+| only 30 items | 37 [32-43] | 139 [124-146] | >150 [>150->150] | 0% | >150 [>150->150] |
+| only 20 items | 37 [32-43] | 140 [122-147] | 140 [122-147] | 63% | 123 [107-132] |
+| only 10 items | 42 [36-46] | - | 42 [36-46] | 100% | 28 [26-35] |
+
+## listener 80%
+| change | 10 silver | 20 | all of the (up to) 40 | reached all by 150 | all open |
+|---|---|---|---|---|---|
+| today | 20 [18-22] | 53 [49-58] | >150 [>150->150] | 10% | >150 [>150->150] |
+| silver needs recall 0.70, not 0.85 | 15 [14-17] | 45 [41-50] | >150 [>150->150] | 17% | >150 [>150->150] |
+| silver needs 2 correct, not 3 (2 clean) | 20 [18-22] | 53 [49-58] | >150 [>150->150] | 10% | >150 [>150->150] |
+| both of the above | 15 [14-17] | 46 [43-49] | >150 [>150->150] | 15% | >150 [>150->150] |
+| a miss costs nothing (model untouched) | 7 [7-8] | 16 [15-16] | 35 [34-35] | 100% | 28 [27-29] |
+| a miss costs half | 12 [11-12] | 26 [25-28] | 73 [70-76] | 100% | 54 [51-56] |
+| all 40 open from the start | 14 [13-15] | 23 [22-24] | 67 [61-70] | 100% | 1 [1-1] |
+| unlocking never waits for weak items | 14 [14-15] | 23 [22-25] | 65 [62-70] | 100% | 1 [1-1] |
+| session mix: 75% of questions on not-yet-silver items | 17 [15-19] | 43 [39-47] | >150 [>150->150] | 17% | >150 [>150->150] |
+| no forgetting between sessions (1 h gap) | 15 [14-17] | 44 [40-46] | >150 [>150->150] | 10% | >150 [>150->150] |
+| sessions of 40 questions (same days) | 9 [8-10] | 26 [23-27] | 99 [91-105] | 90% | 86 [78-95] |
+| only 30 items | 20 [18-22] | 53 [49-58] | 119 [114-130] | 85% | 105 [95-110] |
+| only 20 items | 20 [18-22] | 53 [50-61] | 53 [50-61] | 100% | 45 [41-50] |
+| only 10 items | 20 [18-23] | - | 20 [18-23] | 100% | 14 [12-15] |
+
+## listener 85%
+| change | 10 silver | 20 | all of the (up to) 40 | reached all by 150 | all open |
+|---|---|---|---|---|---|
+| today | 12 [11-14] | 30 [29-31] | 83 [78-87] | 100% | 66 [61-69] |
+| silver needs recall 0.70, not 0.85 | 10 [10-11] | 26 [25-28] | 68 [63-72] | 100% | 61 [57-65] |
+| silver needs 2 correct, not 3 (2 clean) | 12 [11-14] | 30 [29-31] | 83 [78-87] | 100% | 66 [61-69] |
+| both of the above | 10 [9-10] | 24 [23-25] | 66 [63-70] | 100% | 58 [56-61] |
+| a miss costs nothing (model untouched) | 7 [7-7] | 14 [14-15] | 30 [29-31] | 100% | 24 [24-25] |
+| a miss costs half | 10 [9-10] | 20 [19-21] | 49 [47-50] | 100% | 36 [34-37] |
+| all 40 open from the start | 12 [12-13] | 18 [18-19] | 45 [43-47] | 100% | 1 [1-1] |
+| unlocking never waits for weak items | 12 [12-13] | 19 [19-19] | 47 [45-50] | 100% | 1 [1-1] |
+| session mix: 75% of questions on not-yet-silver items | 11 [10-12] | 23 [22-24] | 66 [62-70] | 100% | 54 [51-57] |
+| no forgetting between sessions (1 h gap) | 12 [11-12] | 25 [24-27] | 76 [74-78] | 100% | 55 [50-60] |
+| sessions of 40 questions (same days) | 6 [5-7] | 15 [14-15] | 38 [36-41] | 100% | 29 [27-31] |
+| only 30 items | 12 [11-14] | 30 [29-31] | 55 [53-59] | 100% | 43 [40-45] |
+| only 20 items | 12 [11-14] | 32 [31-33] | 32 [31-33] | 100% | 23 [21-24] |
+| only 10 items | 13 [12-15] | - | 13 [12-15] | 100% | 8 [8-9] |
+
+## listener 90%
+| change | 10 silver | 20 | all of the (up to) 40 | reached all by 150 | all open |
+|---|---|---|---|---|---|
+| today | 9 [9-10] | 20 [19-21] | 46 [43-49] | 100% | 35 [32-36] |
+| silver needs recall 0.70, not 0.85 | 8 [7-8] | 17 [17-18] | 39 [38-41] | 100% | 34 [32-35] |
+| silver needs 2 correct, not 3 (2 clean) | 9 [9-10] | 20 [19-21] | 46 [43-49] | 100% | 35 [32-36] |
+| both of the above | 7 [7-8] | 17 [16-17] | 38 [36-40] | 100% | 34 [31-35] |
+| a miss costs nothing (model untouched) | 7 [6-7] | 13 [13-13] | 28 [27-28] | 100% | 22 [21-22] |
+| a miss costs half | 8 [7-8] | 16 [16-16] | 35 [34-38] | 100% | 25 [25-26] |
+| all 40 open from the start | 12 [11-12] | 15 [15-15] | 33 [32-35] | 100% | 1 [1-1] |
+| unlocking never waits for weak items | 11 [11-12] | 15 [15-16] | 33 [30-34] | 100% | 1 [1-1] |
+| session mix: 75% of questions on not-yet-silver items | 7 [7-8] | 15 [15-17] | 37 [34-38] | 100% | 30 [28-31] |
+| no forgetting between sessions (1 h gap) | 8 [8-8] | 18 [17-19] | 42 [41-45] | 100% | 28 [28-30] |
+| sessions of 40 questions (same days) | 4 [4-5] | 10 [9-10] | 22 [22-23] | 100% | 15 [15-16] |
+| only 30 items | 9 [9-10] | 20 [19-21] | 33 [33-35] | 100% | 23 [22-24] |
+| only 20 items | 9 [9-10] | 21 [19-22] | 21 [19-22] | 100% | 15 [14-16] |
+| only 10 items | 9 [9-10] | - | 9 [9-10] | 100% | 6 [6-6] |
+
+## listener 70->90
+| change | 10 silver | 20 | all of the (up to) 40 | reached all by 150 | all open |
+|---|---|---|---|---|---|
+| today | 25 [24-27] | 39 [37-39] | 66 [63-68] | 100% | 52 [51-55] |
+| silver needs recall 0.70, not 0.85 | 22 [21-23] | 35 [34-36] | 59 [57-62] | 100% | 53 [51-55] |
+| silver needs 2 correct, not 3 (2 clean) | 25 [24-27] | 39 [37-39] | 66 [63-68] | 100% | 52 [51-55] |
+| both of the above | 22 [21-23] | 34 [33-35] | 57 [54-59] | 100% | 51 [50-54] |
+| a miss costs nothing (model untouched) | 8 [8-9] | 17 [16-17] | 33 [33-34] | 100% | 28 [27-28] |
+| a miss costs half | 14 [13-16] | 27 [27-28] | 49 [48-50] | 100% | 39 [38-40] |
+| all 40 open from the start | 16 [16-17] | 25 [24-26] | 44 [43-48] | 100% | 1 [1-1] |
+| unlocking never waits for weak items | 17 [16-18] | 26 [25-27] | 46 [43-47] | 100% | 1 [1-1] |
+| session mix: 75% of questions on not-yet-silver items | 23 [21-23] | 32 [31-33] | 56 [55-60] | 100% | 49 [47-51] |
+| no forgetting between sessions (1 h gap) | 22 [21-23] | 34 [34-35] | 61 [58-63] | 100% | 48 [46-48] |
+| sessions of 40 questions (same days) | 16 [14-18] | 27 [26-28] | 41 [40-42] | 100% | 35 [35-36] |
+| only 30 items | 25 [24-27] | 39 [37-39] | 52 [50-53] | 100% | 42 [41-44] |
+| only 20 items | 25 [24-27] | 39 [38-40] | 39 [38-40] | 100% | 33 [32-34] |
+| only 10 items | 25 [24-26] | - | 25 [24-26] | 100% | 21 [20-21] |

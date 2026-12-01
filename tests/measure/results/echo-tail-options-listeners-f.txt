@@ -1,0 +1,52 @@
+# Options against honest listeners (60 seeds, realistic confusions, one session a day, horizon 150). Median [95% CI]; ">150" = more than half never got there.
+
+## Sessions until all 40 original items are silver (and % who got there)
+| option | 60% | 70% | 75% | 80% | 85% | 90% | 95% | 70->90 | 60->85 |
+|---|---|---|---|---|---|---|---|---|---|
+| f1: a miss costs half once the item has 3 right answers | >150 [>150->150] 0% | >150 [>150->150] 0% | 132 [129-137] 83% | 79 [74-84] 100% | 52 [50-54] 100% | 37 [36-39] 100% | 28 [27-29] 100% | 51 [50-52] 100% | 69 [67-72] 100% |
+| f2: f1 + later rungs open at 32 of 40 | >150 [>150->150] 0% | >150 [>150->150] 0% | 132 [125-142] 85% | 77 [75-80] 100% | 55 [51-57] 100% | 41 [39-43] 100% | 30 [29-32] 100% | 56 [54-58] 100% | 74 [71-77] 100% |
+| f3: f1 + c1 (4 weak items may be open) | >150 [>150->150] 0% | >150 [>150->150] 33% | 93 [89-98] 100% | 63 [60-67] 100% | 44 [43-46] 100% | 33 [32-34] 100% | 26 [26-27] 100% | 45 [44-46] 100% | 62 [59-64] 100% |
+
+## Sessions until 30 original items are silver
+| option | 60% | 70% | 75% | 80% | 85% | 90% | 95% | 70->90 | 60->85 |
+|---|---|---|---|---|---|---|---|---|---|
+| f1: a miss costs half once the item has 3 right answers | >150 [>150->150] | 138 [133-149] | 73 [71-76] | 48 [46-50] | 34 [33-35] | 26 [26-27] | 20 [20-21] | 39 [38-40] | 51 [50-52] |
+| f2: f1 + later rungs open at 32 of 40 | >150 [>150->150] | 138 [133-149] | 73 [71-76] | 48 [46-50] | 34 [33-35] | 26 [26-27] | 20 [20-21] | 39 [38-40] | 51 [50-52] |
+| f3: f1 + c1 (4 weak items may be open) | >150 [>150->150] | 84 [79-89] | 53 [51-54] | 37 [35-40] | 29 [28-30] | 23 [22-23] | 19 [18-19] | 34 [33-34] | 44 [43-45] |
+
+## Sessions until the first NEW kind of question (a leap of 3 or 5 keys) opens
+| option | 60% | 70% | 75% | 80% | 85% | 90% | 95% | 70->90 | 60->85 |
+|---|---|---|---|---|---|---|---|---|---|
+| f1: a miss costs half once the item has 3 right answers | >150 [>150->150] | >150 [>150->150] | 133 [132-139] | 79 [75-85] | 52 [50-54] | 37 [36-39] | 28 [27-29] | 51 [50-52] | 69 [67-72] |
+| f2: f1 + later rungs open at 32 of 40 | >150 [>150->150] | >150 [>150->150] | 113 [107-121] | 62 [60-65] | 40 [38-41] | 29 [29-30] | 23 [22-23] | 43 [42-44] | 57 [56-59] |
+| f3: f1 + c1 (4 weak items may be open) | >150 [>150->150] | >150 [>150->150] | 95 [91-98] | 63 [60-67] | 44 [43-46] | 33 [32-34] | 26 [26-27] | 45 [44-46] | 62 [59-64] |
+
+## Sessions until the first new-kind question is silver
+| option | 60% | 70% | 75% | 80% | 85% | 90% | 95% | 70->90 | 60->85 |
+|---|---|---|---|---|---|---|---|---|---|
+| f1: a miss costs half once the item has 3 right answers | >150 [>150->150] | >150 [>150->150] | 145 [139->150] | 86 [82-91] | 58 [55-60] | 42 [41-44] | 32 [32-33] | 57 [55-57] | 76 [71-78] |
+| f2: f1 + later rungs open at 32 of 40 | >150 [>150->150] | >150 [>150->150] | 129 [121-136] | 74 [71-77] | 48 [47-49] | 35 [34-36] | 28 [27-28] | 49 [48-50] | 66 [63-67] |
+| f3: f1 + c1 (4 weak items may be open) | >150 [>150->150] | >150 [>150->150] | 105 [99-108] | 70 [67-73] | 51 [50-52] | 38 [37-39] | 31 [30-32] | 50 [49-52] | 68 [66-71] |
+
+## Sessions with no new silver or gold, % of the first 60 (mean±SE)
+| option | 60% | 70% | 75% | 80% | 85% | 90% | 95% | 70->90 | 60->85 |
+|---|---|---|---|---|---|---|---|---|---|
+| f1: a miss costs half once the item has 3 right answers | 76±1 | 54±1 | 41±1 | 31±1 | 27±1 | 19±1 | 16±0 | 25±1 | 30±1 |
+| f2: f1 + later rungs open at 32 of 40 | 76±1 | 54±1 | 41±1 | 31±1 | 23±1 | 15±1 | 14±0 | 20±1 | 30±1 |
+| f3: f1 + c1 (4 weak items may be open) | 66±1 | 44±1 | 35±1 | 28±1 | 26±1 | 18±1 | 16±1 | 22±1 | 26±1 |
+
+## Questions on stuck items (3+ misses, not yet silver), % of sessions 21-60 (mean±SE)
+| option | 60% | 70% | 75% | 80% | 85% | 90% | 95% | 70->90 | 60->85 |
+|---|---|---|---|---|---|---|---|---|---|
+| f1: a miss costs half once the item has 3 right answers | 10±1 | 14±0 | 13±0 | 11±0 | 7±0 | 4±0 | 1±0 | 6±0 | 10±0 |
+| f2: f1 + later rungs open at 32 of 40 | 10±1 | 14±0 | 13±0 | 11±0 | 8±0 | 4±0 | 1±0 | 6±0 | 10±0 |
+| f3: f1 + c1 (4 weak items may be open) | 20±1 | 20±0 | 17±0 | 12±0 | 8±0 | 4±0 | 1±0 | 7±0 | 12±0 |
+
+## A 75% listener's month (30 daily sessions; mean±SE over seeds; "month" at 5 sessions a week is about session 20)
+| option | original silver at s20 / s30 | open (all kinds) at s30 | new kinds silver at s30 | empty sessions of first 20 / 30 | longest drought in 30 | % of questions on stuck items (s11-30) | minutes per session |
+|---|---|---|---|---|---|---|---|
+| f1: a miss costs half once the item has 3 right answers | 11.5±0.2 / 15.9±0.3 | 20.1±0.4 | 0.0±0.0 | 6.5±0.2 / 10.2±0.3 | 3.3±0.2 | 15±1 | 1.1±0.0 |
+| f2: f1 + later rungs open at 32 of 40 | 11.5±0.2 / 15.9±0.3 | 20.1±0.4 | 0.0±0.0 | 6.5±0.2 / 10.2±0.3 | 3.3±0.2 | 15±1 | 1.1±0.0 |
+| f3: f1 + c1 (4 weak items may be open) | 13.8±0.3 / 19.6±0.3 | 26.7±0.3 | 0.0±0.0 | 5.3±0.2 / 8.5±0.3 | 2.5±0.1 | 21±1 | 1.1±0.0 |
+
+Spread of the 75% listener (original silver at s30, 10th / 50th / 90th percentile): f1 13/16/19; f2 13/16/19; f3 17/20/23
