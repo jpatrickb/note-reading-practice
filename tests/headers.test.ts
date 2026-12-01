@@ -44,6 +44,15 @@ describe('_headers', () => {
     expect(read('teacher.html')).not.toMatch(/rel="manifest"/);
   });
 
+  it('keeps the sound-check page out of search engines, always fresh, and without a Referer', () => {
+    for (const path of ['/sound-check', '/sound-check.html']) {
+      expect(rules.get(path), path).toEqual(expect.arrayContaining(['X-Robots-Tag: noindex, nofollow', 'Cache-Control: no-cache', 'Referrer-Policy: no-referrer']));
+    }
+    expect(rules.get('/sound-check-build.json')).toContain('Cache-Control: no-cache');
+    expect(read('sound-check.html')).toMatch(/<meta name="robots" content="noindex, nofollow"/);
+    expect(read('sound-check.html')).not.toMatch(/rel="manifest"/);
+  });
+
   it('only routes /api/* to Functions (the teacher page is a static file)', () => {
     expect(JSON.parse(read('public/_routes.json'))).toEqual({ version: 1, include: ['/api/*'], exclude: [] });
   });
