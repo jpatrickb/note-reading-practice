@@ -209,8 +209,15 @@ test.describe('two tabs, one browser', () => {
     const right = await question(a);
     await a.locator(`[data-answer="${right}"]`).click(); // this one answer is lost
     await expect(a.getByText(/replaced in another window/i)).toBeVisible();
+    // The long note is read, not glimpsed: it is in a polite live region, stays well past the 3 s of a toast, and has an OK.
+    await expect(a.locator('.toasts')).toHaveAttribute('aria-live', 'polite');
+    await a.waitForTimeout(4500);
+    await expect(a.getByTestId('notice')).toBeVisible();
     // The session ends at the next safe point (its summary), not at 20 answers.
     await expect(a.getByTestId('score')).toBeVisible();
+    await expect(a.getByTestId('notice')).toBeVisible(); // still there on the summary
+    await a.getByTestId('notice-ok').click();
+    await expect(a.getByTestId('notice')).toHaveCount(0);
     expect(medals(await read(a, LM))).toBe(medals(low));
     expect(sumN(await read(a, LM))).toBe(sumN(low));
     // Its Save screen offers the code of what is stored now, not of what was replaced.
@@ -503,6 +510,9 @@ test.describe('two tabs, one browser', () => {
     await logToasts(a);
     await startLetters(a);
     await answer(a, 2);
+    // Said once, and not over a question: it waits until the session is over.
+    expect((await toasts(a)).filter((t) => /newer version of the game/i.test(t))).toHaveLength(0);
+    await stop(a);
     expect((await toasts(a)).filter((t) => /newer version of the game/i.test(t))).toHaveLength(1);
     expect(await a.evaluate(() => localStorage.getItem('nrp:v1:state:letters'))).toBe(JSON.stringify({ version: 2, items: {}, from: 'tomorrow' }));
   });
@@ -519,6 +529,8 @@ test.describe('two tabs, one browser', () => {
       };
     });
     await answer(a, 2);
+    expect((await toasts(a)).filter((t) => /couldn’t be saved on this device/i.test(t))).toHaveLength(0);
+    await stop(a);
     expect((await toasts(a)).filter((t) => /couldn’t be saved on this device/i.test(t))).toHaveLength(1);
   });
 
