@@ -398,45 +398,50 @@ describe('random interleavings of tabs (real engine)', () => {
   });
 });
 
-describe('what each save costs', () => {
-  /** A busy profile: every item of Name It and Letter Math answered many times, with errors and practice days. */
-  function busy(): Record<string, StudentState> {
-    const rng = seededRng(5);
-    const p: Record<string, StudentState> = {};
-    for (const m of MODES) {
-      p[m.id] = m.engine.newStudent();
-      for (const it of Object.values(p[m.id]!.items)) Object.assign(it, { unlocked: true, n: 40, c: 35, best: 2, last: T0, rt: 1500, m: 2, s: 80 });
-      play(p[m.id]!, m, rng, T0, 200);
-    }
-    return p;
-  }
-
-  it('measures a plain save and a merging save (numbers are printed, bounds are generous)', () => {
+describe('what each save costs (operations, not time)', () => {
+  it('a plain save reads the generation and the key once and writes once; a repeat of the same text writes nothing', () => {
     const store = new MemStore();
     const t = openTab(store);
-    Object.assign(t.profile, busy());
+    play(t.profile.name!, NAME, seededRng(5), T0, 30);
     t.ps.saveMode(t.profile.name!, NAME, false);
-    const N = 2000;
-    let t0 = performance.now();
-    for (let i = 0; i < N; i++) t.ps.saveMode(t.profile.name!, NAME, false);
-    const plain = (performance.now() - t0) / N;
-    t0 = performance.now();
-    for (let i = 0; i < N; i++) JSON.stringify(t.profile.name);
-    const stringifyOnly = (performance.now() - t0) / N;
+    play(t.profile.name!, NAME, seededRng(6), T0 + 1000, 1);
+    const [r, w] = [store.reads, store.writes];
+    t.ps.saveMode(t.profile.name!, NAME, false);
+    expect([store.reads - r, store.writes - w]).toEqual([2, 1]);
+    const [r2, w2] = [store.reads, store.writes];
+    t.ps.saveMode(t.profile.name!, NAME, false);
+    expect([store.reads - r2, store.writes - w2]).toEqual([2, 0]);
+  });
 
-    // Another tab wrote in between every time: merge path.
+  it('a save after another tab wrote costs the same reads and one write (the merge is in memory), then is plain again', () => {
+    const store = new MemStore();
+    const t = openTab(store);
     const other = openTab(store);
-    const M = 300;
-    t0 = performance.now();
-    for (let i = 0; i < M; i++) {
+    play(other.profile.name!, NAME, seededRng(7), T0, 5);
+    other.ps.saveMode(other.profile.name!, NAME, false);
+    play(t.profile.name!, NAME, seededRng(8), T0 + 1000, 1);
+    const [r, w] = [store.reads, store.writes];
+    t.ps.saveMode(t.profile.name!, NAME, false); // merges
+    expect([store.reads - r, store.writes - w]).toEqual([2, 1]);
+    const [r2, w2] = [store.reads, store.writes];
+    play(t.profile.name!, NAME, seededRng(9), T0 + 2000, 1);
+    t.ps.saveMode(t.profile.name!, NAME, false); // nobody wrote since: plain
+    expect([store.reads - r2, store.writes - w2]).toEqual([2, 1]);
+  });
+
+  it('a save while the other tab keeps writing merges each time but never writes more than once or reads more than twice', () => {
+    const store = new MemStore();
+    const t = openTab(store);
+    const other = openTab(store);
+    for (let i = 0; i < 20; i++) {
+      play(other.profile.name!, NAME, seededRng(100 + i), T0 + i * 1000, 1);
       other.ps.saveMode(other.profile.name!, NAME, false);
-      other.profile.name!.practiceDays.push(i); // a change, so the text really differs
-      t.ps.saveMode(t.profile.name!, NAME, false);
+      play(t.profile.name!, NAME, seededRng(200 + i), T0 + i * 1000 + 500, 1);
+      const [r, w] = [store.reads, store.writes];
+      t.ps.saveMode(t.profile.name!, NAME, true);
+      expect(store.reads - r).toBeLessThanOrEqual(2);
+      expect(store.writes - w).toBeLessThanOrEqual(1);
     }
-    const merging = (performance.now() - t0) / M;
-    console.info(`save cost: plain ${plain.toFixed(3)} ms (JSON.stringify alone ${stringifyOnly.toFixed(3)} ms), merging ${merging.toFixed(3)} ms (includes the other tab's save)`);
-    expect(plain).toBeLessThan(5);
-    expect(merging).toBeLessThan(25);
   });
 });
 
