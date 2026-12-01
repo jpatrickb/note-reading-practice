@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame } from './support/menu';
 
 // Key Signatures: a signature on the staff, answered with the letter pad and its ♯/♭ keys.
 
@@ -25,8 +26,7 @@ const itemId = async (page: Page) => (await page.getByTestId('ks-question').getA
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Key Signatures/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'keysig');
   await skipPlacement(page);
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
 }
@@ -59,6 +59,9 @@ test('spell three notes in a key: the signature changes some of them', async ({ 
     const items: Record<string, unknown> = {};
     for (const k of ['G', 'F', 'D', 'Bb', 'C', 'A', 'Eb', 'E', 'Ab']) items[`ks:treble:${k}`] = it;
     items['ks:treble:in:G'] = open;
+    // A treble reader's real choice (a lanes entry). With nothing chosen the switch is Both, the bass lane joins once treble is
+    // solid, and its extra questions can use up the 20 of the session before the spelling question comes up.
+    if (!localStorage.getItem('nrp:v1:settings')) localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], lanes: { keysig: ['treble'] }, muted: false }));
     if (!localStorage.getItem('nrp:v1:state:keysig')) {
       localStorage.setItem('nrp:v1:state:keysig', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
     }
@@ -85,4 +88,40 @@ test('spell three notes in a key: the signature changes some of them', async ({ 
   const again = (await page.locator('.staff-seq__group').evaluateAll((gs) => gs.map((g) => g.getAttribute('data-note')![0]!)));
   for (const l of again) await tapAnswer(page, inKey((await itemId(page)).split(':')[3]!, l));
   await expect(page.locator('.staff-seq__group--right')).toHaveCount(3);
+});
+
+/** Open only these items (everything else stays locked), then start Key Signatures. */
+async function startWith(page: Page, ids: string[]) {
+  await page.addInitScript((open) => {
+    const item = { unlocked: true, m: 0, s: 6, n: 0, c: 0, last: 0, rt: 0, best: 0, silverDay: -1 };
+    const items: Record<string, unknown> = {};
+    // The nine easy keys are open for a new student: close them, so only the wanted items are asked.
+    for (const c of ['treble', 'bass']) for (const k of ['G', 'F', 'D', 'Bb', 'C', 'A', 'Eb', 'E', 'Ab']) items[`ks:${c}:${k}`] = { ...item, unlocked: false };
+    for (const id of open) items[id] = item;
+    if (!localStorage.getItem('nrp:v1:state:keysig')) {
+      localStorage.setItem('nrp:v1:state:keysig', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+    }
+  }, ids);
+  await start(page);
+}
+
+test('minor keys: "Which minor key?", the relative-minor hint only after the answer', async ({ page }) => {
+  await startWith(page, ['A', 'E', 'B', 'F#', 'D', 'G', 'C'].map((k) => `ks:treble:min:${k}`));
+  await expect(page.getByText('Which minor key is this?')).toBeVisible();
+  await expect(page.getByText(/share this signature/)).toHaveCount(0);
+  const id = await itemId(page);
+  expect(id).toMatch(/^ks:treble:min:[A-G][#b]?$/);
+  await page.locator('.pad [data-answer="?"]').click();
+  await expect(page.locator('.staff--keysig text')).toContainText('minor'); // the name shows only now
+  await expect(page.getByText(/share this signature/)).toBeVisible();
+  await expect(page.getByText(/minor third/).first()).toBeVisible();
+});
+
+test('seven sharps and seven flats are drawn, in either clef, and the key is named C♯ or C♭', async ({ page }) => {
+  await startWith(page, ['ks:treble:C#', 'ks:treble:Cb', 'ks:bass:C#', 'ks:bass:Cb']);
+  const id = await itemId(page);
+  await expect(page.locator('.staff__keysig-acc')).toHaveCount(7);
+  await tapAnswer(page, id.split(':')[2]!);
+  await expect(page.locator('.pad__key--right').first()).toBeVisible();
+  await expect(page.locator('.staff--keysig text')).toContainText(/C[♯♭]/);
 });

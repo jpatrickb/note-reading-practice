@@ -27,11 +27,30 @@ const SCOPE = toUrl('./'); // the page itself (precached as "./": Pages redirect
 const INDEX = toUrl('index.html');
 const PRECACHED = new Set(PRECACHE.map(toUrl));
 
+// <accept-rule> (scripts/wait-for-deploy.mjs and tests/precache-types.test.ts run exactly this block)
+/** The content type each kind of file must arrive with; anything else is a wrong response (e.g. the SPA fallback's HTML). */
+const TYPES = { js: /javascript/, mjs: /javascript/, css: /^text\/css/, html: /^text\/html/, png: /^image\/png/, svg: /^image\/svg/, webmanifest: /json/, json: /json/ };
+
+/** Why `res` must not be stored for `path`, or null when it looks right. */
+function badResponse(path, res) {
+  if (res.status !== 200) return `HTTP ${res.status}`;
+  const type = (res.headers.get('content-type') || '').toLowerCase();
+  const ext = path === './' ? 'html' : (/\.([a-z0-9]+)$/.exec(path) || [])[1];
+  const want = TYPES[ext];
+  if (want ? !want.test(type) : /^text\/html/.test(type)) return `wrong content type "${type}"`;
+  return null;
+}
+// </accept-rule>
+
 /** Fetch one file into the cache. Any failure fails the install, and the old version stays. */
 async function precache(cache, path) {
-  // cache: 'reload' skips the HTTP cache, so we never precache a stale file.
-  const res = await fetch(new Request(toUrl(path), { cache: 'reload' }));
-  if (!res.ok) throw new Error(`precache ${path}: HTTP ${res.status}`);
+  // cache: 'reload' skips the browser's HTTP cache; the ?v= query skips an edge copy kept under the plain URL
+  // (a bad response a CDN kept during a deploy). The file is stored under its clean URL.
+  const res = await fetch(new Request(toUrl(path) + '?v=' + VERSION, { cache: 'reload' }));
+  const bad = badResponse(path, res);
+  if (bad) throw new Error(`precache ${path}: ${bad}`);
+  // A truncated body (shorter than Content-Length) makes blob() reject, failing the install too.
+  if (!res.redirected) await res.clone().blob();
   // Browsers refuse a redirected response as the answer to a page load, so store a clean copy.
   const clean = res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res;
   await cache.put(toUrl(path), clean);
@@ -76,7 +95,7 @@ async function audio(request, bare) {
     if (bare.endsWith('/manifest.json')) {
       try {
         const res = await fetch(request);
-        if (res.ok) {
+        if (!badResponse(bare, res)) {
           const old = await cache.match(bare);
           if (old && (await old.text()) !== (await res.clone().text())) {
             await caches.delete(AUDIO); // new sample set: drop the old files
@@ -94,7 +113,7 @@ async function audio(request, bare) {
     const hit = await cache.match(bare);
     if (hit) return hit;
     const res = await fetch(request);
-    if (res.status === 200) cache.put(bare, res.clone()).catch(() => {});
+    if (!badResponse(bare, res)) cache.put(bare, res.clone()).catch(() => {});
     return res;
   } catch {
     return fetch(request); // cache storage unavailable: plain network

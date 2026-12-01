@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { gameTile, openGame } from './support/menu';
 
 // Echo: hear a reference note, then find the second note on the piano (relative pitch only).
 
@@ -20,8 +21,7 @@ const key = (page: Page, note: string) => page.locator('.piano').locator(`[data-
 async function start(page: Page, muted = false) {
   await page.addInitScript((m) => localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: m })), muted);
   await page.goto('/');
-  await page.getByRole('radio', { name: /Echo/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'echo');
   await skipPlacement(page);
 }
 
@@ -33,7 +33,7 @@ async function itemId(page: Page): Promise<string> {
 test('the home screen offers Echo under Listen', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Listen' })).toBeVisible();
-  await expect(page.locator('.mode-card[data-mode="echo"]')).toContainText('Hear a note, find the next one');
+  await expect(gameTile(page, 'echo')).toHaveAttribute('aria-label', /Hear a note, find the next one/);
 });
 
 test('a perfect session; the reference is named and glows before every answer', async ({ page }) => {

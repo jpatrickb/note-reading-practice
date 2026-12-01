@@ -15,7 +15,7 @@ in-browser adaptive engine, a mastery keyboard, progress codes, optional anonymo
 modes for letters, placement, key signatures, intervals, chords, relative pitch (including by-ear lanes), phrases,
 songs and a free composition sandbox. See [docs/roadmap.md](docs/roadmap.md).
 
-**Letter Math** (pick it on the home screen) drills the musical alphabet with no staff: next letter
+**Letter Math** (tap it on the home menu) drills the musical alphabet with no staff: next letter
 up and down, skips, then 2nd–8th intervals. It uses the same adaptive engine: each game mode supplies
 an item set (`src/core/itemset.ts`) and gets its own engine from `createEngine` in
 `src/core/engine.ts`. The Letter Math ladder lives in `src/core/letters.ts` for teacher review.

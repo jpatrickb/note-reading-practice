@@ -133,6 +133,10 @@ const KEY_SIGNATURES_GOLDEN = [
   'ks:bass:B', 'ks:bass:Db', 'ks:bass:F#', 'ks:bass:Gb',
 ];
 
+const KEY_SIGNATURES_MINOR_GOLDEN = ['treble', 'bass'].flatMap((c) =>
+  ['A', 'E', 'B', 'F#', 'D', 'G', 'C', 'C#', 'G#', 'D#', 'F', 'Bb', 'Eb', 'A#', 'Ab'].map((k) => `ks:${c}:min:${k}`),
+);
+
 describe('canonical item order is pinned', () => {
   it('Echo: every item keeps its index', () => {
     expect(ECHO.items.map((i) => i.id)).toEqual(ECHO_GOLDEN);
@@ -143,7 +147,11 @@ describe('canonical item order is pinned', () => {
   });
 
   it('Key Signatures: every item keeps its index', () => {
-    expect(KEY_SIGNATURES.items.map((i) => i.id)).toEqual(KEY_SIGNATURES_GOLDEN);
+    const ids = KEY_SIGNATURES.items.map((i) => i.id);
+    expect(ids.slice(0, KEY_SIGNATURES_GOLDEN.length)).toEqual(KEY_SIGNATURES_GOLDEN);
+    // #163, appended: seven accidentals (index 42..45), then the minor keys (46..77)
+    expect(ids.slice(42, 46)).toEqual(['ks:treble:C#', 'ks:treble:Cb', 'ks:bass:C#', 'ks:bass:Cb']);
+    expect(ids.slice(46)).toEqual(KEY_SIGNATURES_MINOR_GOLDEN);
   });
 
   it('Key to Staff: every item keeps its index', () => {

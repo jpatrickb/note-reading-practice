@@ -41,7 +41,7 @@ async function device(browser: import('@playwright/test').Browser, api: Api): Pr
     const rec = { unlocked: true, m: 2, s: 80, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 };
     const items = Object.fromEntries(['G4', 'C4', 'A4', 'F4', 'E4', 'B4', 'D4'].map((id) => [`name:treble:${id}`, rec]));
     localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
-    localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true, songsSeen: ['x'] }));
+    localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], lanes: { name: ['treble'] }, muted: true, songsSeen: ['x'] }));
     localStorage.setItem('nrp:v1:menu', 'new');
   });
   const page = await context.newPage();
