@@ -169,6 +169,25 @@ together can use up the day's quota; then sync (not the game) fails until 00:00 
 against the same quota as production. If that ever happens, the fixes are a lower WAF limit, a paid D1 plan, or
 a Cloudflare Turnstile/challenge in front of `/api/*`.
 
+## Caching of built files, and purging staging (#174)
+
+`public/_headers` revalidates `/assets/*` and `/audio/*` (`no-cache`), serves `/sw.js` as `no-store`, and
+`public/404.html` makes a missing file a real 404 (without it Pages answers the SPA fallback: HTML with status 200).
+Before this fix a missing `/assets/x.js` was `200 text/html` with a one-year `immutable` rule, and the edge kept it
+(`cf-cache-status: HIT`). A copy cached that way stays until it expires or is purged, even after the fix.
+
+**One-off purge of staging (owner, only if someone is affected):** Cloudflare dashboard, the zone, Caching,
+Configuration, Purge Cache, Custom Purge, choose Hostname, enter the staging hostname
+(`<app>-staging.<zone>`), Purge. (Or "Purge Everything" if the zone is only used by this app; it also drops
+production's edge copies, which only costs a few cold requests.) Production was not released at the time of
+writing, so it needs no purge; do the same for it only if its `/assets/*` ever answered a missing file.
+This needs no change to the API token (the deploy token cannot purge, by design).
+
+**Optional, owner:** the zone's Browser Cache TTL (Caching, Configuration) raises a lower `max-age` to its value
+(default 4 h = 14400 s, the number seen on `/sw.js`). Set it to "Respect Existing Headers" so our `no-cache`
+headers reach browsers as written. A Terraform cache rule would also work but needs the token scope Zone,
+Cache Rules, Edit, which we have not granted; not changed here.
+
 ## Running locally (optional)
 
 ```bash

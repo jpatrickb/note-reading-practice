@@ -6,7 +6,7 @@ import { buildServiceWorker, precacheList } from '../src/pwa/precache';
 const ORIGIN = 'https://notes.test';
 const SCOPE = `${ORIGIN}/`;
 const TEMPLATE = readFileSync(new URL('../src/pwa/sw.js', import.meta.url), 'utf8');
-const DIST = ['index.html', 'assets/index-abc.js', 'assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest', '_headers', '_routes.json', 'sw.js', 'assets/index-abc.js.map'];
+const DIST = ['index.html', 'assets/index-abc.js', 'assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest', '_headers', '_routes.json', 'sw.js', 'assets/index-abc.js.map', '404.html'];
 
 describe('precacheList', () => {
   it('lists the built files, minus host config, the worker itself, and source maps', () => {
@@ -90,6 +90,14 @@ function fakeCaches() {
   };
 }
 
+const MIME: Record<string, string> = { js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json', json: 'application/json', mp3: 'audio/mpeg' };
+/** A 200 with the content type a real host would send for this URL's extension (HTML for the page). */
+const ok = (url: string, body: BodyInit = 'x') => {
+  const path = new URL(url).pathname;
+  const ext = /\.([a-z0-9]+)$/.exec(path)?.[1];
+  return new Response(body, { headers: { 'content-type': (ext && MIME[ext]) || 'text/html; charset=utf-8' } });
+};
+
 function loadWorker(version = 'v1') {
   const handlers = new Map<string, Handler>();
   const self = {
@@ -100,7 +108,7 @@ function loadWorker(version = 'v1') {
     addEventListener: (type: string, fn: Handler) => handlers.set(type, fn),
   };
   const caches = fakeCaches();
-  const fetch = vi.fn(async (req: Request) => new Response(`net:${new URL(req.url).pathname}`));
+  const fetch = vi.fn(async (req: Request) => ok(req.url, `net:${new URL(req.url).pathname}`));
   new Function('self', 'caches', 'fetch', buildServiceWorker(TEMPLATE, DIST, version))(self, caches, fetch);
   const fire = (type: string, props: Partial<FakeEvent> = {}) => {
     const e = event(props);
@@ -128,7 +136,7 @@ describe('service worker', () => {
     await w.fire('install').done;
     const requests = w.fetch.mock.calls.map(([r]) => r as Request);
     expect(requests.map((r) => r.url).sort()).toEqual(
-      [SCOPE, `${SCOPE}assets/index-abc.js`, `${SCOPE}assets/index-def.css`, `${SCOPE}icons/icon-192.png`, `${SCOPE}manifest.webmanifest`].sort(),
+      [SCOPE, `${SCOPE}assets/index-abc.js`, `${SCOPE}assets/index-def.css`, `${SCOPE}icons/icon-192.png`, `${SCOPE}manifest.webmanifest`].map((u) => `${u}?v=v1`).sort(),
     );
     expect(requests.every((r) => r.cache === 'reload')).toBe(true);
     expect([...w.caches.stores.get('nrp-precache-v1')!.keys()]).toHaveLength(5);
@@ -136,13 +144,66 @@ describe('service worker', () => {
   });
 
   it('fails the install (keeping the old version) if any file is missing', async () => {
-    w.fetch.mockImplementation(async (req: Request) => new Response('nope', { status: req.url.endsWith('.css') ? 404 : 200 }));
+    w.fetch.mockImplementation(async (req: Request) => (req.url.includes('.css') ? new Response('nope', { status: 404 }) : ok(req.url)));
     await expect(w.fire('install').done).rejects.toThrow(/HTTP 404/);
   });
 
+  describe('never stores a wrong response (#174)', () => {
+    const html = () => new Response('<!doctype html><title>Note Reader</title>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+
+    it('fails the install when a .js comes back as HTML (the SPA fallback), and caches no new version', async () => {
+      w.fetch.mockImplementation(async (req: Request) => (req.url.includes('index-abc.js') ? html() : ok(req.url)));
+      await expect(w.fire('install').done).rejects.toThrow(/assets\/index-abc\.js: wrong content type/);
+    });
+
+    it('fails the install when a .css or the manifest comes back as HTML', async () => {
+      for (const name of ['index-def.css', 'manifest.webmanifest']) {
+        const sw = loadWorker();
+        sw.fetch.mockImplementation(async (req: Request) => (req.url.includes(name) ? html() : ok(req.url)));
+        await expect(sw.fire('install').done).rejects.toThrow(/wrong content type/);
+      }
+    });
+
+    it('fails the install when the page itself is not HTML, or an icon is HTML', async () => {
+      const a = loadWorker();
+      a.fetch.mockImplementation(async (req: Request) => new Response('x', { headers: { 'content-type': req.url.includes('icon') ? 'text/html' : 'text/plain' } }));
+      await expect(a.fire('install').done).rejects.toThrow(/wrong content type/);
+    });
+
+    it('fails the install on a truncated body', async () => {
+      w.fetch.mockImplementation(async (req: Request) => {
+        if (!req.url.includes('index-abc.js')) return ok(req.url);
+        const res = new Response(new ReadableStream({ start: (c) => c.error(new Error('truncated')) }), { headers: { 'content-type': 'text/javascript' } });
+        return res;
+      });
+      await expect(w.fire('install').done).rejects.toThrow(/truncated/);
+    });
+
+    it('keeps the old version working: its cache and files stay, and activate never ran for the failed one', async () => {
+      const old = loadWorker('old');
+      await old.fire('install').done;
+      const stores = old.caches.stores;
+      const next = loadWorker('new');
+      next.caches.stores.set('nrp-precache-old', stores.get('nrp-precache-old')!);
+      next.fetch.mockImplementation(async (req: Request) => (req.url.includes('.js') ? html() : ok(req.url)));
+      await expect(next.fire('install').done).rejects.toThrow();
+      expect(next.caches.stores.get('nrp-precache-old')!.size).toBe(5);
+      expect(await (await old.fire('fetch', { request: get(`${SCOPE}assets/index-abc.js`) }).response!).text()).toBe('net:/assets/index-abc.js');
+    });
+
+    it('does not remember an HTML answer for a sample or the sample manifest', async () => {
+      await install();
+      w.fetch.mockImplementation(async () => html());
+      await w.fire('fetch', { request: get(`${SCOPE}audio/piano/C4.mp3`) }).response;
+      await w.fire('fetch', { request: get(`${SCOPE}audio/piano/manifest.json`) }).response;
+      await Promise.resolve();
+      expect([...(w.caches.stores.get('nrp-audio')?.keys() ?? [])]).toEqual([]);
+    });
+  });
+
   it('stores a clean copy of redirected responses', async () => {
-    w.fetch.mockImplementation(async () => {
-      const res = new Response('<html>');
+    w.fetch.mockImplementation(async (req: Request) => {
+      const res = ok(req.url, '<html>');
       Object.defineProperty(res, 'redirected', { value: true });
       return res;
     });
@@ -213,7 +274,7 @@ describe('service worker', () => {
       const sw = loadWorker();
       sw.fetch.mockImplementation(async (req: Request) => {
         if (req.url.includes('/audio/')) throw new Error('offline');
-        return new Response('ok');
+        return ok(req.url);
       });
       await expect(sw.fire('install').done).resolves.toBeDefined();
       expect(sw.fetch.mock.calls.some(([r]) => (r as Request).url.includes('/audio/'))).toBe(false);
@@ -244,12 +305,12 @@ describe('service worker', () => {
 
     it('drop old samples when the manifest changes, and use the cached manifest offline', async () => {
       await install();
-      w.fetch.mockImplementation(async (req: Request) => new Response(req.url === MANIFEST ? 'v1' : 'data'));
+      w.fetch.mockImplementation(async (req: Request) => ok(req.url, req.url === MANIFEST ? 'v1' : 'data'));
       await w.fire('fetch', { request: get(MANIFEST) }).response;
       await w.fire('fetch', { request: get(SAMPLE) }).response;
       await Promise.resolve();
       expect(w.caches.stores.get('nrp-audio')!.size).toBe(2);
-      w.fetch.mockImplementation(async (req: Request) => new Response(req.url === MANIFEST ? 'v2' : 'data'));
+      w.fetch.mockImplementation(async (req: Request) => ok(req.url, req.url === MANIFEST ? 'v2' : 'data'));
       await w.fire('fetch', { request: get(MANIFEST) }).response;
       expect([...w.caches.stores.get('nrp-audio')!.keys()]).toEqual([MANIFEST]);
       w.fetch.mockRejectedValue(new Error('offline'));

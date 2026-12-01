@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { loadRecoveryScript } from './src/ui/loadRecoveryScript.ts';
 import { themeBootScript } from './src/ui/themeBootScript.ts';
 import { buildServiceWorker, precacheList } from './src/pwa/precache.ts';
 
@@ -58,7 +59,8 @@ function serviceWorker(): Plugin {
 function themeBoot(): Plugin {
   return {
     name: 'nrp-theme-boot',
-    transformIndexHtml: (html) => html.replace('<!--theme-boot-->', `<script>${themeBootScript()}</script>`),
+    transformIndexHtml: (html) =>
+      html.replace('<!--theme-boot-->', `<script>${themeBootScript()}</script>`).replace('<!--load-recovery-->', `<script>${loadRecoveryScript()}</script>`),
   };
 }
 
