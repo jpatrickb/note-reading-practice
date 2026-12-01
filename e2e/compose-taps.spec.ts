@@ -162,7 +162,11 @@ test('a real press shows the ghost it will choose; releasing places it, sliding 
   await page.screenshot({ path: `${shots}/placed-390-17.png` });
 });
 
-test('resizing or rotating re-pages the input staff, and a disabled page button looks disabled', async ({ page }) => {
+// A mouse (the iPad project is touch, which would always mean 6), so the width alone decides.
+test.describe('re-paging', () => {
+test.use({ hasTouch: false, isMobile: false });
+test('resizing or rotating re-pages the input staff, and a disabled page button looks disabled', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'the iPad project reports a touch screen (always 6 per page); Chromium covers the width rule');
   await page.setViewportSize({ width: 1180, height: 820 });
   await seed(page, ALL);
   await page.goto('/');
@@ -183,4 +187,5 @@ test('resizing or rotating re-pages the input staff, and a disabled page button 
   expect(on.border).not.toBe('dashed');
   expect(off.bg).not.toBe(on.bg);
   expect(off.color).not.toBe(on.color);
+});
 });
