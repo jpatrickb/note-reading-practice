@@ -92,6 +92,12 @@ export interface SyncDeps {
   canApply?(): boolean;
   /** False once this device's progress was replaced in another tab (a load, a restore, a reset): a round then neither applies nor sends anything, so the old progress cannot come back through it. Default true. */
   isCurrent?(): boolean;
+  /**
+   * The generation of the progress `getProfile` returns (an opaque id, null before any replacement). A round notes it when it
+   * reads the progress and stops, sending and applying nothing, if it changed: this window replaced its own progress
+   * (a load, a restore, a reset) while the round waited, which `isCurrent` (other windows only) cannot see (#175).
+   */
+  generation?(): string | null;
   /** Most pull-merge-push rounds before giving up for now (default 4). */
   maxRounds?: number;
   /** Give up on a request that takes this long (default 15 s). */
@@ -242,6 +248,9 @@ function problem(reply: Reply | 'offline'): SyncOutcome {
  */
 export async function syncRound(code: string, deps: SyncDeps, join = false): Promise<SyncOutcome> {
   const maxRounds = deps.maxRounds ?? 4;
+  const gen0 = deps.generation?.();
+  // Replaced since this round read the progress, in this window or another: what the round holds is old.
+  const stale = (): boolean => (deps.isCurrent !== undefined && !deps.isCurrent()) || (deps.generation !== undefined && deps.generation() !== gen0);
   let local = deps.getProfile();
   let changed = false;
   const first = await call(code, deps, { method: 'GET' });
@@ -259,10 +268,11 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
   for (let round = 0; round < maxRounds; round++) {
     if (!record) {
       if (join) return { kind: 'not_found' };
-      if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
+      if (stale()) return { kind: 'deferred' };
       if (localCode.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed }; // don't send what the server will refuse
       const created = await call(code, deps, { method: 'PUT', body: { progress: localCode, baseVersion: 0 } });
-      if (created !== 'offline' && (created.status === 201 || created.status === 200) && isPut(created.body)) return { kind: 'synced', changed };
+      // A write on the wire cannot be recalled; if the progress was replaced meanwhile, this round is not "synced": a fresh one follows.
+      if (created !== 'offline' && (created.status === 201 || created.status === 200) && isPut(created.body)) return stale() ? { kind: 'deferred' } : { kind: 'synced', changed };
       if (created !== 'offline' && created.status === 409) {
         // Someone created it in the meantime: pull it and merge.
         const got = await call(code, deps, { method: 'GET' });
@@ -287,7 +297,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     const merged = mergeProfiles(local, remote, at, at);
     const mergedCode = encodeProfile(merged, at);
     if (mergedCode !== localCode) {
-      if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
+      if (stale()) return { kind: 'deferred' };
       // Never swap progress under a game, or over progress that changed while we were talking to the server.
       if (deps.canApply && !deps.canApply()) return { kind: 'deferred' };
       if (encodeProfile(deps.getProfile(), at) !== localCode) return { kind: 'deferred' };
@@ -299,7 +309,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     }
 
     // Progress replaced in another tab during the round: what this round holds is old and must not be sent.
-    if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
+    if (stale()) return { kind: 'deferred' };
 
     // Already what the server holds (compared as this build would write it, so a record from another day matches): no write.
     const theirs = encodeProfile(Object.fromEntries(remote.present.map((id) => [id, remote.profile[id]])), at);
@@ -307,7 +317,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
 
     if (mergedCode.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed };
     const put = await call(code, deps, { method: 'PUT', body: { progress: mergedCode, baseVersion: record.version } });
-    if (put !== 'offline' && (put.status === 200 || put.status === 201) && isPut(put.body)) return { kind: 'synced', changed };
+    if (put !== 'offline' && (put.status === 200 || put.status === 201) && isPut(put.body)) return stale() ? { kind: 'deferred' } : { kind: 'synced', changed };
     if (put !== 'offline' && put.status === 409) {
       const current = (put.body as Partial<ConflictResponse> | null)?.current;
       if (isRecord(current)) {
