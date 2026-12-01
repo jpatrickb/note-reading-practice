@@ -1,0 +1,499 @@
+import { describe, expect, it } from 'vitest';
+import { type StudentState } from '../src/core/engine';
+import { CORE_MODES, type CoreMode } from '../src/core/modes';
+import { GEN_KEY, ProfileStore, assignState } from '../src/core/profileStore';
+import { DEFAULT_SETTINGS, type KeyValueStore, type Settings, loadSettings, mergeSettings, refreshSettings, saveSettings, stateKey } from '../src/core/storage';
+import { DAY, T0, seededRng } from './helpers';
+
+const NAME = CORE_MODES.find((m) => m.id === 'name')!;
+const LETTERS = CORE_MODES.find((m) => m.id === 'letters')!;
+const MODES = [NAME, LETTERS];
+
+/** A store that counts what it is asked, and can be made to refuse writes (full) or reads (blocked). */
+class MemStore implements KeyValueStore {
+  data = new Map<string, string>();
+  reads = 0;
+  writes = 0;
+  full = false;
+  blocked = false;
+  getItem(k: string): string | null {
+    if (this.blocked) throw new Error('blocked');
+    this.reads++;
+    return this.data.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    if (this.full || this.blocked) throw new Error('quota');
+    this.writes++;
+    this.data.set(k, v);
+  }
+  removeItem(k: string): void {
+    if (this.blocked) throw new Error('blocked');
+    this.data.delete(k);
+  }
+}
+
+let idCounter = 0;
+const nextId = () => `gen${++idCounter}`;
+
+/** One open tab: its own in-memory profile and its own ProfileStore, over the shared storage. */
+function openTab(store: KeyValueStore) {
+  const ps = new ProfileStore(store, MODES, nextId);
+  const profile = ps.load() as unknown as Record<string, StudentState>;
+  return { ps, profile, playing: false, gen: 0 };
+}
+type Tab = ReturnType<typeof openTab>;
+
+/** Answer a few questions of a mode the way a session does (real engine, real unlocks). */
+function play(state: StudentState, mode: CoreMode, rng: () => number, now: number, count = 1): void {
+  const e = mode.engine;
+  for (let i = 0; i < count; i++) {
+    const open = Object.keys(state.items).filter((id) => state.items[id]!.unlocked);
+    const id = open[Math.floor(rng() * open.length)]!;
+    const right = rng() < 0.85;
+    const wrong = e.set.items.map((x) => e.answerOf(x.id)).find((a) => a !== e.answerOf(id)) ?? 'X';
+    const t = now + i * 2000;
+    const res = e.recordAnswer(state, id, right ? 'correct' : 'wrong', right ? e.answerOf(id) : wrong, 900 + rng() * 800, t);
+    void res;
+    const group = e.set.items.find((x) => x.id === id)!.group;
+    e.maybeUnlock(state, group, t);
+  }
+}
+
+const level = (s: StudentState, id: string) => ({ u: s.items[id]?.unlocked ?? false, b: s.items[id]?.best ?? 0 });
+/** Every item of `small` is at least as far along in `big`: unlocked stays unlocked, best never lower. */
+function dominates(big: StudentState, small: StudentState): string | null {
+  for (const id of Object.keys(small.items)) {
+    const a = level(big, id);
+    const b = level(small, id);
+    if (a.b < b.b) return `${id}: best ${a.b} < ${b.b}`;
+    if (!a.u && b.u) return `${id}: lost its unlock`;
+  }
+  return null;
+}
+function join(into: StudentState, from: StudentState): void {
+  for (const [id, it] of Object.entries(from.items)) {
+    const cur = into.items[id] ?? (into.items[id] = { ...it, unlocked: false, best: 0 });
+    cur.unlocked ||= it.unlocked;
+    cur.best = Math.max(cur.best, it.best) as 0 | 1 | 2;
+  }
+}
+const snapshotLevels = (s: StudentState): StudentState => {
+  const out = { ...s, items: {} as StudentState['items'] };
+  for (const [id, it] of Object.entries(s.items)) out.items[id] = { ...it };
+  return out;
+};
+const stored = (store: MemStore, mode: CoreMode): StudentState => JSON.parse(store.data.get(stateKey(mode.engine))!) as StudentState;
+
+describe('saving with other tabs open', () => {
+  it('writes plainly when nobody else saved (no parse or merge)', () => {
+    const store = new MemStore();
+    const t = openTab(store);
+    play(t.profile.name!, NAME, seededRng(1), T0, 3);
+    expect(t.ps.saveMode(t.profile.name!, NAME, false)).toBe('saved');
+    const reads = store.reads;
+    play(t.profile.name!, NAME, seededRng(2), T0 + 1000, 2);
+    expect(t.ps.saveMode(t.profile.name!, NAME, false)).toBe('saved');
+    // Two reads per save (the generation and the key); nothing else.
+    expect(store.reads - reads).toBe(2);
+    expect(stored(store, NAME).items).toEqual(JSON.parse(JSON.stringify(t.profile.name!.items)));
+  });
+
+  it('a stale tab no longer overwrites a tab that saved after it loaded', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    play(a.profile.name!, NAME, seededRng(3), T0, 40);
+    a.ps.saveMode(a.profile.name!, NAME, false);
+    const afterA = snapshotLevels(stored(store, NAME));
+    play(b.profile.name!, NAME, seededRng(4), T0 + DAY, 1);
+    expect(b.ps.saveMode(b.profile.name!, NAME, false)).toBe('saved');
+    expect(dominates(stored(store, NAME), afterA)).toBeNull();
+    // Idle (not mid-session): B took A's progress in as well.
+    expect(dominates(b.profile.name!, afterA)).toBeNull();
+  });
+
+  it('mid-session (live) the tab keeps its own memory but storage gets both', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    play(a.profile.name!, NAME, seededRng(5), T0, 40);
+    a.ps.saveMode(a.profile.name!, NAME, false);
+    const afterA = snapshotLevels(stored(store, NAME));
+    const mineBefore = JSON.stringify(b.profile.name);
+    play(b.profile.name!, NAME, seededRng(6), T0 + DAY, 1);
+    const mine = JSON.stringify(b.profile.name);
+    expect(mine).not.toBe(mineBefore);
+    b.ps.saveMode(b.profile.name!, NAME, true);
+    expect(JSON.stringify(b.profile.name)).toBe(mine); // not swapped under the running session
+    expect(dominates(stored(store, NAME), afterA)).toBeNull();
+    // Keeps merging while the other tab's progress is not in memory yet, then folds in at the next safe moment.
+    play(b.profile.name!, NAME, seededRng(7), T0 + DAY + 5000, 1);
+    b.ps.saveMode(b.profile.name!, NAME, true);
+    expect(dominates(stored(store, NAME), afterA)).toBeNull();
+    expect(b.ps.refresh(b.profile)).toBe('merged');
+    expect(dominates(b.profile.name!, afterA)).toBeNull();
+    expect(b.ps.refresh(b.profile)).toBe('same'); // idempotent
+  });
+
+  it('a mode only writes its own key', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    play(a.profile.letters!, LETTERS, seededRng(8), T0, 5);
+    a.ps.saveMode(a.profile.letters!, LETTERS, false);
+    expect(store.data.has(stateKey(NAME.engine))).toBe(false);
+  });
+});
+
+describe('deliberate replacements win', () => {
+  it('a stale tab does not write, and takes the stored progress at its next safe moment', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    play(a.profile.name!, NAME, seededRng(9), T0, 60);
+    a.ps.saveMode(a.profile.name!, NAME, false);
+    b.ps.refresh(b.profile);
+    const high = snapshotLevels(b.profile.name!);
+
+    // A loads a code with much less progress.
+    const low = NAME.engine.newStudent();
+    expect(a.ps.replace({ name: low }, ['name'])).toBe('replaced');
+    assignState(a.profile.name!, low);
+    expect(store.data.get(GEN_KEY)).toBe('gen1'.replace(/\d+/, String(idCounter)));
+    expect(b.ps.isStale()).toBe(true);
+
+    // B (still holding the high progress) plays on: nothing is written, storage keeps the replacement.
+    const before = store.data.get(stateKey(NAME.engine));
+    play(b.profile.name!, NAME, seededRng(10), T0 + DAY, 2);
+    expect(b.ps.saveMode(b.profile.name!, NAME, true)).toBe('stale');
+    expect(store.data.get(stateKey(NAME.engine))).toBe(before);
+
+    expect(b.ps.refresh(b.profile)).toBe('replaced');
+    expect(dominates(high, b.profile.name!)).toBeNull(); // the replaced one is lower or equal
+    expect(JSON.stringify(b.profile.name!.items)).toBe(JSON.stringify(low.items));
+    expect(b.ps.isStale()).toBe(false);
+    expect(b.ps.saveMode(b.profile.name!, NAME, false)).toBe('saved');
+  });
+
+  it('replacing one mode leaves the others as the other tabs saved them', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    play(b.profile.letters!, LETTERS, seededRng(11), T0, 10);
+    b.ps.saveMode(b.profile.letters!, LETTERS, false);
+    const lettersStored = JSON.stringify(stored(store, LETTERS));
+    a.ps.refresh(a.profile);
+    expect(a.ps.replace({ name: NAME.engine.newStudent() }, ['name'])).toBe('replaced');
+    expect(JSON.stringify(stored(store, LETTERS))).toBe(lettersStored);
+  });
+
+  it('a reset empties everything and every other tab follows', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    play(a.profile.name!, NAME, seededRng(12), T0, 20);
+    a.ps.saveMode(a.profile.name!, NAME, false);
+    expect(a.ps.reset()).toBe('replaced');
+    expect(store.data.has(stateKey(NAME.engine))).toBe(false);
+    expect(b.ps.refresh(b.profile)).toBe('replaced');
+    expect(b.profile.name!.items).toEqual(NAME.engine.newStudent().items);
+  });
+
+  it('a stale tab cannot replace (it must refresh first)', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    a.ps.replace({ name: NAME.engine.newStudent() }, ['name']);
+    const before = [...store.data.entries()];
+    expect(b.ps.replace({ name: NAME.engine.newStudent() }, ['name'])).toBe('stale');
+    expect([...store.data.entries()]).toEqual(before);
+  });
+
+  it('a replacement that cannot be written changes nothing', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    play(a.profile.name!, NAME, seededRng(13), T0, 10);
+    a.ps.saveMode(a.profile.name!, NAME, false);
+    const before = [...store.data.entries()];
+    store.full = true;
+    expect(a.ps.replace({ name: NAME.engine.newStudent() }, ['name'])).toBe('failed');
+    store.full = false;
+    expect([...store.data.entries()]).toEqual(before);
+    expect(a.ps.isStale()).toBe(false);
+  });
+});
+
+describe('old, damaged and newer data', () => {
+  it('data without a generation is the same generation for every tab', () => {
+    const store = new MemStore();
+    store.data.set(stateKey(NAME.engine), JSON.stringify(NAME.engine.newStudent()));
+    const a = openTab(store);
+    const b = openTab(store);
+    expect(a.ps.isStale()).toBe(false);
+    expect(b.ps.saveMode(b.profile.name!, NAME, false)).toBe('saved');
+  });
+
+  it('progress from a newer version of the game is never overwritten', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    const future = JSON.stringify({ version: 2, items: {}, extra: 'from tomorrow' });
+    store.data.set(stateKey(NAME.engine), future);
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('newer');
+    expect(store.data.get(stateKey(NAME.engine))).toBe(future);
+  });
+
+  it('unreadable stored text is kept aside before it is overwritten', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    store.data.set(stateKey(NAME.engine), '{"version":1,"items":{"x"');
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('saved');
+    expect(store.data.get(`${stateKey(NAME.engine)}:unreadable`)).toBe('{"version":1,"items":{"x"');
+    expect(stored(store, NAME).version).toBe(1);
+  });
+
+  it('a full or blocked storage never throws and keeps progress in memory', () => {
+    const store = new MemStore();
+    const a = openTab(store);
+    play(a.profile.name!, NAME, seededRng(14), T0, 5);
+    const mem = JSON.stringify(a.profile.name);
+    store.full = true;
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('failed');
+    store.full = false;
+    store.blocked = true;
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('failed');
+    expect(a.ps.refresh(a.profile)).toBe('same');
+    expect(a.ps.isStale()).toBe(false);
+    expect(a.ps.reset()).toBe('failed');
+    expect(JSON.stringify(a.profile.name)).toBe(mem);
+    store.blocked = false;
+    expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('saved');
+  });
+});
+
+describe('random interleavings of tabs (real engine)', () => {
+  /** Per mode: the most any tab saved since the last replacement (a floor storage must stay above) and the most any tab that
+   *  was not stale could have (a ceiling a replaced-away progress must never rise over). */
+  type Ledger = { floor: StudentState; ceiling: StudentState };
+
+  function run(seed: number, tabCount: number, steps: number) {
+    const rng = seededRng(seed);
+    const store = new MemStore();
+    const tabs: Tab[] = Array.from({ length: tabCount }, () => openTab(store));
+    const ledger: Record<string, Ledger> = {};
+    for (const m of MODES) ledger[m.id] = { floor: m.engine.newStudent(), ceiling: m.engine.newStudent() };
+    let now = T0;
+    let replacements = 0;
+    // The model's own idea of staleness, independent of the code under test: every replacement is a new generation.
+    let modelGen = 0;
+    const refresh = (t: Tab) => {
+      t.ps.refresh(t.profile);
+      t.gen = modelGen;
+    };
+    const joinSaved = (t: Tab, id: string, before: StudentState) => {
+      if (t.gen !== modelGen) return; // a stale tab's progress belongs to a replaced generation: it may not count
+      join(ledger[id]!.floor, before);
+      join(ledger[id]!.ceiling, before);
+    };
+
+    const check = (what: string) => {
+      for (const m of MODES) {
+        const raw = store.data.get(stateKey(m.engine));
+        if (!raw) continue;
+        const s = stored(store, m);
+        const lost = dominates(s, ledger[m.id]!.floor);
+        expect(lost, `seed ${seed} after ${what}: level lost in ${m.id}`).toBeNull();
+        const back = dominates(ledger[m.id]!.ceiling, s);
+        expect(back, `seed ${seed} after ${what}: replaced-away progress came back in ${m.id}`).toBeNull();
+      }
+    };
+
+    for (let step = 0; step < steps; step++) {
+      const t = tabs[Math.floor(rng() * tabs.length)]!;
+      const mode = MODES[Math.floor(rng() * MODES.length)]!;
+      const r = rng();
+      now += Math.floor(rng() * 3 * DAY * (rng() < 0.2 ? 1 : 0.01));
+      let what: string;
+      if (!t.playing && r < 0.3) {
+        what = 'start';
+        refresh(t);
+        t.playing = true;
+      } else if (t.playing && r < 0.75) {
+        what = 'answer';
+        play(t.profile[mode.id]!, mode, rng, now, 1 + Math.floor(rng() * 3));
+        const before = snapshotLevels(t.profile[mode.id]!);
+        if (t.ps.saveMode(t.profile[mode.id]!, mode, true) === 'saved') joinSaved(t, mode.id, before);
+      } else if (t.playing) {
+        what = 'end';
+        t.playing = false;
+        refresh(t);
+      } else if (r < 0.5) {
+        what = 'idle refresh';
+        refresh(t);
+      } else if (r < 0.62) {
+        what = 'replace';
+        refresh(t);
+        // A code with its own history: lower or higher than what is stored.
+        const incoming = mode.engine.newStudent();
+        play(incoming, mode, rng, now, Math.floor(rng() * 60));
+        if (t.ps.replace({ [mode.id]: incoming }, [mode.id]) === 'replaced') {
+          replacements++;
+          t.gen = ++modelGen;
+          assignState(t.profile[mode.id]!, incoming);
+          ledger[mode.id] = { floor: snapshotLevels(incoming), ceiling: snapshotLevels(incoming) };
+        }
+      } else if (r < 0.64) {
+        what = 'reset';
+        if (t.ps.reset() === 'replaced') {
+          replacements++;
+          t.gen = ++modelGen;
+          const fresh = t.ps.load() as unknown as Record<string, StudentState>;
+          for (const m of MODES) {
+            assignState(t.profile[m.id]!, fresh[m.id]!);
+            ledger[m.id] = { floor: m.engine.newStudent(), ceiling: m.engine.newStudent() };
+          }
+        }
+      } else {
+        what = 'idle save';
+        const before = snapshotLevels(t.profile[mode.id]!);
+        if (t.ps.saveMode(t.profile[mode.id]!, mode, false) === 'saved') joinSaved(t, mode.id, before);
+      }
+      check(`${what} (step ${step})`);
+    }
+    // Everyone settles on the same thing once all are idle and refreshed.
+    for (const t of tabs) {
+      t.playing = false;
+      refresh(t);
+    }
+    for (const m of MODES) {
+      const raw = store.data.get(stateKey(m.engine));
+      if (!raw) continue;
+      for (const t of tabs) expect(dominates(t.profile[m.id]!, snapshotLevels(stored(store, m))), `seed ${seed}: a tab is behind storage`).toBeNull();
+    }
+    return replacements;
+  }
+
+  it('two tabs: no level is ever lost and a replacement is never merged away (120 seeds)', () => {
+    let replaced = 0;
+    for (let seed = 1; seed <= 120; seed++) replaced += run(seed, 2, 80);
+    expect(replaced).toBeGreaterThan(60); // the replacements really did happen
+  });
+
+  it('three tabs: same (120 seeds)', () => {
+    let replaced = 0;
+    for (let seed = 1000; seed < 1120; seed++) replaced += run(seed, 3, 90);
+    expect(replaced).toBeGreaterThan(60);
+  });
+
+  it('is a real test: the old blind overwrite fails the same checks', () => {
+    // Two tabs saving with a plain setItem lose the first one's levels.
+    const store = new MemStore();
+    const a = openTab(store);
+    const b = openTab(store);
+    play(a.profile.name!, NAME, seededRng(77), T0, 50);
+    store.setItem(stateKey(NAME.engine), JSON.stringify(a.profile.name));
+    const floor = snapshotLevels(a.profile.name!);
+    play(b.profile.name!, NAME, seededRng(78), T0, 2);
+    store.setItem(stateKey(NAME.engine), JSON.stringify(b.profile.name));
+    expect(dominates(stored(store, NAME), floor)).not.toBeNull();
+  });
+});
+
+describe('what each save costs', () => {
+  /** A busy profile: every item of Name It and Letter Math answered many times, with errors and practice days. */
+  function busy(): Record<string, StudentState> {
+    const rng = seededRng(5);
+    const p: Record<string, StudentState> = {};
+    for (const m of MODES) {
+      p[m.id] = m.engine.newStudent();
+      for (const it of Object.values(p[m.id]!.items)) Object.assign(it, { unlocked: true, n: 40, c: 35, best: 2, last: T0, rt: 1500, m: 2, s: 80 });
+      play(p[m.id]!, m, rng, T0, 200);
+    }
+    return p;
+  }
+
+  it('measures a plain save and a merging save (numbers are printed, bounds are generous)', () => {
+    const store = new MemStore();
+    const t = openTab(store);
+    Object.assign(t.profile, busy());
+    t.ps.saveMode(t.profile.name!, NAME, false);
+    const N = 2000;
+    let t0 = performance.now();
+    for (let i = 0; i < N; i++) t.ps.saveMode(t.profile.name!, NAME, false);
+    const plain = (performance.now() - t0) / N;
+    t0 = performance.now();
+    for (let i = 0; i < N; i++) JSON.stringify(t.profile.name);
+    const stringifyOnly = (performance.now() - t0) / N;
+
+    // Another tab wrote in between every time: merge path.
+    const other = openTab(store);
+    const M = 300;
+    t0 = performance.now();
+    for (let i = 0; i < M; i++) {
+      other.ps.saveMode(other.profile.name!, NAME, false);
+      other.profile.name!.practiceDays.push(i); // a change, so the text really differs
+      t.ps.saveMode(t.profile.name!, NAME, false);
+    }
+    const merging = (performance.now() - t0) / M;
+    console.info(`save cost: plain ${plain.toFixed(3)} ms (JSON.stringify alone ${stringifyOnly.toFixed(3)} ms), merging ${merging.toFixed(3)} ms (includes the other tab's save)`);
+    expect(plain).toBeLessThan(5);
+    expect(merging).toBeLessThan(25);
+  });
+});
+
+describe('settings from two tabs', () => {
+  const base: Settings = { ...DEFAULT_SETTINGS };
+
+  it('keeps the field each tab changed', () => {
+    const stored = { ...base, theme: 'space' as const };
+    const mine = { ...base, muted: true };
+    expect(mergeSettings(base, mine, stored)).toEqual({ ...base, muted: true, theme: 'space' });
+  });
+
+  it('a field changed in both goes to the tab that saves (the later change)', () => {
+    const stored = { ...base, theme: 'space' as const };
+    const mine = { ...base, theme: 'sunny' as const };
+    expect(mergeSettings(base, mine, stored).theme).toBe('sunny');
+  });
+
+  it('seen lists only grow and lane choices merge per mode', () => {
+    const b: Settings = { ...base, songsSeen: ['a'], lanes: { name: ['treble'] } };
+    const stored: Settings = { ...b, songsSeen: ['a', 'b'], lanes: { name: ['treble'], letters: ['bass'] } };
+    const mine: Settings = { ...b, songsSeen: ['a', 'c'], lanes: { name: ['bass'] } };
+    const out = mergeSettings(b, mine, stored);
+    expect(new Set(out.songsSeen)).toEqual(new Set(['a', 'b', 'c']));
+    expect(out.lanes).toEqual({ name: ['bass'], letters: ['bass'] });
+  });
+
+  it('saveSettings re-reads what is stored, and refreshSettings follows another tab', () => {
+    const store = new MemStore();
+    const a = loadSettings(store);
+    const b = loadSettings(store);
+    a.theme = 'space';
+    saveSettings(store, a);
+    b.muted = true;
+    saveSettings(store, b);
+    expect(loadSettings(store)).toMatchObject({ theme: 'space', muted: true });
+    expect(b.theme).toBe('space'); // the saving tab follows the merge
+    expect(refreshSettings(store, a)).toBe(true);
+    expect(a.muted).toBe(true);
+    expect(refreshSettings(store, a)).toBe(false);
+  });
+
+  it('an older player with no saved clef choice keeps their clefs through a save', () => {
+    const store = new MemStore();
+    store.data.set('nrp:v1:settings', JSON.stringify({ muted: false }));
+    const s = loadSettings(store, undefined, { name: { ...NAME.engine.newStudent(), items: { x: { n: 3 } } } } as never);
+    expect(s.clefs).toEqual(['treble']);
+    s.muted = true;
+    saveSettings(store, s);
+    expect(loadSettings(store, undefined, { name: { items: { x: { n: 3 } } } } as never).clefs).toEqual(['treble']);
+  });
+
+  it('a full storage does not throw', () => {
+    const store = new MemStore();
+    const s = loadSettings(store);
+    store.full = true;
+    s.muted = true;
+    expect(() => saveSettings(store, s)).not.toThrow();
+    expect(s.muted).toBe(true);
+  });
+});

@@ -226,10 +226,17 @@ export class ProfileStore {
   reset(): 'replaced' | 'failed' {
     const keys = this.modes.map((m) => stateKey(m.engine));
     const gen = this.makeId();
+    const before = this.get(GEN_KEY);
     try {
+      this.store.setItem(GEN_KEY, gen); // first: if this fails, nothing was erased
       for (const k of keys) this.store.removeItem(k);
-      this.store.setItem(GEN_KEY, gen);
     } catch {
+      try {
+        if (before === null) this.store.removeItem(GEN_KEY);
+        else if (before !== undefined) this.store.setItem(GEN_KEY, before);
+      } catch {
+        // Nothing more can be done.
+      }
       return 'failed';
     }
     this.gen = gen;
