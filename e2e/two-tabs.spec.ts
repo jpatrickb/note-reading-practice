@@ -62,9 +62,9 @@ async function startLetters(page: Page) {
 async function answer(page: Page, n: number) {
   for (let i = 0; i < n; i++) {
     const right = await question(page);
-    const before = await page.getByTestId('lm-question').getAttribute('data-item');
     await page.locator(`[data-answer="${right}"]`).click();
-    if (i < n - 1) await expect.poll(async () => page.getByTestId('lm-question').getAttribute('data-item')).not.toBe(before);
+    await expect(page.locator('.pad__key--right')).toBeVisible();
+    await expect(page.locator('.pad__key--right')).toHaveCount(0); // the next question is up
   }
 }
 
@@ -81,6 +81,8 @@ function lowerLetters(): StudentState {
     it.silverDay = -1;
     it.n = Math.min(it.n, 3);
     it.c = Math.min(it.c, it.n);
+    it.m = 0;
+    it.s = 6;
   }
   return low;
 }
@@ -153,8 +155,8 @@ test.describe('two tabs, one browser', () => {
     await startLetters(a);
     await answer(a, 3);
     const stored = await read(a, LM);
-    expect(medals(stored)).toBeLessThanOrEqual(medals(low) + 1);
-    expect(medals(stored)).toBeLessThan(medals(played.letters!));
+    expect(medals(stored)).toBeLessThanOrEqual(medals(low) + 3); // at most one new medal per answer
+    expect(medals(stored)).toBeLessThan(medals(played.letters!) - 20);
     await stop(a);
   });
 
@@ -167,11 +169,11 @@ test.describe('two tabs, one browser', () => {
     await answer(a, 2);
     // Not swapped under the question: A is still playing.
     await expect(a.getByTestId('lm-question')).toBeVisible();
-    expect(medals(await read(a, LM))).toBeLessThanOrEqual(medals(low) + 1);
+    expect(medals(await read(a, LM))).toBeLessThanOrEqual(medals(low) + 2);
     await a.getByRole('button', { name: 'Stop and go home' }).click();
     await expect(a.getByText(/replaced in another window/i)).toBeVisible();
     await expect(a.getByRole('button', { name: /Start/ })).toBeVisible();
-    expect(medals(await read(a, LM))).toBeLessThanOrEqual(medals(low) + 1);
+    expect(medals(await read(a, LM))).toBeLessThanOrEqual(medals(low) + 2);
   });
 
   test('settings: a change in one tab does not revert another tab’s change', async ({ context }) => {

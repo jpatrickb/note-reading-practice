@@ -10,17 +10,15 @@ import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
 import { type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
 import { SyncManager } from '../core/syncManager';
+import { ProfileStore, progressKeys } from '../core/profileStore';
 import {
   DEFAULT_MODE,
   type Settings,
-  clearProfile,
   lanesFor,
-  loadProfile,
   loadSettings,
+  refreshSettings,
   requestPersistence,
-  saveProfile,
   saveSettings,
-  saveState,
   setLanes,
 } from '../core/storage';
 import { parseShare } from '../core/compose';
@@ -40,6 +38,7 @@ import { recordClean } from '../core/songPlay';
 import { newlyUnlocked, SONGS, type Song, songUnlocked } from '../core/songs';
 import { type SongScreen, renderSongLibrary, renderSongScreen } from './songs';
 import { renderThemePicker } from './themePicker';
+import { applyTheme } from './theme';
 import { durabilityCard, homeBanners } from './pwa';
 import { getTheme } from '../core/themes';
 import { clearFx, summaryShower } from './world/fx';
@@ -66,6 +65,12 @@ export class App {
   private settings: Settings;
   private synth = new Synth();
   private session: Session<string> | null = null;
+  /** Progress shared with other tabs of this browser (#154): saves merge, replacements win. */
+  private readonly ps = new ProfileStore(localStorage);
+  /** Another tab saved, and this one has not taken it up yet (it waits for a moment that is not mid-question). */
+  private pendingRefresh = false;
+  /** Progress was replaced in another tab while a session ran here, so the session's answers were not saved. */
+  private lostPlay = false;
   private importCode = '';
   /** Optional sync (#41): off unless the family turned it on on the Save screen. */
   private readonly sync: SyncManager;
@@ -83,7 +88,7 @@ export class App {
   private song: { song: Song; screen: SongScreen | null } | null = null;
 
   constructor(private root: HTMLElement) {
-    this.profile = loadProfile(localStorage);
+    this.profile = this.ps.load();
     this.settings = loadSettings(localStorage, undefined, this.profile);
     this.synth.muted = this.settings.muted;
     setCalm(!!this.settings.calm);
@@ -101,9 +106,10 @@ export class App {
       getProfile: () => this.profile,
       applyProfile: (p) => {
         this.profile = p;
-        saveProfile(localStorage, p);
+        this.ps.saveAll(p);
       },
       canApply: () => this.canSync(),
+      isCurrent: () => !this.ps.isStale(),
       backup: (p) => backupProfile(localStorage, p, this.now()),
     };
     this.sync = new SyncManager({
@@ -117,6 +123,15 @@ export class App {
       },
     });
     window.addEventListener('online', () => this.sync.request('online'));
+    const watched = [...progressKeys(), 'nrp:v1:settings'];
+    window.addEventListener('storage', (e) => {
+      if (e.storageArea !== localStorage || (e.key !== null && !watched.includes(e.key))) return;
+      this.pendingRefresh = true;
+      if (!this.canRefresh()) return; // go() takes it up when the screen is not mid-decision
+      const changed = this.takeUpStorage();
+      const screen = this.root.dataset.screen;
+      if (changed && (screen === 'home' || screen === 'map')) this.go(screen);
+    });
     this.sync.request('start');
 
     this.sharedTune = parseShare(location.hash);
@@ -136,7 +151,35 @@ export class App {
 
   /** Sync never swaps progress under a game, a placement round or a screen that is mid-decision. */
   private canSync(): boolean {
+    return this.canRefresh() && !this.ps.isStale();
+  }
+
+  /** Not a game, a placement round or a screen that is mid-decision: progress may change under this screen. */
+  private canRefresh(): boolean {
     return !['play', 'offer', 'placed', 'import', 'join', 'song', 'compose'].includes(this.root.dataset.screen ?? '');
+  }
+
+  /**
+   * Fold in what other tabs saved (see ProfileStore.refresh): silently, with no toasts, medals or summary. Only on a screen
+   * where nothing is mid-question. Progress that was replaced elsewhere takes over here with a short, kind note.
+   * Returns whether the numbers on screen changed.
+   */
+  private takeUpStorage(): boolean {
+    this.pendingRefresh = false;
+    const outcome = this.ps.refresh(this.profile);
+    const before = JSON.stringify([this.settings.muted, this.settings.calm, this.settings.theme]);
+    const settingsChanged = refreshSettings(localStorage, this.settings);
+    if (settingsChanged && JSON.stringify([this.settings.muted, this.settings.calm, this.settings.theme]) !== before) {
+      this.synth.muted = this.settings.muted;
+      setCalm(!!this.settings.calm);
+      if (this.root.dataset.screen !== 'theme') applyTheme(getTheme(this.settings.theme));
+    }
+    if (outcome === 'replaced') {
+      this.toast(this.lostPlay ? 'Your progress was replaced in another window, so that last practice wasn’t kept.' : 'Your progress was updated from another window.', 'unlock');
+      this.lostPlay = false;
+    }
+    if (outcome !== 'same') this.sync.resume();
+    return outcome !== 'same';
   }
 
   private syncMessage(outcome: SyncOutcome | { kind: 'started' }): string | null {
@@ -177,13 +220,21 @@ export class App {
     return null;
   }
 
+  /** Save the settings (merged with what other tabs saved, see saveSettings) and apply what the merge brought in. */
+  private saveSettings(): void {
+    saveSettings(localStorage, this.settings);
+    this.synth.muted = this.settings.muted;
+  }
+
   private now(): number {
     return Date.now() + Number(localStorage.getItem(OFFSET_KEY) ?? 0);
   }
 
   /** Save one mode's learner model (a play screen saves after every answer; only its own mode changed). */
   private saveMode(mode: UiMode): void {
-    saveState(localStorage, this.profile[mode.core.id]!, mode.core.engine);
+    // A running session is never changed from here: other tabs' progress goes to storage now and into memory later.
+    const outcome = this.ps.saveMode(this.profile[mode.core.id]!, mode.core, this.root.dataset.screen === 'play');
+    if (outcome === 'stale') this.lostPlay = true;
   }
 
   /** The mode the home screen has chosen: the saved one if it is known and open, else Name It. */
@@ -217,6 +268,7 @@ export class App {
     clear(this.root);
     this.root.dataset.screen = screen;
     delete this.root.dataset.layout;
+    if (this.pendingRefresh && this.canRefresh()) this.takeUpStorage();
     setWorldMode(screen);
     // A finished session is the moment to sync (debounced; never during a game). Leaving a game runs what waited.
     if (screen === 'summary' || screen === 'placed') this.sync.request('session-end');
@@ -239,7 +291,7 @@ export class App {
         renderThemePicker({
           settings: this.settings,
           save: () => {
-            saveSettings(localStorage, this.settings);
+            this.saveSettings();
             setCalm(!!this.settings.calm);
           },
           onDone: () => this.go('home'),
@@ -275,7 +327,7 @@ export class App {
         onClick: (e: Event) => {
           this.settings.muted = !this.settings.muted;
           this.synth.muted = this.settings.muted;
-          saveSettings(localStorage, this.settings);
+          this.saveSettings();
           const btn = e.currentTarget as HTMLElement;
           btn.replaceChildren(icon(this.settings.muted ? 'soundOff' : 'soundOn'));
           btn.setAttribute('aria-label', this.settings.muted ? 'Turn sound on' : 'Turn sound off');
@@ -439,7 +491,7 @@ export class App {
           'data-clef': c,
           onClick: () => {
             setLanes(this.settings, mode.id, clefsFor(c));
-            saveSettings(localStorage, this.settings);
+            this.saveSettings();
             refresh(`[data-clef="${c}"]`);
           },
         },
@@ -457,7 +509,7 @@ export class App {
         selected: mode.id,
         onSelect: (id) => {
           this.settings.mode = id;
-          saveSettings(localStorage, this.settings);
+          this.saveSettings();
           refresh(`[data-mode="${id}"]`);
         },
       }),
@@ -477,7 +529,7 @@ export class App {
     const fresh = newlyUnlocked(this.profile['name'], this.settings.songsSeen);
     if (fresh.length > 0) {
       this.settings.songsSeen = [...(this.settings.songsSeen ?? []), ...fresh.map((x) => x.id)];
-      saveSettings(localStorage, this.settings);
+      this.saveSettings();
     }
     return fresh;
   }
@@ -503,7 +555,7 @@ export class App {
       onClean: (id) => {
         const r = recordClean(this.settings.songsClean, id);
         this.settings.songsClean = r.played;
-        saveSettings(localStorage, this.settings);
+        this.saveSettings();
         return r.first;
       },
     });
@@ -527,6 +579,7 @@ export class App {
   /** Start practice. A mode that opts in offers placement first, on a lane with no progress only. */
   private startPlay(mode: UiMode, offer = true, offerBoth = false): void {
     this.synth.unlock();
+    if (this.canRefresh()) this.takeUpStorage(); // start from the newest progress, whichever tab earned it
     // Both starts gently (#137): the clefs practiced now come from progress; an explicit Treble or Bass is used as chosen.
     // `chosen` is the new menu's one clef switch for a clef-based game (else the mode's own saved choice).
     const chosen = this.clefsFor(mode);
@@ -549,7 +602,7 @@ export class App {
     const seenKey = joining && `${mode.id}:${joining}`;
     if (joining && seenKey && !this.settings.clefsSeen?.includes(seenKey)) {
       this.settings.clefsSeen = [...(this.settings.clefsSeen ?? []), seenKey];
-      saveSettings(localStorage, this.settings);
+      this.saveSettings();
       this.toast(`${joining === 'bass' ? 'Bass' : 'Treble'} clef notes are joining in!`, 'clef');
     }
   }
@@ -846,8 +899,14 @@ export class App {
                     class: 'primary',
                     'data-testid': 'confirm-import',
                     onClick: () => {
-                      this.profile = mergeImport(this.profile, incoming!);
-                      saveProfile(localStorage, this.profile);
+                      // Loading a code replaces those modes on purpose: it must win over other tabs, not be merged with them.
+                      this.takeUpStorage();
+                      const next = mergeImport(this.profile, incoming!);
+                      if (this.ps.replace(next, incoming!.present) !== 'replaced') {
+                        this.toast('Couldn’t load that just now. Your progress is safe. Please try again.', 'unlock');
+                        return;
+                      }
+                      this.profile = next;
                       this.toast(inCode.length > 0 ? `Progress loaded: ${inCode.map((m) => m.title).join(', ')}` : 'Progress loaded!', 'unlock');
                       this.go('home');
                     },
@@ -914,8 +973,8 @@ export class App {
             {
               class: 'secondary danger',
               onClick: () => {
-                clearProfile(localStorage);
-                this.profile = loadProfile(localStorage);
+                this.ps.reset();
+                this.profile = this.ps.load();
                 this.go('debug');
               },
             },
