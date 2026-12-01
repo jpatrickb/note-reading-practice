@@ -187,10 +187,10 @@ describe('the gate, case by case', () => {
   });
 
   it('a start that went ahead without the lock is not asked about again when its play screens change (offer, then play)', async () => {
-    const { g, events, calls } = gate('busy', 'grant', [3000, 0]);
+    const { g, events, calls } = gate('busy', 'grant', [1500, 0]);
     g.enter();
-    await vi.advanceTimersByTimeAsync(GRACE_MS + 50); // no answer in time: play went on
-    g.enter(); // the next play screen of the same start
+    await vi.advanceTimersByTimeAsync(GRACE_MS + 100); // no answer in time: play went on
+    g.enter(); // the next play screen of the same start; the late "busy" lands while it is open
     await vi.advanceTimersByTimeAsync(4000);
     expect(events).toEqual([]);
     expect(calls.plain).toBe(1);
