@@ -44,6 +44,8 @@ export interface PlayMode<A extends string = string> {
   answerLabel?(answer: string): string;
   /** Show the answer letter next to the check after a correct answer. */
   praiseTarget?: boolean;
+  /** The by-ear lanes of this mode: dropped from the rest of the session when sound is off (see `skipEar`). */
+  earGroups?: readonly string[];
   /** Auto-advance delay after a correct answer, in ms. Silver/gold always take 1600. */
   correctMs: number;
 }
@@ -68,6 +70,8 @@ export interface PlayHost<A extends string = string> {
   fadeSound?(ms: number): void;
   /** The answer is in: fade what the question itself started, so only feedback sound paces the advance. */
   fadeAskSound?(ms: number): void;
+  /** Is the sound off right now? (A by-ear question cannot be answered then.) */
+  isMuted?(): boolean;
   /**
    * A placement round instead of a normal session: the shell asks the round's questions and records
    * them as evidence only (no medals, no sounds, no feedback screens), then calls `done`.
@@ -189,10 +193,32 @@ export class PlayShell<A extends string = string> {
     this.timer = window.setTimeout(() => this.advance(), PLACEMENT_ACK_MS);
   }
 
+  /**
+   * Leave the by-ear lanes for the rest of this session (sound is off): the question on screen is replaced by another,
+   * with no score and no "?" recorded. A mode with nothing but ear lanes (Echo) cannot, and leaves through the top bar.
+   */
+  skipEar(): void {
+    if (!this.active() || this.phase !== 'asking' || this.host.placement) return;
+    if (!this.dropEar()) return;
+    this.input.setEnabled(false);
+    this.ask();
+  }
+
+  /** Removes the ear lanes from the session's lanes; false when that would leave none. */
+  private dropEar(): boolean {
+    const ear = this.mode.earGroups ?? [];
+    const rest = this.host.session.groups.filter((g) => !ear.includes(g));
+    if (rest.length === 0) return false;
+    this.host.session.groups = rest;
+    return true;
+  }
+
   private ask(): void {
     if (!this.active()) return;
     if (this.host.placement) return this.askPlacement();
     const { session, state } = this.host;
+    // Sound went off since the last question: the rest of the session is without ear questions.
+    if (this.host.isMuted?.()) this.dropEar();
     const qn = nextQuestion(session, state, this.host.now(), Math.random);
     clear(this.chrome.feedback);
     clear(this.banner);

@@ -74,6 +74,8 @@ export interface UiMode {
   placedLine(itemId: string): string;
   /** The unlock lanes a session practices, given the chosen clefs (ignored without `lanes`). */
   groups(clefs: readonly Clef[], profile?: Profile): string[];
+  /** Lanes that need sound to be answered (by-ear lanes): left out of a session started with sound off, and leavable mid-session. */
+  readonly earGroups: readonly string[];
   /** Build the play screen; its prompt, input and hints are the mode's own, the flow is the shell's. */
   createPlay(host: PlayHost<string>, env: ModeEnv): PlayShell<string>;
   /** This mode's progress map (My progress, and the summary after a session). */
@@ -104,6 +106,8 @@ export interface ModeSpec<A extends string> {
   lanes?: 'clefs' | null;
   /** Default: the clefs chosen, or every lane of the item set if the mode has no clef lanes. */
   groups?(clefs: readonly Clef[], profile?: Profile): string[];
+  /** Default: none. The by-ear lanes (see UiMode.earGroups). */
+  earGroups?: readonly string[];
   /** Default: false. Opt in to the "Show me what you know" placement round on a fresh lane. */
   placement?: boolean;
   /** Default: "You're starting at <item label>." */
@@ -153,6 +157,7 @@ export function defineMode<A extends string>(spec: ModeSpec<A>): UiMode {
     lanes,
     words: spec.words,
     groups: spec.groups ?? ((clefs) => (lanes === 'clefs' ? [...clefs] : Object.keys(core.engine.set.groups))),
+    earGroups: spec.earGroups ?? [],
     createPlay: spec.createPlay as unknown as UiMode['createPlay'],
     renderMap: spec.renderMap,
     placement: spec.placement ?? false,
