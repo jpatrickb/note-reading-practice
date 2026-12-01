@@ -40,6 +40,10 @@ const earQuestion = async (page: Page) => {
   await expect(page.getByTestId('ss-question')).toHaveAttribute('data-lane', 'hear');
 };
 
+/** Everything the app saved, as one string: a muted ear question must leave it byte-identical. */
+const saved = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort()));
+const PRESS = ['?', '/', 'r', 'R', '2', 'u', 'Backspace'];
+
 const SHAPES = [
   { w: 1180, h: 820 },
   { w: 1280, h: 720 },
@@ -93,6 +97,11 @@ test('by ear: sound goes off during the question: a kind message, nothing can be
   await expect(page.locator('.ss-ear .pad__key').first()).toBeDisabled();
   await expect(page.locator('.ss-ear .pad__key:not([disabled])')).toHaveCount(0);
   await expect(page.getByTestId('ss-skip-ear')).toBeVisible();
+  // Keys cannot answer it either ("?" and "/" included): the saved state stays byte-identical and nothing is scored.
+  const before = await saved(page);
+  for (const k of PRESS) await page.keyboard.press(k);
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  expect(await saved(page)).toBe(before);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ear-nosound-390x844.png` });
   expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
 });
@@ -123,6 +132,10 @@ test('by ear: sound goes off mid-session: a way out with no score, and no more e
   await page.getByRole('button', { name: 'Turn sound off' }).click();
   await expect(page.getByTestId('ss-ear-status')).toContainText('needs sound');
   await expect(page.locator('.ss-ear .pad__key:not([disabled])')).toHaveCount(0);
+  const before = await saved(page);
+  for (const k of PRESS) await page.keyboard.press(k);
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  expect(await saved(page)).toBe(before);
   await page.getByTestId('ss-skip-ear').click();
   await expect(page.getByTestId('ss-question')).toBeVisible();
   expect(await lane()).not.toBe('hear');
@@ -153,4 +166,19 @@ test('by ear: a session started with the sound off has no ear questions', async 
     await page.locator('[data-answer="?"]:not([disabled])').first().click();
     await page.getByTestId('continue').click();
   }
+});
+
+test('by ear: pause and resume: sound off then on again wakes the same question, which can then be answered', async ({ page }) => {
+  await seed(page, 'ss:hear:up5');
+  await start(page);
+  await earQuestion(page);
+  const id = await page.getByTestId('ss-question').getAttribute('data-item');
+  await page.getByRole('button', { name: 'Turn sound off' }).click();
+  await expect(page.getByTestId('ss-ear-status')).toContainText('needs sound');
+  await expect(page.locator('.ss-ear .pad__key:not([disabled])')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Turn sound on' }).click();
+  await expect(page.getByTestId('ss-ear-status')).toBeHidden();
+  expect(await page.getByTestId('ss-question').getAttribute('data-item')).toBe(id);
+  await page.locator('[data-answer="up5"]').click();
+  await expect(page.locator('.praise')).toBeVisible();
 });
