@@ -556,7 +556,11 @@ export class App {
     }
     // Both with one clef alone so far: open its first five notes (D104), like a lane that starts with five.
     if (mode.lanes && chosen.length > 1 && clefs.length === 1 && state) openGentleStart(mode.core.engine.set, state, clefs[0]!);
-    this.session = startSession(mode.groups(clefs, this.profile), undefined, mode.session);
+    // Sound off: the by-ear lanes are left out (they cannot be answered without sound, and a blind guess teaches nothing).
+    // A mode that is ear all the way (Echo) keeps its lane and says so on screen.
+    const lanes = mode.groups(clefs, this.profile);
+    const silent = this.settings.muted ? lanes.filter((g) => !mode.earGroups.includes(g)) : lanes;
+    this.session = startSession(silent.length > 0 ? silent : lanes, undefined, mode.session);
     this.go('play');
     // The other clef joins: a kind heads-up in the usual toast style (not a reward), once per clef per mode, shown
     // right away so it is up before the first question and never lands in the middle of an answer.
@@ -581,6 +585,7 @@ export class App {
       finish: () => this.go('summary'),
       stopSound: () => this.synth.stopAll(),
       audioPendingMs: () => this.synth.pendingMs(),
+      isMuted: () => this.synth.muted,
       fadeSound: (ms) => this.synth.stopAll(ms),
       fadeAskSound: (ms) => this.synth.fadeAsk(ms),
     };
