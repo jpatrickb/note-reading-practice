@@ -249,3 +249,45 @@ describe('fail open and never against itself', () => {
     expect(a.held).toBe(false);
   });
 });
+
+describe('a lock granted after the window already left', () => {
+  /** A lock that takes `ms` to grant. */
+  function slowLocks(ms: number): LockManagerLike & { held: boolean } {
+    const state = { held: false };
+    return Object.assign(state, {
+      request: (_n: string, options: { ifAvailable?: boolean; steal?: boolean }, cb: (lock: unknown) => Promise<void> | void) =>
+        new Promise<unknown>((resolve) => {
+          setTimeout(() => {
+            if (state.held && !options.steal) return void Promise.resolve(cb(null)).then(resolve);
+            state.held = true;
+            void Promise.resolve(cb({})).then(() => {
+              state.held = false;
+              resolve(undefined);
+            });
+          }, ms);
+        }),
+    });
+  }
+
+  it('is given straight back, so another window is not asked about it', async () => {
+    const locks = slowLocks(40);
+    const a = new PlayLock({ locks, store: new Mem(), ...clock() }, () => undefined);
+    const b = new PlayLock({ locks, store: new Mem(), ...clock() }, () => undefined);
+    const asking = a.acquire();
+    a.release(); // the child quit before the grant arrived
+    await asking;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(a.held).toBe(false);
+    expect(await b.acquire()).toBe('got'); // not busy
+  });
+
+  it('but a start that asks again before the grant keeps it', async () => {
+    const locks = slowLocks(40);
+    const a = new PlayLock({ locks, store: new Mem(), ...clock() }, () => undefined);
+    const first = a.acquire();
+    a.release();
+    const again = a.acquire(); // started again before the grant: wanted
+    expect(await Promise.all([first, again])).toEqual(['got', 'got']);
+    expect(a.held).toBe(true);
+  });
+});

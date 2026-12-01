@@ -832,3 +832,62 @@ describe('runs and unknown fields through a merge', () => {
     expect((mergeStates(b, a) as unknown as { future: unknown }).future).toEqual({ x: 1 });
   });
 });
+
+describe('an idle window takes the stored state as it is (runs only fall for real concurrent answers)', () => {
+  /** A device whose saved Name It has a short run, opened in two windows. */
+  function twoWindows() {
+    const store = new MemStore();
+    const start = NAME.engine.newStudent();
+    start.runs = { treble: 1, bass: 0 };
+    store.data.set(stateKey(NAME.engine), JSON.stringify(start));
+    return { store, idle: openTab(store), busy: openTab(store) };
+  }
+
+  it('an idle window gets the other window\u2019s runs, not the smaller old ones', () => {
+    const { store, idle, busy } = twoWindows();
+    play(busy.profile.name!, NAME, seededRng(51), T0, 60);
+    busy.profile.name!.runs = { treble: 9, bass: 7 };
+    busy.ps.saveMode(busy.profile.name!, NAME, false);
+    expect(idle.ps.refresh(idle.profile)).toBe('merged');
+    expect(idle.profile.name!.runs).toEqual({ treble: 9, bass: 7 });
+    expect(JSON.parse(JSON.stringify(idle.profile.name!.items))).toEqual(JSON.parse(JSON.stringify(stored(store, NAME).items)));
+  });
+
+  it('a window that answered since it last read keeps the conservative rule (the smaller run)', () => {
+    const { idle, busy } = twoWindows();
+    play(busy.profile.name!, NAME, seededRng(52), T0, 30);
+    busy.profile.name!.runs = { treble: 9, bass: 7 };
+    busy.ps.saveMode(busy.profile.name!, NAME, false);
+    play(idle.profile.name!, NAME, seededRng(53), T0 + 5000, 1); // it answered, then looks at storage
+    idle.profile.name!.runs = { treble: 1, bass: 0 };
+    idle.ps.refresh(idle.profile);
+    expect(idle.profile.name!.runs).toEqual({ treble: 1, bass: 0 });
+  });
+
+  it('nothing is lowered by adopting: a level this window holds that storage lacks stays', () => {
+    const { store, idle } = twoWindows();
+    const id = Object.keys(idle.profile.name!.items)[0]!;
+    idle.profile.name!.items[id]!.best = 2;
+    idle.ps.saveMode(idle.profile.name!, NAME, false); // its own last write: nothing since
+    const lowered = stored(store, NAME);
+    lowered.items[id]!.best = 0; // an older build then wrote storage without that level
+    store.data.set(stateKey(NAME.engine), JSON.stringify(lowered));
+    idle.ps.refresh(idle.profile);
+    expect(idle.profile.name!.items[id]!.best).toBe(2);
+  });
+
+  it('windows taking turns each start from the run the last one left', () => {
+    const store = new MemStore();
+    const tabs = [openTab(store), openTab(store), openTab(store)];
+    let prev: Record<string, number> | undefined;
+    for (let day = 0; day < 6; day++) {
+      const t = tabs[day % 3]!;
+      t.ps.refresh(t.profile); // the window being used starts from the newest
+      if (prev) expect(t.profile.name!.runs, `day ${day}`).toEqual(prev);
+      play(t.profile.name!, NAME, seededRng(60 + day), T0 + day * DAY, 5);
+      t.profile.name!.runs = { treble: day + 3 };
+      t.ps.saveMode(t.profile.name!, NAME, false);
+      prev = { treble: day + 3 };
+    }
+  });
+});
