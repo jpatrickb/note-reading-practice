@@ -322,6 +322,40 @@ describe('syncRound', () => {
     });
   });
 
+  describe('progress replaced in another tab (#154)', () => {
+    it('a round that finds this tab\u2019s progress is old neither applies nor sends it', async () => {
+      const server = fakeServer();
+      storeProfile(server, CODE, profileWith([ids[2]!]), T0);
+      const d = device(server, profileWith([ids[0]!]), { isCurrent: () => false });
+      expect(await syncRound(CODE, d.deps)).toEqual({ kind: 'deferred' });
+      expect(d.applied).toBe(0);
+      expect(server.log.map((r) => r.method)).toEqual(['GET']);
+      expect(silverIds(d.profile)).toEqual([ids[0]!]);
+    });
+
+    it('a replacement that lands while the round is on the wire stops the write', async () => {
+      const server = fakeServer();
+      storeProfile(server, CODE, profileWith([ids[0]!]), T0);
+      let current = true;
+      const d = device(server, profileWith([ids[0]!, ids[1]!]), { isCurrent: () => current });
+      const real = server.fetch;
+      d.deps.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const res = await real(input, init);
+        current = false;
+        return res;
+      }) as typeof fetch;
+      expect(await syncRound(CODE, d.deps)).toEqual({ kind: 'deferred' });
+      expect(server.log.map((r) => r.method)).not.toContain('PUT');
+    });
+
+    it('current progress syncs as before', async () => {
+      const server = fakeServer();
+      storeProfile(server, CODE, profileWith([ids[2]!]), T0);
+      const d = device(server, profileWith([ids[0]!]), { isCurrent: () => true });
+      expect(await syncRound(CODE, d.deps)).toEqual({ kind: 'synced', changed: true });
+    });
+  });
+
   it('sends only the sync code (header) and the progress code (body); no cookies, referrer or other identifiers', async () => {
     const server = fakeServer();
     storeProfile(server, CODE, profileWith([ids[2]!]), T0);
