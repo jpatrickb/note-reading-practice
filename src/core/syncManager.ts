@@ -216,7 +216,11 @@ export class SyncManager {
     this.set({ state: 'syncing' });
     let outcome: SyncOutcome;
     try {
-      outcome = await syncRound(saved.code, this.o.deps);
+      // Besides the app's own check, this round is only current while sync is still on for the code it started with:
+      // turned off, or switched to another code, nothing more is sent to the old one.
+      const base = this.o.deps;
+      const deps: SyncDeps = { ...base, isCurrent: () => (base.isCurrent?.() ?? true) && loadSync(this.o.store, this.o.deps.now())?.code === saved.code };
+      outcome = await syncRound(saved.code, deps);
     } catch {
       outcome = { kind: 'failed' };
     } finally {
