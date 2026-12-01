@@ -48,37 +48,72 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-describe('quality lane: the #122 chords (sharp and flat roots, diminished, augmented)', () => {
-  it('Make E-flat major: the root is drawn with its flat, the spelling G B-flat is right, and the staff shows it', async () => {
-    const s = setup(['quality'], 'snow:quality:Eb:major');
+describe('chord pairs: two chords on screen, four notes, fix either', () => {
+  const PAIR = 'snow:pair:Bb:major+A:minor';
+  it('shows both chords at once; nothing sounds before the answer; the first empty slot is marked', async () => {
+    setup(['pair'], PAIR);
     await tick();
-    expect(document.querySelector('.snow-question')!.textContent).toContain('E♭ major');
-    expect(document.querySelector('.snow-root')!.textContent).toBe('E♭');
-    typeNote('GBb');
-    expect(s.session.results[0]!.outcome).toBe('correct');
-    expect(synth.chord).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(synth.chord).mock.calls[0]![0]).toEqual(chordMidis('Eb', 'major'));
-    expect(document.querySelector('.snow-reveal')!.textContent).toContain('E♭');
+    expect(document.querySelector('.snow-question')!.textContent).toContain('B♭ major and A minor');
+    expect(document.querySelectorAll('.snow-pairchord')).toHaveLength(2);
+    expect(document.querySelectorAll('.snow-pair .snow-slot')).toHaveLength(4);
+    expect(document.querySelectorAll('.snow-pair .snow-root')[0]!.textContent).toBe('B♭');
+    expect(document.querySelectorAll('.snow-pair .snow-root')[1]!.textContent).toBe('A');
+    expect(document.querySelectorAll('.snow-pair .snow-slot.is-current')).toHaveLength(1);
+    expect(document.querySelectorAll('.apad [data-modifier]')).toHaveLength(2);
+    expect(synth.chord).not.toHaveBeenCalled();
   });
 
-  it('Make C diminished: a wrong answer names the notes and explains the top note is one key lower too', async () => {
-    const s = setup(['quality'], 'snow:quality:C:dim');
+  it('four notes in order answer once; right is correct, both chords are played in turn, the staff shows both', async () => {
+    const s = setup(['pair'], PAIR);
     await tick();
-    expect(document.querySelector('.snow-question')!.textContent).toContain('C diminished');
-    typeNote('EG');
+    for (const n of ['D', 'F', 'C']) note(n);
+    expect(s.session.results).toHaveLength(0);
+    note('E');
+    expect(s.session.results[0]!.outcome).toBe('correct');
+    expect(synth.chord).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(synth.chord).mock.calls[0]![0]).toEqual(chordMidis('Bb', 'major'));
+    expect(vi.mocked(synth.chord).mock.calls[1]![0]).toEqual(chordMidis('A', 'minor'));
+    expect(document.querySelector('.snow-reveal svg')).not.toBeNull();
+  });
+
+  it('a note can be fixed in either chord before the answer: tap its slot, then enter the right one', async () => {
+    const s = setup(['pair'], PAIR);
+    await tick();
+    note('Db'); // wrong third for B-flat major
+    note('F');
+    note('C');
+    const slots = document.querySelectorAll<HTMLButtonElement>('.snow-pair .snow-slot');
+    slots[0]!.click(); // fix the first chord's third
+    expect(slots[0]!.textContent).toBe('?');
+    expect(slots[1]!.textContent).toBe('F'); // the others stay
+    expect(slots[2]!.textContent).toBe('C');
+    note('D'); // fills the first empty slot
+    expect(s.session.results).toHaveLength(0);
+    note('E');
+    expect(s.session.results[0]!.outcome).toBe('correct');
+  });
+
+  it('a wrong pair says which chord was right and spells the other; "?" is honest', async () => {
+    const s = setup(['pair'], PAIR);
+    await tick();
+    for (const n of ['D', 'F', 'C', 'Eb']) note(n);
     expect(s.session.results[0]!.outcome).toBe('wrong');
     const hint = document.querySelector('.hint')!.textContent!;
-    expect(hint).toContain('C diminished is C-E♭-G♭');
-    expect(hint).toContain('Diminished is minor with the top note one key lower');
+    expect(hint).toContain('B♭ major was right');
+    expect(hint).toContain('A minor is A-C-E');
+    document.querySelector<HTMLButtonElement>('[data-testid=continue]')!.click();
+    click('.apad [data-answer="?"]');
+    expect(s.session.results[1]!.outcome).toBe('idk');
+    expect(document.querySelector('.hint')!.textContent).toContain('B♭ major is B♭-D-F');
   });
 
-  it('Make C augmented: "?" is honest and the hint says the top note moves up', async () => {
-    const s = setup(['quality'], 'snow:quality:C:aug');
-    await tick();
-    click('.apad [data-answer="?"]');
-    expect(s.session.results[0]!.outcome).toBe('idk');
-    expect(document.querySelector('.hint')!.textContent).toContain('C augmented is C-E-G♯');
-    expect(document.querySelector('.hint')!.textContent).toContain('top note one key higher');
+  it('the map shows a Chord pairs row once practiced, one numbered square per pair', () => {
+    const state = snowEngine.newStudent();
+    state.items[PAIR]!.n = 2;
+    const map = renderSnowMap(state, T0);
+    expect(map.querySelectorAll('[data-item^="snow:pair"]')).toHaveLength(12);
+    expect(map.textContent).toContain('Chord pairs');
+    expect(map.querySelector(`[data-item="${PAIR}"]`)!.getAttribute('aria-label')).toContain('B♭ major and A minor');
   });
 });
 
@@ -250,15 +285,8 @@ describe('the map and the mode', () => {
     state.items['snow:quality:C:major']!.n = 2;
     const map = renderSnowMap(state, T0);
     expect(map.querySelectorAll('.lm-row')).toHaveLength(4);
-    expect(map.querySelectorAll('[data-item^="snow:quality"]')).toHaveLength(34);
+    expect(map.querySelectorAll('[data-item^="snow:quality"]')).toHaveLength(14);
     expect(map.querySelector('[data-item="snow:quality:C:minor"]')!.textContent).toBe('Cm');
-    // Open an item of each new kind to read its mark: E-flat minor, C diminished, C augmented.
-    for (const id of ['snow:quality:Eb:minor', 'snow:quality:C:dim', 'snow:quality:C:aug']) state.items[id]!.unlocked = true;
-    const marks = renderSnowMap(state, T0);
-    expect(marks.querySelector('[data-item="snow:quality:Eb:minor"]')!.textContent).toBe('E♭m');
-    expect(marks.querySelector('[data-item="snow:quality:C:dim"]')!.textContent).toBe('C°');
-    expect(marks.querySelector('[data-item="snow:quality:C:aug"]')!.textContent).toBe('C+');
-    expect(marks.querySelector('[data-item="snow:quality:C:aug"]')!.getAttribute('aria-label')).toContain('C augmented');
     expect(renderSnowMap(state, T0, { lanes: ['spell', 'treble', 'hear'] }).querySelectorAll('.lm-row')).toHaveLength(3);
     // The hear rows say a set number, never the pattern.
     const hear = renderSnowMap(state, T0, { lanes: ['hear'] });

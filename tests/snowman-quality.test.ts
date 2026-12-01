@@ -10,6 +10,8 @@ import {
   HEAR_LENGTH,
   HEAR_PATTERNS,
   HEAR_ROOTS,
+  PAIRS,
+  PAIR_GATE_SILVER,
   QUALITY_CANONICAL,
   SNOWMAN,
   SNOWMAN_MODE,
@@ -17,6 +19,9 @@ import {
   chordMidis,
   chordNotes,
   hearRoots,
+  pairId,
+  pairsReady,
+  qualityKeyName,
   rootNameOf,
   patternQualities,
   prettyName,
@@ -29,6 +34,7 @@ import {
   spellAbove,
   spellingSolid,
   splitNames,
+  splitPairNames,
   upperNames,
 } from '../src/core/snowman';
 import { seededRng } from './helpers';
@@ -106,81 +112,117 @@ describe('spelling major and minor triads', () => {
   });
 });
 
-describe('the #122 chords: sharp and flat roots, diminished and augmented', () => {
-  it('spells every new item exactly, with at most one accidental per note (no double sharps or flats)', () => {
+describe('the #122 chord pairs: two chords at once, sharp and flat roots, diminished and augmented', () => {
+  const pairs = SNOWMAN.groups.pair!;
+
+  it('twelve pairs after the hear items; every chord is spelled exactly, with at most one accidental per note', () => {
     const want: Record<string, string> = {
-      'Bb major': 'DF',
-      'Bb minor': 'DbF',
-      'Eb major': 'GBb',
-      'Eb minor': 'GbBb',
-      'F# major': 'A#C#',
-      'F# minor': 'AC#',
-      'Ab major': 'CEb',
-      'Db major': 'FAb',
-      'C# minor': 'EG#',
-      'G# minor': 'BD#',
-      'C dim': 'EbGb',
-      'D dim': 'FAb',
-      'E dim': 'GBb',
-      'G dim': 'BbDb',
-      'A dim': 'CEb',
-      'B dim': 'DF',
-      'C aug': 'EG#',
-      'D aug': 'F#A#',
-      'F aug': 'AC#',
-      'G aug': 'BD#',
+      'Bb:major': 'DF',
+      'A:minor': 'CE',
+      'Eb:major': 'GBb',
+      'D:minor': 'FA',
+      'F#:minor': 'AC#',
+      'G:major': 'BD',
+      'C:dim': 'EbGb',
+      'F:major': 'AC',
+      'Ab:major': 'CEb',
+      'E:minor': 'GB',
+      'D:aug': 'F#A#',
+      'C:minor': 'EbG',
+      'Bb:minor': 'DbF',
+      'D:major': 'F#A',
+      'G:dim': 'BbDb',
+      'A:major': 'C#E',
+      'Eb:minor': 'GbBb',
+      'F:aug': 'AC#',
+      'C#:minor': 'EG#',
+      'B:dim': 'DF',
+      'Db:major': 'FAb',
+      'G:aug': 'BD#',
+      'F#:major': 'A#C#',
+      'E:dim': 'GBb',
     };
-    for (const [key, answer] of Object.entries(want)) {
-      const item = SNOWMAN.groups.quality!.find((i) => snowLabel(i.id).replace(/♯/g, '#').replace(/♭/g, 'b') === key.replace('dim', 'diminished').replace('aug', 'augmented'));
-      expect(item, key).toBeTruthy();
-      expect(SNOWMAN.answerOf(item!), key).toBe(answer);
+    expect(pairs).toHaveLength(12);
+    const seen = new Set<string>();
+    for (const item of pairs) {
+      for (const k of item.chords!) {
+        const key = `${qualityKeyName(k)}:${k.quality}`;
+        expect(qualityAnswer(qualityKeyName(k), k.quality), key).toBe(want[key]);
+        seen.add(key);
+      }
     }
-    expect(Object.keys(want)).toHaveLength(20);
+    expect(seen.size).toBe(24);
   });
 
-  it('only seven pairs share an answer (same two notes above different roots, as B diminished and B-flat major), always far apart in the lane', () => {
-    const seen = new Map<string, number>();
-    const lane = SNOWMAN.groups.quality!;
-    lane.forEach((i, n) => {
-      const a = SNOWMAN.answerOf(i);
-      if (seen.has(a)) {
-        const j = lane[seen.get(a)!]!;
-        expect([i.quality, j.quality].filter((q) => q === 'dim' || q === 'aug')).toHaveLength(1);
-        expect(rootNameOf(i)).not.toBe(rootNameOf(j));
-        expect(n - seen.get(a)!, `${i.id} and ${j.id}`).toBeGreaterThanOrEqual(5);
-      }
-      seen.set(a, n);
-    });
-    expect(seen.size).toBe(lane.length - 7);
-    // The first fourteen (and the five that open) are all different.
-    expect(new Set(lane.slice(0, 14).map((i) => SNOWMAN.answerOf(i))).size).toBe(14);
+  it('a pair answer is the two chords run together, four names, and splits back', () => {
+    const first = pairs[0]!;
+    expect(SNOWMAN.answerOf(first)).toBe('DFCE');
+    expect(splitPairNames('DFCE')).toEqual(['D', 'F', 'C', 'E']);
+    expect(splitPairNames('GBbDb')).toBeNull();
+    expect(splitPairNames('DbFC#E')).toEqual(['Db', 'F', 'C#', 'E']);
+    expect(new Set(pairs.map((i) => SNOWMAN.answerOf(i))).size).toBe(12);
+    expect(snowEngine.grade(first.id, 'DFCE')).toBe('correct');
+    expect(snowEngine.grade(first.id, 'DFCEb')).toBe('wrong');
+    expect(snowEngine.grade(first.id, 'DbFCE')).toBe('wrong');
+    expect(snowEngine.grade(first.id, null)).toBe('idk');
+    expect(snowLabel(first.id)).toBe('B♭ major and A minor');
+  });
+
+  it('every pair mixes qualities and roots so no one shortcut solves both chords', () => {
+    for (const item of pairs) {
+      const [a, b] = item.chords!;
+      expect(a!.quality, item.id).not.toBe(b!.quality);
+      expect(a!.root, item.id).not.toBe(b!.root);
+      // One chord with an accidental root or an unusual quality, one without: the fifth cannot be "always natural" nor "always the root's".
+      const odd = (k: typeof a) => !!k!.acc || k!.quality === 'dim' || k!.quality === 'aug';
+      expect([odd(a), odd(b)].filter(Boolean).length, item.id).toBeGreaterThanOrEqual(1);
+    }
+    // Across the lane every quality and every kind of root shows up.
+    const all = pairs.flatMap((i) => i.chords!);
+    for (const q of ['major', 'minor', 'dim', 'aug']) expect(all.some((k) => k.quality === q), q).toBe(true);
+    expect(all.filter((k) => k.acc === '#').length).toBeGreaterThanOrEqual(3);
+    expect(all.filter((k) => k.acc === 'b').length).toBeGreaterThanOrEqual(4);
   });
 
   it('the chords sound right: semitones above the root are 4/7, 3/7, 3/6, 4/8, from every root', () => {
-    for (const i of SNOWMAN.groups.quality!) {
-      const midis = chordMidis(rootNameOf(i), i.quality!);
-      const sizes = { major: [4, 7], minor: [3, 7], dim: [3, 6], aug: [4, 8] }[i.quality!];
-      expect([midis[1]! - midis[0]!, midis[2]! - midis[0]!], i.id).toEqual(sizes);
-      expect(midis[2]! - midis[0]!, i.id).toBeLessThan(12);
+    for (const item of pairs) {
+      for (const k of item.chords!) {
+        const midis = chordMidis(qualityKeyName(k), k.quality);
+        const sizes = { major: [4, 7], minor: [3, 7], dim: [3, 6], aug: [4, 8] }[k.quality];
+        expect([midis[1]! - midis[0]!, midis[2]! - midis[0]!], item.id).toEqual(sizes);
+        expect(midis[2]! - midis[0]!, item.id).toBeLessThan(12);
+      }
     }
   });
 
-  it('the lane opens with the same five as before, and an old item keeps its place and answer', () => {
-    expect(SNOWMAN.groups.quality!.slice(0, 14).map((i) => i.id)).toEqual(CANONICAL_ORDER.slice(21, 35));
+  it('the quality lane is the fourteen natural-root chords as before: the pairs only add to the ladder', () => {
+    expect(SNOWMAN.groups.quality).toHaveLength(14);
+    expect(SNOWMAN.groups.quality!.map((i) => i.id)).toEqual(CANONICAL_ORDER.slice(21, 35));
     expect(SNOWMAN.groups.quality!.slice(0, 5).map((i) => SNOWMAN.answerOf(i))).toEqual(['EG', 'EbG', 'BD', 'BbD', 'F#A']);
+    expect(CANONICAL_ORDER).toHaveLength(53);
+    expect(CANONICAL_ORDER[41]).toBe(pairId(PAIRS[0]!));
+    expect(CANONICAL_ORDER.at(-1)).toBe(pairId(PAIRS.at(-1)!));
+    expect(new Set(pairs.slice(0, 5).map((i) => SNOWMAN.answerOf(i))).size).toBe(5);
   });
 
-  it('the new items come in gently: sharp and flat roots first, diminished and augmented after', () => {
-    const order = SNOWMAN.groups.quality!.slice(14).map((i) => i.quality);
-    const firstFancy = order.findIndex((q) => q === 'dim' || q === 'aug');
-    expect(order.slice(0, firstFancy).every((q) => q === 'major' || q === 'minor')).toBe(true);
-    expect(SNOWMAN.groups.quality!.slice(14, 14 + firstFancy).every((i) => i.acc)).toBe(true);
+  it('the pairs open only once the natural single chords are well along: spelling solid and six of the fourteen silver; never in placement', () => {
+    const fresh = snowEngine.newStudent();
+    expect(pairsReady(fresh)).toBe(false);
+    expect(pairsReady(solidState())).toBe(false); // spelling alone is not enough
+    const ready = solidState();
+    for (const i of SNOWMAN.groups.quality!.slice(0, PAIR_GATE_SILVER)) ready.items[i.id]!.best = 1;
+    expect(pairsReady(ready)).toBe(true);
+    expect(snowGroups(['treble'], solidState())).toEqual(['spell', 'treble', 'quality', 'hear']);
+    expect(snowGroups(['treble'], ready)).toEqual(['spell', 'treble', 'quality', 'hear', 'pair']);
+    expect(SNOWMAN.canUnlock!(pairs[5]!, solidState())).toBe(false);
+    expect(SNOWMAN.canUnlock!(pairs[5]!, ready)).toBe(true);
+    for (const i of pairs) expect(SNOWMAN.placeable!(i)).toBe(false);
   });
 });
 
 describe('items: order, answers, balance', () => {
-  it('appends 14 quality items and 6 hear items after the 21 natural ones, then 20 more quality items (append-only, tag 9)', () => {
-    expect(CANONICAL_ORDER).toHaveLength(61);
+  it('appends 14 quality items and 6 hear items after the 21 natural ones, then 12 chord pairs (append-only, tag 9)', () => {
+    expect(CANONICAL_ORDER).toHaveLength(53);
     expect(CANONICAL_ORDER.slice(0, 21)).toEqual(
       (['spell', 'treble', 'bass'] as const).flatMap((lane) => ['C', 'G', 'F', 'A', 'D', 'E', 'B'].map((l) => `snow:${lane}:${l}`)),
     );
@@ -189,13 +231,13 @@ describe('items: order, answers, balance', () => {
     expect(CANONICAL_ORDER[35]).toBe(`snow:hear:${HEAR_PATTERNS[0]}`);
     expect(CANONICAL_ORDER[40]).toBe(`snow:hear:${HEAR_PATTERNS.at(-1)}`);
     // #122: the new chords follow the hear items, so every id and position of an older progress code stays put.
-    expect(CANONICAL_ORDER[41]).toBe('snow:quality:Bb:major');
-    expect(CANONICAL_ORDER.at(-1)).toBe('snow:quality:G:aug');
+    expect(CANONICAL_ORDER[41]).toBe('snow:pair:Bb:major+A:minor');
+    expect(CANONICAL_ORDER.at(-1)).toBe('snow:pair:F#:major+E:dim');
     expect(SNOWMAN.items.map((i) => i.id).sort()).toEqual([...CANONICAL_ORDER].sort());
   });
 
   it('each new lane has all-different answers and five different ones open first (D63, D33); the six hear items all open', () => {
-    for (const [lane, n, distinct] of [['quality', 34, 27], ['hear', 6, 6]] as const) {
+    for (const [lane, n, distinct] of [['quality', 14, 14], ['pair', 12, 12], ['hear', 6, 6]] as const) {
       const items = SNOWMAN.groups[lane]!;
       expect(items).toHaveLength(n);
       expect(new Set(items.map((i) => SNOWMAN.answerOf(i))).size).toBe(distinct);
@@ -491,18 +533,18 @@ describe('with the gate open: context-aware guessers (they see the given root, o
   });
 
   /**
-   * KNOWN LIMIT (#122, reported in the PR for an owner decision, like Letter Math's exception in #25). Once the root AND the
-   * quality are on screen, only the accidentals are unknown. A guesser who knows the SIGN rules (major never flat, minor
-   * never sharp) has one coin toss left per note, so any question with one chord is right 1 time in 2 for the best-informed
-   * guesser, whatever the roots and qualities are: adding sharp and flat roots and diminished/augmented chords (the
-   * appended items) cannot lower that, only move it between guessers. Measured silver per run at 10 sessions (150 seeds),
-   * lane alone / with spell, treble and hear:
+   * KNOWN LIMIT of the 14 single-chord items, the introduction (#122, documented exception like Letter Math's in #25). Once the
+   * root AND the quality are on screen, only the accidentals are unknown. A guesser who knows the SIGN rules (major never flat,
+   * minor never sharp) has one coin toss left per note, so any single-chord question is right 1 time in 2 for the
+   * best-informed guesser, whatever the roots and qualities are (adding more single chords cannot lower that). The CHORD PAIRS
+   * (two chords per answer, below) are the answer: the same guessers earn 0.00 to 0.01 there. Measured silver per run at 10
+   * sessions (150 seeds), single chords, lane alone / with spell, treble and hear:
    *   letters only        0.00 / 0.01    (the bar is 0.05)
    *   third is 1 of 3     0.05 / 0.03
    *   sign rules          0.50 / 0.25    HONEST PARTIAL KNOWLEDGE: they know major and minor; the coin toss is which key
    *   + dim/aug fifths    0.50 / 0.25
    *   + fifth follows root 1.48 / 0.69   knows perfect fifths too; only the third's accidental is a guess
-   * These ceilings are asserted so a regression shows; they are not the 0.05 bar. Closing them needs 2+ chords per question.
+   * These ceilings are asserted so a regression shows; they are not the 0.05 bar.
    */
   it('who knows the third has three candidates (1 in 3) stays at the bar', { timeout: 60000 }, () => {
     for (const [groups, ceiling] of [[['quality'], 0.08], [['spell', 'treble', 'quality', 'hear'], MAX_SILVER_PER_RUN]] as const) {
@@ -536,6 +578,141 @@ describe('with the gate open: context-aware guessers (they see the given root, o
       expect(r.silver, groups.join('+')).toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
       expect(r.unlocked).toBeLessThanOrEqual(0.03);
     }
+  });
+});
+
+// ───────────────────────── chord pairs ─────────────────────────
+
+/** Six of the fourteen single chords silver on top of the spelling gate: the pairs are offered. */
+function pairReadyState(): StudentState {
+  const s = solidState();
+  for (const i of SNOWMAN.groups.quality!.slice(0, PAIR_GATE_SILVER)) Object.assign(s.items[i.id]!, { unlocked: true, best: 1, n: 6, c: 6 });
+  return s;
+}
+const pairOpen: SessionMode<string> = { ...SNOWMAN_MODE, engine: { ...snowEngine, newStudent: pairReadyState } };
+
+describe('chord pairs: the guessers that earn silver on single chords earn about nothing here', () => {
+  type PairKnow = 'letters' | 'third3' | 'signs' | 'signs+' | 'root' | 'fifths';
+  /**
+   * The same models as for single chords, applied to each chord of the pair (the answer is right only if both are), plus
+   * `fifths`: knows EVERY fifth exactly (even the diminished and augmented ones) and only tosses a coin for each third.
+   */
+  const pairGuesser =
+    (know: PairKnow): (() => Policy<string>) =>
+    () => ({
+      answer: (id, _t, _e, _s, rng) => {
+        const item = snowItem(id);
+        if (!item.chords) return { answer: 'ZZ', rtMs: 300 };
+        const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rng() * xs.length)]!;
+        let out = '';
+        for (const k of item.chords) {
+          const root = qualityKeyName(k);
+          const [third, fifth] = upperNames(root, k.quality);
+          const thirdSign = k.quality === 'major' || k.quality === 'aug' ? ['', '#'] : ['', 'b'];
+          const mostlyNatural = () => (rng() < 0.8 ? '' : pick(['#', 'b']));
+          const fifthSign = () => (k.quality === 'dim' ? pick(['', 'b']) : k.quality === 'aug' ? pick(['', '#']) : null);
+          let a: string;
+          let b: string;
+          if (know === 'letters') [a, b] = [pick(['', '#', 'b']), pick(['', '#', 'b'])];
+          else if (know === 'third3') [a, b] = [pick(['', '#', 'b']), mostlyNatural()];
+          else if (know === 'signs') [a, b] = [pick(thirdSign), mostlyNatural()];
+          else if (know === 'signs+') [a, b] = [pick(thirdSign), fifthSign() ?? mostlyNatural()];
+          else if (know === 'root') [a, b] = [pick(thirdSign), fifthSign() ?? (root[1] ?? '')];
+          else [a, b] = [pick(thirdSign), fifth.slice(1)];
+          out += third[0]! + a + fifth[0]! + b;
+        }
+        return { answer: out, rtMs: 250 + 100 * rng() };
+      },
+      pCorrect: () => 0,
+    });
+
+  // Measured (500 seeds, 10 sessions, pair lane alone): letters 0.000, third 1-in-3 0.000, sign rules 0.000, + dim/aug fifths 0.000,
+  // fifth-follows-root 0.014, knows every fifth exactly 0.072 (about 0.05 to 0.07 in the mixed lane sets). The last is HONEST PARTIAL
+  // KNOWLEDGE (all twelve roots' fifths, dim and aug included, known; only the thirds are a coin toss): at the bar within noise.
+  it('letters, third 1-in-3, sign rules and fifth-follows-root all stay at the bar, alone and mixed', { timeout: 120000 }, () => {
+    for (const know of ['letters', 'third3', 'signs', 'signs+', 'root'] as const) {
+      for (const groups of [['pair'], ['quality', 'pair'], ['spell', 'treble', 'quality', 'pair', 'hear']]) {
+        const r = rate(groups, pairGuesser(know), SESSIONS, SEEDS, pairOpen);
+        // The bar is 0.05; the mixed sets measured up to 0.053 for fifth-follows-root at 150 seeds (SE 0.02, 0.014 over 500 in the lane alone).
+        expect(r.silver, `${know} ${groups.join('+')}`).toBeLessThanOrEqual(groups.length > 1 ? 0.08 : MAX_SILVER_PER_RUN);
+        expect(r.unlocked, `${know} ${groups.join('+')}`).toBeLessThanOrEqual(0.03);
+      }
+    }
+  });
+
+  it('who knows every fifth exactly and tosses a coin for each third (honest partial knowledge) stays under its measured ceiling', { timeout: 120000 }, () => {
+    for (const groups of [['pair'], ['spell', 'treble', 'quality', 'pair', 'hear']]) {
+      const r = rate(groups, pairGuesser('fifths'), SESSIONS, SEEDS, pairOpen);
+      expect(r.silver, groups.join('+')).toBeLessThanOrEqual(0.12);
+      expect(r.unlocked).toBeLessThanOrEqual(0.05);
+    }
+  });
+
+  it('an informed guesser over the open answers stays at the bar in the pair lane, and a masher or random guesser earns nothing', { timeout: 60000 }, () => {
+    const pairAnswers = SNOWMAN.groups.pair!.map((i) => SNOWMAN.answerOf(i));
+    let silver = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      let current: StudentState | null = null;
+      const mode: SessionMode<string> = { ...SNOWMAN_MODE, engine: { ...snowEngine, newStudent: () => (current = pairReadyState()) } };
+      const policy: Policy<string> = {
+        answer: (_i, _t, _e, _s, rng) => {
+          const open = SNOWMAN.groups.pair!.filter((i) => current!.items[i.id]!.unlocked).map((i) => SNOWMAN.answerOf(i));
+          return { answer: open[Math.floor(rng() * open.length)]!, rtMs: 300 };
+        },
+        pCorrect: () => 0,
+      };
+      silver += simulate({ mode, groups: ['pair'], policy, sessions: SESSIONS, seed }).silver;
+    }
+    expect(silver / SEEDS).toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
+    for (let seed = 1; seed <= 5; seed++) {
+      const r = simulate({ mode: pairOpen, groups: ['pair'], policy: randomGuesser(pairAnswers), sessions: 30, seed });
+      expect(r.unlocked).toBe(0);
+      expect(r.silver).toBe(0);
+    }
+    for (const button of pairAnswers) {
+      const r = simulate({ mode: pairOpen, groups: ['pair'], policy: masher(button, pairAnswers.length), sessions: 10, seed: 2 });
+      expect(r.unlocked).toBe(0);
+      expect(r.silver).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('chord pairs: an honest learner who is right on each chord with probability p (a slip spoils a whole answer)', () => {
+  /** Right on each chord with probability p; a slip spoils that chord's third (a wrong accidental). */
+  const perChord = (p: number): Policy<string> => ({
+    answer(id, target, _e, _s, rng) {
+      const item = snowItem(id);
+      if (!item.chords) return { answer: target, rtMs: 3000 };
+      const names = splitPairNames(target)!;
+      const out = names.map((n, i) => (i % 2 === 0 && rng() >= p ? (n.length > 1 ? n[0]! : `${n}#`) : n));
+      return { answer: out.join(''), rtMs: 3000 * (0.75 + 0.5 * rng()) };
+    },
+    pCorrect: () => p,
+  });
+  const table = (p: number, sessions: number) => {
+    let silver = 0;
+    let unlocked = 0;
+    const seeds = 25;
+    for (let seed = 1; seed <= seeds; seed++) {
+      const r = simulate({ mode: pairOpen, groups: ['pair'], policy: perChord(p), sessions, seed });
+      silver += r.silver;
+      unlocked += r.unlocked;
+    }
+    return { silver: silver / seeds, unlocked: unlocked / seeds };
+  };
+  // Measured per run (25 seeds), silver of 12 / unlocks of 7, at 10 / 20 / 40 sessions:
+  //   95% per chord: 12.0 / 12.0 / 12.0 (unlocks 7)      90%: 11.0 / 11.9 / 12.0 (unlocks 7)
+  //   85% (28% of answers miss): 6.9 / 9.1 / 11.2 (unlocks 3.6 / 5.0 / 6.6)
+  //   80% (36% of answers miss): 4.1 / 5.2 / 5.8 (unlocks 0.7 / 0.9 / 1.0): the first five pairs, then it stalls
+  // All or nothing is hard on a slippery hand; a kid who slips 10% per chord or less earns the whole lane within a few weeks.
+  it('95% and 90% per chord earn almost everything in 10 sessions; 85% most of it in 40; 80% gets its first pairs', { timeout: 120000 }, () => {
+    expect(table(0.95, 10).silver).toBeGreaterThanOrEqual(11);
+    expect(table(0.9, 10).silver).toBeGreaterThanOrEqual(10);
+    expect(table(0.9, 10).unlocked).toBeGreaterThanOrEqual(5);
+    expect(table(0.85, 10).silver).toBeGreaterThanOrEqual(6);
+    expect(table(0.85, 40).silver).toBeGreaterThanOrEqual(10);
+    expect(table(0.8, 10).silver).toBeGreaterThanOrEqual(3);
+    expect(table(0.8, 40).silver).toBeGreaterThanOrEqual(5);
   });
 });
 

@@ -22,6 +22,9 @@ import {
   buildAnswer,
   chordMidis,
   chordNotes,
+  chordWords,
+  qualityKeyName,
+  splitPairNames,
   hearRoots,
   letterWalk,
   patternQualities,
@@ -115,6 +118,16 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
   const hearIdk = h('button', { class: 'pad__key pad__idk', type: 'button', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => open && onAnswer(null) }, '?');
   const replay = h('button', { class: 'snow-replay', type: 'button', onClick: () => playAll() }, '🔊 Play all again');
   const hearPane = h('div', { class: 'snow-pane snow-pane--hear' }, heard, replay, h('div', { class: 'pad snow-hear-pad', role: 'group', 'aria-label': 'Major or minor' }, ...choiceButtons, undo, hearIdk));
+  // Chord pairs: both chords stay on screen, four slots filled in order; tap a filled slot to clear just that note.
+  let pairNames: string[] = ['', '', '', ''];
+  const pairSlots = [0, 1, 2, 3].map((i) =>
+    h('button', { class: 'snow-slot', type: 'button', 'data-slot': String(i), onClick: () => open && pairClear(i) }, '?'),
+  );
+  const pairBlocks = [0, 1].map((c) =>
+    h('div', { class: 'snow-pairchord', role: 'group' }, h('span', { class: 'snow-pairchord__name' }), h('span', { class: 'snow-root', 'aria-hidden': 'true' }), pairSlots[c * 2]!, pairSlots[c * 2 + 1]!),
+  );
+  const pairRows = h('div', { class: 'snow-pair', role: 'group', 'aria-label': 'Your two chords' }, ...pairBlocks);
+  const pairPane = h('div', { class: 'snow-pane snow-pane--pair' }, pairRows);
   // Only the pad in use is in the page (a hidden duplicate would still match a `.pad [data-answer]` lookup).
   const el = h('div', { class: 'snow-input', 'data-testid': 'snow-input' }, spellPane, buildPane);
 
@@ -132,7 +145,34 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
     picked = picked.slice(0, i);
     drawSlots();
   }
+  function drawPair() {
+    const first = pairNames.indexOf('');
+    pairSlots.forEach((s, i) => {
+      const name = pairNames[i];
+      s.textContent = name ? prettyName(name) : '?';
+      s.classList.toggle('is-filled', !!name);
+      s.classList.toggle('is-current', i === first);
+      s.setAttribute('aria-label', name ? `Note ${(i % 2) + 2} of chord ${Math.floor(i / 2) + 1}, ${spoken(name)}. Tap to clear.` : `Note ${(i % 2) + 2} of chord ${Math.floor(i / 2) + 1}, empty`);
+    });
+    item.chords?.forEach((k, c) => {
+      pairBlocks[c]!.querySelector('.snow-pairchord__name')!.textContent = chordWords(k);
+      pairBlocks[c]!.querySelector('.snow-root')!.textContent = prettyName(qualityKeyName(k));
+      pairBlocks[c]!.setAttribute('aria-label', chordWords(k));
+    });
+  }
+  function pairClear(i: number) {
+    pairNames[i] = '';
+    drawPair();
+  }
+  function pairChoose(name: string) {
+    const i = pairNames.indexOf('');
+    if (!open || i < 0) return;
+    pairNames[i] = name;
+    drawPair();
+    if (!pairNames.includes('')) onAnswer(pairNames.join(''));
+  }
   function choose(l: string) {
+    if (item.lane === 'pair') return pairChoose(l);
     if (!open || picked.length >= 2) return;
     picked.push(l);
     drawSlots();
@@ -177,11 +217,18 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       hearPicks = [];
       answered = false;
       slotRow.classList.remove('is-wrong');
+      pairRows.classList.remove('is-wrong');
       drawSlots();
       revealHost.replaceChildren();
       const lane = item.lane;
+      pairNames = ['', '', '', ''];
       spellPane.hidden = lane !== 'spell' && lane !== 'quality';
       spellPane.replaceChildren(slotRow, lane === 'quality' ? qpad.el : pad.el);
+      if (lane === 'pair') {
+        pairPane.replaceChildren(pairRows, qpad.el);
+        el.append(pairPane);
+        drawPair();
+      } else pairPane.remove();
       qpad.ask?.(id);
       buildPane.hidden = lane !== 'treble' && lane !== 'bass';
       if (lane === 'hear') el.append(hearPane);
@@ -216,6 +263,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       pad.setEnabled(enabled);
       qpad.setEnabled(enabled);
       slots.forEach((s) => (s.disabled = !enabled));
+      pairSlots.forEach((s) => (s.disabled = !enabled));
       idk.disabled = !enabled;
       for (const b of [...choiceButtons, hearIdk]) b.disabled = !enabled;
       undo.disabled = !enabled || hearPicks.length === 0;
@@ -229,6 +277,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
         cards.forEach((c, i) => c.classList.toggle('is-right', hearPicks.length < HEAR_LENGTH || hearPicks[i] === truth[i]));
         return heard;
       }
+      if (item.lane === 'pair') return pairRows;
       if (!staff) return slotRow;
       const want = targetPositions(item.lane as Clef, item.root);
       for (const p of staff.placed) if (want.includes(p)) staff.mark(p, 'right');
@@ -241,6 +290,12 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
         const right = patternQualities(item.pattern!).map((q) => (q === 'major' ? 'M' : 'm'));
         cards.forEach((c, i) => c.classList.add(answer[i] === right[i] ? 'is-right' : 'is-wrong'));
         return heard;
+      }
+      if (item.lane === 'pair') {
+        pairRows.classList.add('is-wrong');
+        pairNames = splitPairNames(answer) ?? pairNames;
+        drawPair();
+        return pairRows;
       }
       if (!staff) {
         slotRow.classList.add('is-wrong');
@@ -260,7 +315,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
         if (e.key === 'Backspace') return hearUndo(), 'handled';
         return undefined;
       }
-      if (item.lane === 'quality') {
+      if (item.lane === 'quality' || item.lane === 'pair') {
         const r = qpad.fromKey(e);
         if (r !== undefined) {
           if (r === 'handled') return r;
@@ -268,7 +323,13 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
           if (name) choose(name);
           return name === null ? { answer: null } : 'handled';
         }
-        if (e.key === 'Backspace') return clearFrom(Math.max(0, picked.length - 1)), 'handled';
+        if (e.key === 'Backspace') {
+          if (item.lane === 'pair') {
+            const last = pairNames.map((n) => !!n).lastIndexOf(true);
+            if (last >= 0) pairClear(last);
+          } else clearFrom(Math.max(0, picked.length - 1));
+          return 'handled';
+        }
         return undefined;
       }
       if (item.lane !== 'spell') return undefined;
@@ -294,6 +355,16 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
         });
         return;
       }
+      if (it.lane === 'pair') {
+        revealHost.replaceChildren(
+          renderStaffSequence(it.chords!.map((k) => chordNotes(qualityKeyName(k), k.quality)), SPELL_CLEF, {
+            states: it.chords!.map(() => (correct ? 'right' : 'reveal')),
+            labels: it.chords!.map((k) => [qualityKeyName(k), ...upperNames(qualityKeyName(k), k.quality)].map(prettyName).join(' ')),
+            maxWidth: 300,
+          }),
+        );
+        return;
+      }
       if (it.lane === 'quality') {
         revealHost.replaceChildren(
           renderStaffSequence([chordNotes(rootNameOf(it), it.quality!)], SPELL_CLEF, {
@@ -317,7 +388,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
     },
     playAll,
     roots: () => roots,
-    entered: () => (picked.length === 2 && item.lane === 'quality' ? picked.join('') : null),
+    entered: () => (item.lane === 'pair' ? (pairNames.includes('') ? null : pairNames.join('')) : picked.length === 2 && item.lane === 'quality' ? picked.join('') : null),
     dispose() {
       staff?.setEnabled(false);
     },
@@ -361,7 +432,9 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       const line =
         item.lane === 'hear'
           ? h('p', { class: 'lm-prompt' }, 'Listen: is each chord major or minor?')
-          : item.lane === 'quality'
+          : item.lane === 'pair'
+            ? h('p', { class: 'lm-prompt' }, 'Make ', h('strong', { class: 'lm-letter' }, chordWords(item.chords![0]!)), ' and ', h('strong', { class: 'lm-letter' }, chordWords(item.chords![1]!)), ':')
+            : item.lane === 'quality'
             ? h('p', { class: 'lm-prompt' }, 'Make ', h('strong', { class: 'lm-letter' }, prettyName(rootNameOf(item))), ` ${QUALITY_WORD_FULL[item.quality!]}:`)
             : h('p', { class: 'lm-prompt' }, item.lane === 'spell' ? 'Spell the ' : 'Build the ', h('strong', { class: 'lm-letter' }, item.root), ' snowman', item.lane === 'spell' ? ':' : '.');
       promptEl.append(line, revealHost);
@@ -380,6 +453,11 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
         return;
       }
       if (when !== 'answer') return;
+      if (item.lane === 'pair') {
+        // The chords in turn: the first, then the second (block chords; a right answer rings them out).
+        item.chords!.forEach((k, c) => synth.chord(chordMidis(qualityKeyName(k), k.quality), c * (BLOCK_S + 0.15), BLOCK_S));
+        return;
+      }
       if (item.lane === 'quality') {
         const right = chordMidis(rootNameOf(item), item.quality!);
         const kids = outcome === 'wrong' && input?.entered() ? answerMidis(rootNameOf(item), input.entered()!) : null;
@@ -392,6 +470,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
     feedback: ({ itemId, outcome: o, answer, isNew }) => {
       const item = snowItem(itemId);
       if (item.lane === 'quality') return qualityFeedback(item, o, answer, isNew);
+      if (item.lane === 'pair') return pairFeedback(item, o, answer, isNew);
       if (item.lane === 'hear') return hearFeedback(item, o, answer, isNew);
       const r = item.root;
       const lead =
@@ -415,7 +494,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
   });
 }
 
-const TITLES: Record<SnowLane, string> = { spell: 'Spell it', treble: 'Build: treble', bass: 'Build: bass', quality: 'Chords: spell it', hear: 'Major and minor: hear it' };
+const TITLES: Record<SnowLane, string> = { spell: 'Spell it', treble: 'Build: treble', bass: 'Build: bass', quality: 'Major and minor: spell it', hear: 'Major and minor: hear it', pair: 'Chord pairs' };
 
 /** Two names for the same key (F♯ and G♭)? */
 function sameKey(a: string, b: string): boolean {
@@ -450,6 +529,22 @@ function qualityFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | nu
   }
   return h('div', { class: `hint hint--${o}` }, h('p', { class: 'hint__lead' }, lead), h('p', {}, '🧭 ', MIDDLE_HINTS[quality!]));
 }
+/** Chord pairs: which chord was right, the spelling of the other(s), and the one rule for each quality that was wrong. */
+function pairFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null, isNew: boolean): HTMLElement {
+  const chords = item.chords!;
+  const names = answer === null ? null : splitPairNames(answer);
+  const spelled = chords.map((k) => spaced([qualityKeyName(k), ...upperNames(qualityKeyName(k), k.quality)]));
+  const wrongOnes = chords.filter((k, c) => !names || names[c * 2] !== upperNames(qualityKeyName(k), k.quality)[0] || names[c * 2 + 1] !== upperNames(qualityKeyName(k), k.quality)[1]);
+  const rightOnes = chords.filter((k) => !wrongOnes.includes(k));
+  const intro = isNew ? "Here's a new one! " : o === 'idk' ? 'Thanks for being honest! ' : '';
+  const missed = wrongOnes.map((k) => `${chordWords(k)} is ${spelled[chords.indexOf(k)]}`).join('. ');
+  const lead =
+    o === 'wrong' && rightOnes.length > 0
+      ? `${intro}${rightOnes.map(chordWords).join(' and ')} ${rightOnes.length > 1 ? 'were' : 'was'} right! ${missed}.`
+      : `${intro}${missed}.`;
+  const hints = [...new Set(wrongOnes.map((k) => MIDDLE_HINTS[k.quality]))];
+  return h('div', { class: `hint hint--${o}` }, h('p', { class: 'hint__lead' }, lead), ...hints.map((t) => h('p', {}, '🧭 ', t)));
+}
 /** Hear it: which chords were which, and what to listen for. */
 function hearFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null, isNew: boolean): HTMLElement {
   const qs = patternQualities(item.pattern!);
@@ -469,9 +564,9 @@ function hearFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null,
 
 /** What a map cell says: the root ("D"), "Dm" for minor, or the pattern's number in the hear lane (its chords stay unlisted). */
 const QUALITY_MARK: Record<Quality, string> = { major: '', minor: 'm', dim: '°', aug: '+' };
-const cellMark = (item: SnowItem, n: number): string => (item.pattern ? String(n + 1) : item.quality ? `${prettyName(rootNameOf(item))}${QUALITY_MARK[item.quality]}` : item.root);
+const cellMark = (item: SnowItem, n: number): string => (item.pattern || item.chords ? String(n + 1) : item.quality ? `${prettyName(rootNameOf(item))}${QUALITY_MARK[item.quality]}` : item.root);
 const cellName = (item: SnowItem, n: number): string =>
-  item.pattern ? `Chord set ${n + 1}` : item.quality ? `${prettyName(rootNameOf(item))} ${QUALITY_WORD_FULL[item.quality]}` : `${item.root} snowman`;
+  item.chords ? `Chord pair ${n + 1}: ${chordWords(item.chords[0]!)} and ${chordWords(item.chords[1]!)}` : item.pattern ? `Chord set ${n + 1}` : item.quality ? `${prettyName(rootNameOf(item))} ${QUALITY_WORD_FULL[item.quality]}` : `${item.root} snowman`;
 
 /** The Snowman progress map: a row of roots for each lane. */
 export function renderSnowMap(state: StudentState, now: number, opts: { lanes?: readonly string[] } = {}): HTMLElement {

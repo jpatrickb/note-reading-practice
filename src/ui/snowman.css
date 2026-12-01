@@ -206,3 +206,49 @@
     transition: border-color 0.15s;
   }
 }
+
+/* Chord pairs: both chords visible at once, four slots, the next empty one marked. */
+.snow-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.snow-pairchord {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.snow-pairchord__name {
+  flex: 0 1 8.5em;
+  text-align: right;
+  font-weight: 700;
+}
+.snow-pair .snow-root,
+.snow-pair .snow-slot {
+  min-width: 48px;
+  min-height: 48px;
+  font-size: 1.35rem;
+}
+.snow-pair .snow-slot.is-current {
+  border-style: solid;
+  box-shadow: 0 0 0 3px var(--tip);
+}
+.snow-pair.is-wrong .snow-slot {
+  border-color: var(--silver-2);
+}
+.snow-pane--pair[hidden] {
+  display: none;
+}
+/* The pair prompt names two chords: smaller than a single letter so both chords, the staff and the pad fit without scrolling. */
+.snow-question[data-lane='pair'] .lm-prompt {
+  font-size: clamp(1.15rem, 3vw, 1.5rem);
+  margin: 6px 0;
+}
+.snow-question[data-lane='pair'] .lm-letter {
+  font-size: 1.3em;
+  padding: 2px 10px;
+  min-width: 0;
+  min-height: 0;
+}

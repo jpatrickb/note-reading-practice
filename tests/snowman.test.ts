@@ -52,7 +52,7 @@ describe('items and order', () => {
   it('three lanes of seven, in teaching order C G F A D E B, append-only canonical order', () => {
     expect(TEACHING.join('')).toBe('CGFADEB');
     expect(SNOWMAN.items.map((i) => i.id)).toEqual(CANONICAL_ORDER);
-    expect(CANONICAL_ORDER).toHaveLength(61); // 21 natural + 14 quality + 6 hear (#46) + 20 quality (#122)
+    expect(CANONICAL_ORDER).toHaveLength(53); // 21 natural + 14 quality + 6 hear (#46) + 12 chord pairs (#122)
     expect(CANONICAL_ORDER[0]).toBe('snow:spell:C');
     expect(CANONICAL_ORDER[7]).toBe('snow:treble:C');
     expect(CANONICAL_ORDER[14]).toBe('snow:bass:C');
