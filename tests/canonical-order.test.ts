@@ -123,6 +123,18 @@ const ECHO_GOLDEN = [
   'echo:stepUp:A', 'echo:stepDown:C', 'echo:skipUp:G', 'echo:skipDown:F', 'echo:fifthUp:D', 'echo:fifthDown:A', 'echo:octaveUp:C', 'echo:octaveDown:G',
 ];
 
+const ECHO_LATER_GOLDEN = [
+  'echo:fourthUp:C', 'echo:fourthDown:G', 'echo:sixthUp:F', 'echo:sixthDown:D', 'echo:fourthUp:G', 'echo:fourthDown:F', 'echo:sixthUp:D', 'echo:sixthDown:A',
+  'echo:fourthUp:F', 'echo:fourthDown:D', 'echo:sixthUp:A', 'echo:sixthDown:C', 'echo:fourthUp:D', 'echo:fourthDown:A', 'echo:sixthUp:C', 'echo:sixthDown:G',
+  'echo:fourthUp:A', 'echo:fourthDown:C', 'echo:sixthUp:G', 'echo:sixthDown:F', 'echo:halfUp:C', 'echo:halfDown:D', 'echo:halfUp:D', 'echo:halfDown:G',
+  'echo:halfUp:F', 'echo:halfDown:A', 'echo:halfUp:G', 'echo:halfUp:A', 'echo:stepUp:E', 'echo:stepDown:B', 'echo:skipUp:G3', 'echo:skipDown:D3',
+  'echo:fifthUp:C5', 'echo:fifthDown:E', 'echo:octaveUp:B', 'echo:octaveDown:G3', 'echo:stepUp:B', 'echo:stepDown:G3', 'echo:skipUp:D3', 'echo:skipDown:C5',
+  'echo:fifthUp:E', 'echo:fifthDown:B', 'echo:octaveUp:G3', 'echo:octaveDown:D3', 'echo:stepUp:G3', 'echo:stepDown:D3', 'echo:skipUp:C5', 'echo:skipDown:E',
+  'echo:fifthUp:B', 'echo:fifthDown:G3', 'echo:octaveUp:D3', 'echo:octaveDown:C5', 'echo:stepUp:D3', 'echo:stepDown:C5', 'echo:skipUp:E', 'echo:skipDown:B',
+  'echo:fifthUp:G3', 'echo:fifthDown:D3', 'echo:octaveUp:C5', 'echo:octaveDown:E', 'echo:stepUp:C5', 'echo:stepDown:E', 'echo:skipUp:B', 'echo:skipDown:G3',
+  'echo:fifthUp:D3', 'echo:fifthDown:C5', 'echo:octaveUp:E', 'echo:octaveDown:B',
+];
+
 /** Key Signatures: index 0..41 (per clef: 9 keys, 8 three-note spellings, then the four keys with 5 and 6 accidentals). */
 const KEY_SIGNATURES_GOLDEN = [
   'ks:treble:G', 'ks:treble:F', 'ks:treble:D', 'ks:treble:Bb', 'ks:treble:C', 'ks:treble:A', 'ks:treble:Eb', 'ks:treble:E', 'ks:treble:Ab',
@@ -135,7 +147,10 @@ const KEY_SIGNATURES_GOLDEN = [
 
 describe('canonical item order is pinned', () => {
   it('Echo: every item keeps its index', () => {
-    expect(ECHO.items.map((i) => i.id)).toEqual(ECHO_GOLDEN);
+    const ids = ECHO.items.map((i) => i.id);
+    expect(ids.slice(0, ECHO_GOLDEN.length)).toEqual(ECHO_GOLDEN);
+    // #163, appended: leaps of three and five keys (40..59), black-key half steps (60..67), wider references (68..107)
+    expect(ids.slice(ECHO_GOLDEN.length)).toEqual(ECHO_LATER_GOLDEN);
   });
 
   it('Snowman Chords: every item keeps its index (the 21 natural ones first, major and minor appended)', () => {

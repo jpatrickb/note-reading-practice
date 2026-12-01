@@ -6,7 +6,7 @@
 import type { NoteEvent } from '../audio/sequence';
 import type { Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
-import { BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, missText, playPlan } from '../core/echo';
+import { BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, blackKeysOpen, missText, playPlan, targetName } from '../core/echo';
 import { coreMode } from '../core/modes';
 import { frequency, midi, parseNote } from '../core/music';
 import { clear, h } from './dom';
@@ -37,7 +37,7 @@ interface EchoInput extends AnswerInput<string> {
   given(): string | null;
 }
 
-function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: () => void, targetOf: (id: string) => string): EchoInput {
+function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: () => void, targetOf: (id: string) => string, blackOpen: () => boolean): EchoInput {
   let piano: Piano | null = null;
   let keys: PianoKey[] = [];
   let item: EchoItem | null = null;
@@ -80,8 +80,9 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
 
   function answer(a: string | null) {
     if (!open || synth.muted) return;
-    // A black key is never an answer: say so, with no score, and let the kid tap again.
-    if (a !== null && parseNote(a).acc) {
+    // Until a black-key target is open a black key is not an answer: say so, with no score, and let the kid tap again.
+    // Once one is open, every black key is a real answer on every question (a tip on some would give the answer away).
+    if (a !== null && parseNote(a).acc && !blackOpen()) {
       tip.textContent = BLACK_KEY_TIP;
       synth.note(frequency(parseNote(a)));
       return;
@@ -108,7 +109,7 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       item = it;
       piano?.dispose();
       keys = pianoKeys(ECHO_RANGE.low, ECHO_RANGE.high);
-      piano = createPiano({ low: ECHO_RANGE.low, high: ECHO_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, onPress: (_m, id) => answer(id) });
+      piano = createPiano({ low: ECHO_RANGE.low, high: ECHO_RANGE.high, labels: 'middleC', anchorText: true, scroll: true, bigBlackHit: blackOpen(), onPress: (_m, id) => answer(id) });
       clear(slot);
       slot.append(piano.el);
       // The reference glows for the whole question. The view is centered on it, so where the keyboard is
@@ -177,7 +178,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     screenClass: 'echo',
     cardClass: 'staff-card lm-card',
     promptEl,
-    input: (onAnswer) => (input = echoInput(synth, onAnswer, () => playPair(0), (id) => host.session.mode.engine.answerOf(id))),
+    input: (onAnswer) => (input = echoInput(synth, onAnswer, () => playPair(0), (id) => host.session.mode.engine.answerOf(id), () => blackKeysOpen(host.state))),
     newBadge: '✨ New sound! Know the key? If not, tap ?',
     correctMs: 900,
     mastered: (state) => {
@@ -188,7 +189,8 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
       current = echoItem(id);
       promptEl.dataset.item = id;
       clear(prompt);
-      prompt.append('This is ', h('strong', { class: 'lm-letter' }, current.reference.letter), '. Now listen: where is the next note?');
+      const where = current.reference.octave < 4 ? 'a low ' : current.reference.octave > 4 ? 'a high ' : '';
+      prompt.append(where ? 'This is ' + where : 'This is ', h('strong', { class: 'lm-letter' }, current.reference.letter), '. Now listen: where is the next note?');
       input?.show(current);
     },
     // The pair plays with the question (reference first), and again with the answer after the tapped
@@ -203,7 +205,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = echoItem(itemId);
-      const found = `The second note was ${foundWords(item)}: the ${item.target.letter} key.`;
+      const found = `The second note was ${foundWords(item)}: the ${targetName(item)} key.`;
       const lead = outcome === 'wrong' ? `${isNew ? "Here's a new one! " : ''}${missText(item, answer!)}` : `${isNew ? "Here's a new one! " : 'Thanks for being honest! '}${found}`;
       return h(
         'div',
@@ -224,6 +226,12 @@ const RUNG_TITLES: Record<EchoRung, string> = {
   fifthDown: 'A leap down',
   octaveUp: 'An octave up',
   octaveDown: 'An octave down',
+  fourthUp: 'A short leap up',
+  fourthDown: 'A short leap down',
+  sixthUp: 'A long leap up',
+  sixthDown: 'A long leap down',
+  halfUp: 'A half step up',
+  halfDown: 'A half step down',
 };
 
 /** The Echo progress map: a row of five squares per rung, one for each reference note. */
@@ -259,7 +267,7 @@ export function renderEchoMap(state: StudentState, now: number): HTMLElement {
                   title: text,
                   style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
                 },
-                lvl === 'locked' ? '' : item.reference.letter,
+                lvl === 'locked' ? '' : `${item.reference.letter}${item.reference.octave === 4 ? '' : item.reference.octave}`,
               );
             }),
         ),

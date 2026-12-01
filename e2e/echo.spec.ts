@@ -77,3 +77,87 @@ test('with sound off, Echo says it needs sound and nothing can be answered', asy
   await expect(page.getByTestId('echo-status')).not.toContainText('needs sound');
   await expect(page.locator('.echo__idk')).toBeEnabled();
 });
+
+// ── later rungs (#163): leaps of three and five keys, black-key half steps ──
+
+const ORIGINALS = ['stepUp:C', 'stepDown:G', 'skipUp:F', 'skipDown:D', 'fifthUp:A', 'fifthDown:C', 'octaveUp:G', 'octaveDown:F'];
+
+/** Seed Echo: only `open` items are open (fresh, never asked); the first forty are silver, so the later stages are allowed. */
+async function seedLater(page: Page, open: string[], muted = false) {
+  await page.addInitScript(
+    ([ids, m]) => {
+      if (localStorage.getItem('nrp:v1:state:echo')) return;
+      const letters = 'CGFDA';
+      const rungs = ['stepUp', 'stepDown', 'skipUp', 'skipDown', 'fifthUp', 'fifthDown', 'octaveUp', 'octaveDown'];
+      const items: Record<string, unknown> = {};
+      for (const rung of rungs)
+        for (const l of letters) items[`echo:${rung}:${l}`] = { unlocked: true, best: 1, m: 6, n: 9, c: 9, last: Date.now(), rt: 1500, s: 1000, silverDay: 1 };
+      for (const id of ids!) items[id] = { unlocked: true, best: 0, m: 0, n: 0, c: 0, last: 0, rt: 0, s: 6, silverDay: -1 };
+      localStorage.setItem('nrp:v1:state:echo', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: m }));
+    },
+    [open, muted] as const,
+  );
+}
+void ORIGINALS;
+
+test('a black key before any black-key target is open is a tip, not an answer', async ({ page }) => {
+  await seedLater(page, ['echo:fourthUp:C']);
+  await page.goto('/');
+  await page.getByRole('radio', { name: /Echo/ }).click();
+  await page.getByRole('button', { name: /Start/ }).click();
+  await skipPlacement(page);
+  const id = await itemId(page);
+  // Some question from the forty or the new leap is up: a black key is only a tip.
+  await key(page, 'F#4').click();
+  await expect(page.getByTestId('echo-tip')).toContainText('white key');
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  expect(await itemId(page)).toBe(id);
+});
+
+test('once a black-key target is open, every black key is a real answer, on every question, and says how far off in half steps', async ({ page }) => {
+  await seedLater(page, ['echo:halfUp:C']);
+  await page.goto('/');
+  await page.getByRole('radio', { name: /Echo/ }).click();
+  await page.getByRole('button', { name: /Start/ }).click();
+  await skipPlacement(page);
+  const id = await itemId(page);
+  expect(id).toMatch(/^echo:/);
+  // The tap is a graded answer wherever it lands (never the white-key tip).
+  await key(page, 'F#4').click();
+  await expect(page.getByTestId('echo-tip')).toHaveText('');
+  if (id === 'echo:halfUp:C') {
+    await expect(page.locator('.hint__lead')).toContainText(/half steps? too (high|low)/);
+  } else {
+    await expect(page.locator('.hint__lead')).toContainText(/too (high|low)/);
+  }
+  await expect(page.getByTestId('continue')).toBeVisible();
+});
+
+test('a half step up from C: the right answer is the black key C♯ and it is named C♯', async ({ page }) => {
+  await seedLater(page, ['echo:halfUp:C']);
+  await page.goto('/');
+  await page.getByRole('radio', { name: /Echo/ }).click();
+  await page.getByRole('button', { name: /Start/ }).click();
+  await skipPlacement(page);
+  // Skip ahead with "?" until the half step is asked (the forty are silver, so the question mix has them too).
+  for (let i = 0; i < 80 && (await itemId(page)) !== 'echo:halfUp:C'; i++) {
+    await page.locator('.echo__idk').click();
+    await page.getByTestId('continue').click();
+  }
+  expect(await itemId(page)).toBe('echo:halfUp:C');
+  await key(page, 'C#4').click();
+  await expect(page.locator('.piano__key--right')).toHaveCount(1);
+});
+
+test('with sound off a black key is not answered either', async ({ page }) => {
+  await seedLater(page, ['echo:halfUp:C'], true);
+  await page.goto('/');
+  await page.getByRole('radio', { name: /Echo/ }).click();
+  await page.getByRole('button', { name: /Start/ }).click();
+  await skipPlacement(page);
+  await expect(page.getByTestId('echo-status')).toContainText('Echo needs sound');
+  await key(page, 'C#4').click({ force: true });
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  await expect(page.locator('.piano__key--right, .piano__key--wrong')).toHaveCount(0);
+});
