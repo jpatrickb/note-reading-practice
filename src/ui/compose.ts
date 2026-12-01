@@ -36,7 +36,7 @@ import {
 } from '../core/compose';
 import { type Clef, type Note, frequency, noteAtPosition, noteId, parseNote, spokenName, staffPosition } from '../core/music';
 import type { NoteValue } from '../core/staffLayout';
-import { shapeOf } from '../render/tuneStaff';
+import { shapeOf } from '../core/tuneStaff';
 import { type Tune, autoChords, isRest, tuneEvents } from '../core/tune';
 import { type MountedStaffSequence, mountStaffSequence } from '../render/staffSequence';
 import { type StaffInput, createStaffInput } from '../render/staffInput';

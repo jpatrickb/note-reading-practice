@@ -7,7 +7,7 @@
 import '../src/styles.css';
 import { parseTune } from '../src/core/tune';
 import { mountStaffSequence } from '../src/render/staffSequence';
-import { tuneStaff } from '../src/render/tuneStaff';
+import { tuneStaff } from '../src/core/tuneStaff';
 import { bootTheme } from '../src/ui/theme';
 import { ENGRAVING_CASES } from './engraving-cases';
 

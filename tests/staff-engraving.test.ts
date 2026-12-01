@@ -8,7 +8,7 @@ import { beamGroups, groupStemDirection } from '../src/core/staffLayout';
 import { parseTune } from '../src/core/tune';
 import { GLYPHS } from '../src/render/glyphs';
 import { type StaffEvent, mountStaffSequence, renderStaffSequence } from '../src/render/staffSequence';
-import { shapeOf, tuneStaff } from '../src/render/tuneStaff';
+import { shapeOf, tuneStaff } from '../src/core/tuneStaff';
 
 const N = (...ids: string[]) => ids.map(parseNote);
 const Y = (pos: number) => 130 - 9 * pos;

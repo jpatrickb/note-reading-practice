@@ -72,8 +72,8 @@ export function groupStemDirection(positions: readonly number[]): StemDir {
   return far > 0 ? 'down' : far < 0 ? 'up' : 'down';
 }
 
-/** The beat unit notes are beamed within: one beat, or a dotted quarter in 6/8, 9/8 and 12/8. */
-export const beamUnit = (meter: readonly [number, number]) => (meter[1] === 8 && meter[0] > 3 && meter[0] % 3 === 0 ? 1.5 : 1);
+/** The beat unit notes are beamed within: one beat, or a dotted quarter in 3/8, 6/8, 9/8 and 12/8. */
+export const beamUnit = (meter: readonly [number, number]) => (meter[1] === 8 && meter[0] % 3 === 0 ? 1.5 : 1);
 
 export interface BeamItem {
   value: NoteValue;
@@ -266,6 +266,8 @@ export interface SequenceLayout {
 /** How much longer a note lasts relative to a quarter, for proportional spacing. */
 const NOMINAL: Record<NoteValue, number> = { sixteenth: 0.5, eighth: 0.7, quarter: 1, half: 1.4, whole: 1.8 };
 const NOMINAL_DOTTED: Record<NoteValue, number> = { sixteenth: 0.62, eighth: 0.85, quarter: 1.2, half: 1.65, whole: 2 };
+/** Spacing weight of a note value (a quarter = 1), for callers that size a staff before drawing it. */
+export const nominalSpacing = (v: NoteValue, dotted = false) => (dotted ? NOMINAL_DOTTED : NOMINAL)[v];
 /** Eighths and sixteenths sit closer than the usual minimum clear space. */
 const padFor = (v: NoteValue, minPad: number) => (v === 'sixteenth' ? minPad * 0.3 : v === 'eighth' ? minPad * 0.5 : minPad);
 /** The space a rest's dot goes in (above the middle line). */

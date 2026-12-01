@@ -27,7 +27,9 @@ import {
   setNameItSource,
 } from '../core/melodyBoss';
 import { type PlayState, answerOf, giveUp, isOver, missedNotes, startPlay, tap } from '../core/melodyPlay';
-import { barBeats, isRest, noteStarts, tuneEvents } from '../core/tune';
+import { tuneEvents } from '../core/tune';
+import { nominalSpacing } from '../core/staffLayout';
+import { tuneStaff } from '../core/tuneStaff';
 
 import { type MountedStaffSequence, type NoteState, mountStaffSequence } from '../render/staffSequence';
 import { clear, h } from './dom';
@@ -44,8 +46,6 @@ import './melodyBoss.css';
 /** The tip when a black key is tapped on a naturals-only phrase: no score, tap again (like Note Catcher). */
 export const BLACK_KEY_TIP = 'That one is a black key. This tune uses white keys. Try again!';
 
-const valueOf = (beats: number): 'whole' | 'half' | 'quarter' => (beats >= 4 ? 'whole' : beats >= 2 ? 'half' : 'quarter');
-
 /** The card's inner width in px: measured when laid out, else estimated from the window (the card is at most 928 wide, 12px padding). */
 const cardWidth = (el: HTMLElement) => el.clientWidth || Math.max(240, Math.min(928, (typeof window === 'undefined' ? 928 : window.innerWidth) - 32) - 24);
 /** Smallest gap between two neighbouring notes, in px, before the staff scrolls instead of shrinking. */
@@ -59,21 +59,14 @@ const TARGET_SCALE = 1.3;
  * phrase from shrinking below `MIN_NOTE_GAP` between notes: it scrolls instead (the cursor follows).
  */
 export function staffOf(item: MelodyItem, width = 928) {
-  const { phrase } = item;
-  const notes = phrase.notes.filter((n) => !isRest(n));
-  const starts = noteStarts(phrase).filter((_, i) => !isRest(phrase.notes[i]!));
-  const bar = barBeats(phrase.meter);
-  const bars: number[] = [];
-  notes.forEach((n, i) => {
-    const end = starts[i]! + n.beats;
-    if (i < notes.length - 1 && Math.abs(end / bar - Math.round(end / bar)) < 1e-9) bars.push(i);
-  });
-  const nominal = notes.reduce((a, n) => a + 44 * { quarter: 1, half: 1.4, whole: 1.8 }[valueOf(n.beats)], 0);
+  const { events, options, taps, tapOf } = tuneStaff(item.phrase);
+  const { bars, beats, dotted } = options;
+  const nominal = beats.reduce((a, v, i) => a + 44 * nominalSpacing(v, dotted[i]), 0);
   const fixed = 112 + bars.length * 16; // clef, margins and bar lines in viewBox units
   const spacing = Math.min(3, Math.max(1, (width / TARGET_SCALE - fixed) / Math.max(1, nominal)));
   // Quarter gap in viewBox units is 44 * spacing; the whole drawing is about fixed + nominal * spacing wide.
   const minWidth = Math.round(((fixed + nominal * spacing) * MIN_NOTE_GAP) / (44 * spacing));
-  return { events: notes.map((n) => parseNote(n.pitch)), beats: notes.map((n) => valueOf(n.beats)), bars, spacing, minWidth };
+  return { events, beats, options, taps, tapOf, bars, spacing, minWidth };
 }
 
 /** The kid's tapped note fades over this, then a pause, before the playback starts. */
@@ -198,7 +191,7 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
   const staffEl = h('div', { class: 'mb-staff' });
   const replayBtn = h('button', { class: 'mb-replay', 'data-testid': 'mb-replay', hidden: true, onClick: () => replay() }, '▶ Play it again');
   const promptEl = h('div', { class: 'mb-question', 'data-testid': 'mb-question' }, staffEl, h('div', { class: 'mb-actions' }, replayBtn));
-  let cur: { item: MelodyItem; mount: MountedStaffSequence; states: NoteState[]; labels: (string | undefined)[]; eventToNote: number[] } | null = null;
+  let cur: { item: MelodyItem; mount: MountedStaffSequence; states: NoteState[]; labels: (string | undefined)[]; eventToNote: number[]; taps: number[]; tapOf: number[] } | null = null;
   let outcome: 'correct' | 'wrong' | 'idk' | null = null;
   let handle: { stop(): void } | null = null;
   let lastMs = 0;
@@ -247,12 +240,17 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
 
   const draw = (st: PlayState) => {
     if (!cur) return;
-    cur.states = cur.item.pitches.map((_, i) => {
-      const r = st.results[i];
+    // One state per staff event: a rest stays plain, a note tied into takes the colour of the note that sounds it.
+    const stateOf = (k: number): NoteState => {
+      const r = st.results[k];
       return r === undefined ? 'idle' : r.mark === 'right' ? 'right' : r.mark === 'wrong' ? 'wrong' : 'reveal';
+    };
+    cur.states = cur.tapOf.map((k) => (k < 0 ? 'idle' : stateOf(k)));
+    cur.labels = cur.tapOf.map((k, i) => {
+      const r = k >= 0 && cur!.taps[k] === i ? st.results[k] : undefined;
+      return r && r.mark !== 'right' ? displayName(parseNote(cur!.item.pitches[k]!)) : undefined;
     });
-    cur.labels = cur.item.pitches.map((p, i) => (st.results[i] && st.results[i]!.mark !== 'right' ? displayName(parseNote(p)) : undefined));
-    cur.mount.update({ states: cur.states, labels: cur.labels, cursor: isOver(st) ? undefined : st.cursor });
+    cur.mount.update({ states: cur.states, labels: cur.labels, cursor: isOver(st) ? undefined : cur.taps[st.cursor] });
   };
 
   const input: MelodyInput = melodyInput(synth, {
@@ -292,15 +290,18 @@ export function melodyBossPlay(host: PlayHost<string>, synth: Synth, profile: Pr
       stop(); // the previous tune's playback must not run over the new phrase
       const item = melodyItem(id);
       promptEl.dataset.item = id;
-      const { events, beats, bars, spacing, minWidth } = staffOf(item, cardWidth(staffEl));
-      const mount = mountStaffSequence(events, item.clef, { beats, bars, spacing, maxWidth: 900, cursor: 0 }, 'The tune to play, scrolls sideways');
+      const { events, options, taps, tapOf, spacing, minWidth } = staffOf(item, cardWidth(staffEl));
+      const mount = mountStaffSequence(events, item.clef, { ...options, spacing, maxWidth: 900, cursor: taps[0] }, 'The tune to play, scrolls sideways');
       staffEl.style.setProperty('--mb-min-w', `${minWidth}px`);
       clear(staffEl);
       staffEl.append(mount.el);
       const { noteIndex } = tuneEvents(item.phrase);
+      // Playback event -> the staff event (tune note) it starts, for the cursor.
       const eventToNote: number[] = [];
-      noteIndex.filter((e) => e >= 0).forEach((e, n) => (eventToNote[e] = n));
-      cur = { item, mount, states: [], labels: [], eventToNote };
+      noteIndex.forEach((e, note) => {
+        if (e >= 0 && eventToNote[e] === undefined) eventToNote[e] = note;
+      });
+      cur = { item, mount, states: [], labels: [], eventToNote, taps, tapOf };
       outcome = null;
       replayBtn.hidden = true;
       input.begin(item);

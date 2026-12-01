@@ -10,7 +10,7 @@ import { ENGRAVING_CASES } from '../dev/engraving-cases';
 import { parseTune } from '../src/core/tune';
 import { GLYPHS } from '../src/render/glyphs';
 import { renderStaffSequence } from '../src/render/staffSequence';
-import { tuneStaff } from '../src/render/tuneStaff';
+import { tuneStaff } from '../src/core/tuneStaff';
 
 interface Rect {
   x1: number;

@@ -81,7 +81,7 @@ const staffScale = () => (typeof window !== 'undefined' && window.innerWidth <= 
 export function renderSongScreen(o: SongScreenOptions): SongScreen {
   const { song, synth } = o;
   const data = songStaff(song);
-  const staff = mountStaffSequence(data.notes, song.clef, { beats: data.beats, bars: data.bars, minScale: staffScale() }, `${song.title}, scrolls sideways`);
+  const staff = mountStaffSequence(data.events, song.clef, { ...data.options, minScale: staffScale() }, `${song.title}, scrolls sideways`);
   let tempo: (typeof TEMPOS)[number] = TEMPOS[2];
   let accompaniment = true;
   let handle: SequenceHandle | null = null;
