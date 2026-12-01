@@ -47,6 +47,7 @@ type Handler = (event: FakeEvent) => void;
 interface FakeEvent {
   request?: Request;
   data?: unknown;
+  source?: { postMessage(m: unknown): void };
   done?: Promise<unknown>;
   response?: Promise<Response>;
   waitUntil(p: Promise<unknown>): void;
@@ -141,6 +142,15 @@ describe('service worker', () => {
     expect(requests.every((r) => r.cache === 'reload')).toBe(true);
     expect([...w.caches.stores.get('nrp-precache-v1')!.keys()]).toHaveLength(5);
     expect(w.self.skipWaiting).not.toHaveBeenCalled(); // waits for the page to ask
+  });
+
+  it('tells a page its version when asked, and ignores other messages', () => {
+    const postMessage = vi.fn();
+    w.fire('message', { data: 'version', source: { postMessage } } as never);
+    expect(postMessage).toHaveBeenCalledWith({ nrpVersion: 'v1' });
+    w.fire('message', { data: 'something else', source: { postMessage } } as never);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(() => w.fire('message', { data: 'version' })).not.toThrow();
   });
 
   it('fails the install (keeping the old version) if any file is missing', async () => {

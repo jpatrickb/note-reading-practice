@@ -24,6 +24,15 @@ function commitTime(): number {
   return Date.now();
 }
 
+/** Short git hash of this build (shown on the Save / load screen; same as the sound check page's). */
+function buildCommit(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'unknown';
+  } catch {
+    return process.env.GITHUB_SHA?.slice(0, 7) ?? 'unknown';
+  }
+}
+
 /** All files under `dir`, as paths relative to it. */
 function walk(dir: string, root = dir): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -67,7 +76,7 @@ function themeBoot(): Plugin {
 export default defineConfig({
   base: './',
   // The commit date (else build time): sync trusts a server date only from 30 days before it to 5 years after.
-  define: { __BUILD_TIME__: JSON.stringify(commitTime()) },
+  define: { __BUILD_TIME__: JSON.stringify(commitTime()), __BUILD_COMMIT__: JSON.stringify(buildCommit()) },
   plugins: [themeBoot(), serviceWorker()],
   // Built files live in app-assets/, not Vite's default assets/ (#174): once, so no old name that an edge may have
   // cached wrongly during an earlier deploy is ever reused. Keep this name in _headers, precache.ts and the sound-check build.

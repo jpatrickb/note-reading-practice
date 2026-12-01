@@ -727,3 +727,11 @@ h3 {
     transition: none !important;
   }
 }
+
+/* The build line at the bottom of Save / load: small and quiet. */
+.build-stamp {
+  font-size: 12px;
+  text-align: center;
+  margin: 4px 0 0;
+  user-select: all;
+}

@@ -44,7 +44,7 @@ import { newlyUnlocked, SONGS, type Song, songUnlocked } from '../core/songs';
 import { type SongScreen, renderSongLibrary, renderSongScreen } from './songs';
 import { renderThemePicker } from './themePicker';
 import { applyTheme } from './theme';
-import { durabilityCard, homeBanners } from './pwa';
+import { buildStamp, durabilityCard, homeBanners } from './pwa';
 import { getTheme } from '../core/themes';
 import { clearFx, summaryShower } from './world/fx';
 import { type IconName, icon, medal } from './world/icons';
@@ -1030,6 +1030,7 @@ export class App {
           'Load…',
         ),
       ),
+      buildStamp(),
     );
   }
 
