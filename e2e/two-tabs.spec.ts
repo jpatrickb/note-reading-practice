@@ -560,12 +560,20 @@ test.describe('two tabs, one browser', () => {
 // Two tabs with sync on, end to end (the service is mocked, never the real one).
 test.describe('two tabs with sync on', () => {
   const CODE = 'plum-tiger-river-kite-42';
-  async function mock(context: BrowserContext, api: { record: { progress: string; version: number } | null; puts: number; hold: Promise<void> | null }) {
+  type Api = {
+    record: { progress: string; version: number } | null;
+    puts: number;
+    hold: Promise<void> | null;
+    /** The windows whose GET reached the service, in order (a GET waiting on `hold` is counted when it arrives). */
+    gets?: Page[];
+  };
+  async function mock(context: BrowserContext, api: Api) {
     await context.route('**/api/health', (r) => r.fulfill({ status: 200, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: '{"ok":true,"pepper":true}' }));
     await context.route('**/api/sync', async (route) => {
       const req = route.request();
       const json = (status: number, body: unknown) => route.fulfill({ status, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: JSON.stringify(body) });
       if (req.method() === 'GET') {
+        api.gets?.push(req.frame().page()!);
         await api.hold;
         return api.record ? json(200, { ...api.record, updatedAt: Date.now() }) : json(404, { error: 'not_found' });
       }
@@ -622,19 +630,43 @@ test.describe('two tabs with sync on', () => {
     expect(sumN(await read(b, LM))).toBe(sumN(await read(a, LM)));
   });
 
-  test('progress replaced while a round is on the wire is never sent', async ({ context }) => {
+  // Both windows' launch rounds are held at the service on purpose (no timing luck): each has read the old progress and waits.
+  // Then one window replaces the progress and the rounds are let go. Nothing may be sent, and each round must end by itself
+  // (a fresh round follows: a second GET from the window).
+  async function heldRounds(context: BrowserContext, closeA: boolean) {
     const low = lowerLetters();
     const lowProgress = encodeProfile({ letters: low }, Date.now());
-    const api = { record: { progress: lowProgress, version: 100 } as { progress: string; version: number } | null, puts: 0, hold: null as Promise<void> | null };
-    const { a, b } = await syncTabs(context, api, { letters: played.letters! }, true); // A misses the storage event: only the round's own check can stop it
+    const gets: Page[] = [];
+    const api: Api = { record: { progress: lowProgress, version: 100 }, puts: 0, hold: null, gets };
     let release!: () => void;
     api.hold = new Promise<void>((r) => (release = r));
-    await a.getByRole('button', { name: /Save/ }).first().click();
-    await a.getByTestId('sync-now').click(); // A's round starts and waits on the service
-    await importCode(b, lowCode()); // meanwhile B replaces the progress on purpose
+    const { a, b } = await syncTabs(context, api, { letters: played.letters! }, true); // A misses the storage event: only the round's own check can stop it
+    await expect.poll(() => [a, b].every((p) => gets.includes(p)), { timeout: 15_000 }).toBe(true); // the launch round of each window is waiting at the GET
+    if (closeA) await a.close();
+    return { a, b, api, gets, low, lowProgress, release: () => release() };
+  }
+
+  test('progress replaced in another window while a round is on the wire is never sent', async ({ context }) => {
+    const { a, b, api, gets, low, release } = await heldRounds(context, false);
+    await importCode(b, lowCode()); // B replaces the progress on purpose while A's round (and B's own) wait
+    api.hold = null;
     release();
-    await a.waitForTimeout(2500);
-    expect(api.puts).toBe(0); // A's old, higher progress was not sent
+    // B's old round ends and a fresh one follows (1.5 s later): by then A's released round has long had the chance to send. (A
+    // is stale and deaf, so it starts no fresh round before it takes up the storage.)
+    await expect.poll(() => gets.filter((p) => p === b).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    await a.waitForTimeout(500);
+    expect(api.puts).toBe(0); // neither window's old, higher progress was sent
+    expect(medals(await read(b, LM))).toBe(medals(low));
+  });
+
+  test('progress replaced in the same window while its own round is on the wire is never sent (#175)', async ({ context }) => {
+    const { b, api, gets, low, release } = await heldRounds(context, true);
+    await importCode(b, lowCode()); // the window that is waiting loads a lower progress code
+    api.hold = null;
+    release();
+    await expect.poll(() => gets.filter((p) => p === b).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2); // B's old round ended and a fresh one followed
+    await b.waitForTimeout(500);
+    expect(api.puts).toBe(0);
     expect(medals(await read(b, LM))).toBe(medals(low));
   });
 });

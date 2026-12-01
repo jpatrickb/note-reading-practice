@@ -239,4 +239,37 @@ describe('progress replaced in the same window while a sync round waits (#175)',
     expect(win.t.count).toBe(1); // a fresh round is scheduled
     expect(loadSync(store)?.lastSyncedAt).toBeUndefined();
   });
+  it('a record that is ahead is not merged into progress that was replaced meanwhile', async () => {
+    const store = new Mem();
+    store.setItem(stateKey(NAME.engine), JSON.stringify(nameWith(2)));
+    const win = openWindow(store);
+    saveSync(store, { code: CODE });
+    win.server.records.set(CODE, { progress: encodeProfile(profileOf(4), T0), version: 100, updatedAt: T0 });
+    win.hold('get');
+    win.manager.request('manual');
+    await tick();
+    replacers['load a code (import)']!(win, store, profileOf(1));
+    win.w.release();
+    await tick();
+    // The first round held 2 silver and would have applied 4 over the replacement; it applied nothing and sent nothing.
+    expect(win.w.puts).toEqual([]);
+    expect(silver(win.w.profile)).toBe(1);
+    expect(silverOfCode(encodeProfile(win.ps.load(), T0))).toBe(1);
+  });
+
+  it('a first write (no record yet) that was on the wire during a replacement ends deferred, not synced', async () => {
+    const store = new Mem();
+    store.setItem(stateKey(NAME.engine), JSON.stringify(nameWith(4)));
+    const win = openWindow(store);
+    saveSync(store, { code: CODE });
+    win.hold('put');
+    win.manager.request('manual');
+    await tick();
+    expect(win.w.puts.map(silverOfCode)).toEqual([4]);
+    replacers['load a code (import)']!(win, store, profileOf(1));
+    win.w.release();
+    await tick();
+    expect(win.manager.status.state).toBe('waiting');
+    expect(win.t.count).toBe(1);
+  });
 });
