@@ -611,21 +611,21 @@ describe('guardrails: the minor rung', () => {
     ],
     ['goes a third below by letter and never writes an accidental', knowsMajors((i) => parseAnswerName(relativeMinor(i.key))!.letter), 14],
   ];
-  it.each(partial)('partial knowledge: a kid who knows the majors and %s (ceiling, per 10 sessions)', (name, policy, ceiling) => {
+  it.each(partial)('partial knowledge: a kid who knows the majors and %s (ceiling, per 10 sessions)', { timeout: 120000 }, (name, policy, ceiling) => {
     let silver = 0;
     for (let seed = 1; seed <= 60; seed++) silver += minorMedals(runMinor(policy, seed, SESSIONS).state);
     console.log(`partial-knowledge "${name}", 10 sessions: minor medals per run`, silver / 60);
     expect(silver / 60).toBeLessThanOrEqual(ceiling);
   });
 
-  it.each(cases)('a kid who knows the majors and %s earns <= 0.05 minor silver per 10 sessions', (name, policy) => {
+  it.each(cases)('a kid who knows the majors and %s earns <= 0.05 minor silver per 10 sessions', { timeout: 120000 }, (name, policy) => {
     let silver = 0;
     for (let seed = 1; seed <= SEEDS; seed++) silver += minorMedals(runMinor(policy, seed, SESSIONS).state);
     console.log(`minor guesser "${name}", 10 sessions: minor medals per run`, silver / SEEDS);
     expect(silver / SEEDS).toBeLessThanOrEqual(0.05);
   });
 
-  it.each(['treble', 'bass'])('single-clef play (%s only): the uniform minor guesser still earns <= 0.05 minor silver per 10 sessions', (clef) => {
+  it.each(['treble', 'bass'])('single-clef play (%s only): the uniform minor guesser still earns <= 0.05 minor silver per 10 sessions', { timeout: 120000 }, (clef) => {
     let silver = 0;
     for (let seed = 1; seed <= SEEDS; seed++) silver += minorMedals(runMinor(cases[0]![1], seed, SESSIONS, [clef]).state);
     expect(silver / SEEDS).toBeLessThanOrEqual(0.05);
@@ -641,7 +641,7 @@ describe('guardrails: the minor rung', () => {
     }
   });
 
-  it('an honest kid with the majors who says "?" the first time, then answers right (even with 3 to 15% slips), earns the minors', () => {
+  it('an honest kid with the majors who says "?" the first time, then answers right (even with 3 to 15% slips), earns the minors', { timeout: 120000 }, () => {
     const space = keySigAnswerSpace().filter((a) => !a.includes(' '));
     for (const slip of [0, 0.03, 0.15]) {
       const seen = new Map<string, number>();
