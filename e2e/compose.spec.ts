@@ -122,9 +122,8 @@ test('eighth notes: pick Eighth, notes beam in pairs and the bar still fills', a
   // Two pairs joined by beams inside the song staff; no flags.
   await expect(page.locator('[data-testid="compose-song"] polygon.staff-seq__beam')).not.toHaveCount(0);
   await expect(page.locator('[data-testid="compose-song"] .staff-seq__flag')).toHaveCount(0);
-  // Two beats of eighths, then two half notes: the second crosses the bar line and is tied.
-  await page.getByTestId('compose-length').getByText('Half').click();
-  await tapNote(page, 'G4');
+  // Two beats of eighths, then a whole note: it crosses the bar line, so it is drawn as two tied halves.
+  await page.getByTestId('compose-length').getByText('Whole').click();
   await tapNote(page, 'G4');
   await expect(page.locator('[data-testid="compose-song"] path.staff-seq__tie')).toHaveCount(1);
   // The length buttons and the page fit without sideways scroll.
