@@ -3,7 +3,7 @@
 // page about 150 ms after sw.js was fetched (seen on iPad WebKit). Fakes only; the browser parts are in
 // e2e/pwa.spec.ts.
 import { describe, expect, it, vi } from 'vitest';
-import { mayApplyUpdate, watchRegistration } from '../src/pwa/client';
+import { markApplied, mayApplyUpdate, mayAutoApply, watchRegistration } from '../src/pwa/client';
 
 type State = 'parsed' | 'installing' | 'installed' | 'activating' | 'activated' | 'redundant';
 
@@ -38,6 +38,11 @@ class FakeReg {
     this.installing = null;
     if (this.active) this.waiting = w;
     w.set('installed');
+  }
+  /** Install failed: the browser clears `installing`, and the worker becomes redundant. */
+  fail(w: FakeWorker) {
+    this.installing = null;
+    w.set('redundant');
   }
   /** Activation: it becomes the active worker. */
   activate(w: FakeWorker) {
@@ -223,17 +228,55 @@ describe('real updates still arrive', () => {
 });
 
 describe('a failed install', () => {
-  it('is reported once, for an update and for a first install, and offers nothing', () => {
-    for (const hadActive of [true, false]) {
-      const t = setup(hadActive);
-      if (hadActive) t.reg.active = new FakeWorker();
-      t.watch();
-      const w = new FakeWorker();
-      t.reg.find(w);
-      w.set('redundant');
-      expect(t.failed).toHaveBeenCalledTimes(1);
-      expect(t.found).not.toHaveBeenCalled();
-    }
+  it('is reported for an update that fails, and offers nothing', () => {
+    const t = setup(true);
+    t.reg.active = new FakeWorker();
+    t.watch();
+    const w = new FakeWorker();
+    t.reg.find(w);
+    t.reg.fail(w);
+    expect(t.failed).toHaveBeenCalledTimes(1);
+    expect(t.found).not.toHaveBeenCalled();
+  });
+
+  it('is not reported when the very first install fails (there is no update to miss)', () => {
+    const t = setup(false);
+    t.watch();
+    const w = new FakeWorker();
+    t.reg.find(w);
+    t.reg.fail(w);
+    expect(t.failed).not.toHaveBeenCalled();
+  });
+
+  it('is not reported for a worker replaced by a newer one before it installed', () => {
+    const t = setup(true);
+    t.reg.active = new FakeWorker();
+    t.watch();
+    const v2 = new FakeWorker();
+    const v3 = new FakeWorker();
+    t.reg.find(v2);
+    t.reg.find(v3); // installing is now v3
+    v2.set('redundant');
+    expect(t.failed).not.toHaveBeenCalled();
+    t.reg.finishInstall(v3);
+    expect(t.found).toHaveBeenCalledWith(v3);
+  });
+
+  it('is cleared when a later install succeeds', () => {
+    const failed = vi.fn();
+    const ok = vi.fn();
+    const reg = new FakeReg();
+    reg.active = new FakeWorker();
+    watchRegistration(reg as never, { controller: reg.active } as never, true, vi.fn(), failed, ok);
+    const v2 = new FakeWorker();
+    reg.find(v2);
+    reg.fail(v2);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(ok).not.toHaveBeenCalled();
+    const v3 = new FakeWorker();
+    reg.find(v3);
+    reg.finishInstall(v3);
+    expect(ok).toHaveBeenCalledTimes(1);
   });
 
   it('is not reported for a worker that installed and was later replaced', () => {
@@ -245,6 +288,70 @@ describe('a failed install', () => {
     t.reg.finishInstall(w);
     w.set('redundant');
     expect(t.failed).not.toHaveBeenCalled();
+  });
+});
+
+describe('the automatic apply never loops (mayAutoApply / markApplied)', () => {
+  const memory = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  };
+  const blocked = {
+    getItem: () => {
+      throw new Error('blocked');
+    },
+    setItem: () => {
+      throw new Error('blocked');
+    },
+  };
+
+  it('allows one automatic apply per tab session, and only at home before a tap', () => {
+    const st = memory();
+    expect(mayAutoApply(st, false)).toBe(false); // mid-session or after a tap: banner
+    expect(mayAutoApply(st, true)).toBe(true);
+    markApplied(st);
+    expect(mayAutoApply(st, true)).toBe(false);
+  });
+
+  it('blocked or missing storage: never automatic (the banner is offered), and marking does not throw', () => {
+    expect(mayAutoApply(blocked, true)).toBe(false);
+    expect(mayAutoApply(null, true)).toBe(false);
+    expect(() => markApplied(blocked)).not.toThrow();
+    expect(() => markApplied(null)).not.toThrow();
+  });
+
+  /** An untouched home page, a waiting worker that ignores skip-waiting, a reload after every apply. Returns loads. */
+  function simulate(storage: ReturnType<typeof memory> | typeof blocked | null, tapEveryLoad = false) {
+    let loads = 0;
+    let reload = true;
+    while (reload && loads < 50) {
+      loads++;
+      reload = false;
+      // each load finds the same waiting worker again
+      if (tapEveryLoad) {
+        markApplied(storage); // a child's tap: applyUpdate marks, then reloads
+        reload = loads < 3; // the child taps on the first two loads only
+      } else if (mayAutoApply(storage, true)) {
+        markApplied(storage); // applyUpdate() runs: skip-waiting is ignored, the 3 s fallback reloads
+        reload = true;
+      }
+    }
+    return loads;
+  }
+
+  it('a waiting worker that never takes over reloads an untouched page at most once', () => {
+    expect(simulate(memory())).toBe(2);
+  });
+
+  it('with storage blocked it does not reload by itself at all', () => {
+    expect(simulate(blocked)).toBe(1);
+    expect(simulate(null)).toBe(1);
+  });
+
+  it('a child tapping the banner each time reloads once per tap, and the next load never reloads by itself', () => {
+    const st = memory();
+    expect(simulate(st, true)).toBe(3);
+    expect(mayAutoApply(st, true)).toBe(false);
   });
 });
 

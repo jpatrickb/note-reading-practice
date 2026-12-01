@@ -55,6 +55,7 @@ export const pwa = {
     // Hard guard (#173): only a really waiting worker, different from the one in control, may reload the page.
     if (!w || reloading || !mayApplyUpdate(w, registration, navigator.serviceWorker)) return;
     reloading = true;
+    markApplied(tabStorage()); // a tap counts too: the next load offers the banner again instead of reloading by itself
     navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
     w.postMessage('skip-waiting');
     // If the switch somehow doesn't happen, reload anyway: the kid asked for it.
@@ -62,9 +63,45 @@ export const pwa = {
   },
 };
 
+const APPLIED_KEY = 'nrp-update-applied';
+
+/**
+ * Loop guard: a page may apply an update by itself at most once per tab session (sessionStorage). A waiting
+ * worker that never takes over would otherwise reload an untouched home page every ~3 s, forever. Blocked or
+ * missing storage counts as "already applied": the banner is offered instead.
+ */
+export function mayAutoApply(storage: Pick<Storage, 'getItem'> | null | undefined, canApplyNow: boolean): boolean {
+  if (!canApplyNow) return false;
+  try {
+    return !!storage && storage.getItem(APPLIED_KEY) === null;
+  } catch {
+    return false;
+  }
+}
+
+/** Remember that this tab session applied (or was asked to apply) an update. Best effort. */
+export function markApplied(storage: Pick<Storage, 'setItem'> | null | undefined): void {
+  try {
+    storage?.setItem(APPLIED_KEY, '1');
+  } catch {
+    // Blocked storage: then mayAutoApply never allows an automatic apply anyway.
+  }
+}
+
+function tabStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 function setWaiting(w: ServiceWorker, screen: () => string | undefined): void {
+  // Only an update that could really take over is offered: no banner that does nothing (an uncontrolled page,
+  // a worker that is no longer the waiting one).
+  if (!registration || !mayApplyUpdate(w, registration, navigator.serviceWorker)) return;
   waiting = w;
-  if (canApplyUpdateNow(screen(), interacted)) pwa.applyUpdate();
+  if (mayAutoApply(tabStorage(), canApplyUpdateNow(screen(), interacted))) pwa.applyUpdate();
   else emit();
 }
 
@@ -100,6 +137,7 @@ export function watchRegistration(
   hadActive: boolean,
   found: (w: ServiceWorker) => void,
   failed: () => void,
+  ok: () => void = () => {},
 ): void {
   const track = (w: ServiceWorker | null, isUpdate: boolean) => {
     if (!w) return;
@@ -107,12 +145,15 @@ export function watchRegistration(
     const check = () => {
       if (w.state === 'installed') {
         installed = true;
+        if (isUpdate) ok(); // a newer install worked: an earlier failure no longer matters
         // An update is a worker that installed while ANOTHER worker was active, and is still waiting.
         if (isUpdate && reg.waiting === w) found(w);
       }
       // "redundant" without ever installing = the install failed (a file was missing or the wrong type, see
       // sw.js). The old version keeps working; this only leaves a trace for whoever looks at the console (#174).
-      if (w.state === 'redundant' && !installed) failed();
+      // Only an update's failure counts (a first install has no "update"), and not a worker a newer one replaced
+      // before it installed (then another worker is installing).
+      if (w.state === 'redundant' && !installed && isUpdate && !reg.installing) failed();
     };
     w.addEventListener('statechange', check);
     check();
@@ -147,6 +188,12 @@ async function registerServiceWorker(screen: () => string | undefined): Promise<
     () => {
       updateFailed = true;
       console.warn('Note Reader: the offline update could not install; the old version keeps working.');
+    },
+    () => {
+      if (updateFailed) {
+        updateFailed = false;
+        emit();
+      }
     },
   );
 
