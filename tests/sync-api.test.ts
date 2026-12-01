@@ -395,7 +395,7 @@ describe.each([
     });
 
     it('leaves room for the biggest real profile and for new modes', () => {
-      expect(MAX_PROGRESS_CHARS).toBeGreaterThanOrEqual(1.8 * 2000); // the budget test in codec-v3.test.ts
+      expect(MAX_PROGRESS_CHARS).toBeGreaterThanOrEqual(1.8 * 2000); // tests/sync-size.test.ts holds the real worst case
       expect(P3.length * 3).toBeLessThan(MAX_PROGRESS_CHARS); // today's fullest fixture
     });
 
