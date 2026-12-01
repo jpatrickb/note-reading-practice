@@ -207,6 +207,26 @@
   }
 }
 
+/* Sound off on a hear question: a kind message and a way out (no blind guessing). */
+.snow-nosound {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tip);
+  color: var(--ink);
+  font-weight: 700;
+}
+.snow-nosound[hidden] {
+  display: none;
+}
+.snow-nosound p {
+  margin: 0;
+}
+
 /* Chord pairs: both chords visible at once, four slots, the next empty one marked. */
 .snow-pair {
   display: flex;

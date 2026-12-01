@@ -69,7 +69,7 @@ interface SnowInput extends AnswerInput<string> {
 
 const QUALITY_WORD = { M: 'Major', m: 'Minor' } as const;
 
-function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLElement, synth: Synth): SnowInput {
+function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLElement, synth: Synth, skipListening: () => void): SnowInput {
   let item = SNOWMAN.items[0]!;
   /** The letters (spell lane) or exact names ("F#") the kid has entered so far. */
   let picked: string[] = [];
@@ -117,7 +117,12 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
   const undo = h('button', { class: 'pad__key snow-undo', type: 'button', 'aria-label': 'Undo the last choice', onClick: () => open && hearUndo() }, '↶');
   const hearIdk = h('button', { class: 'pad__key pad__idk', type: 'button', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => open && onAnswer(null) }, '?');
   const replay = h('button', { class: 'snow-replay', type: 'button', onClick: () => playAll() }, '🔊 Play all again');
-  const hearPane = h('div', { class: 'snow-pane snow-pane--hear' }, heard, replay, h('div', { class: 'pad snow-hear-pad', role: 'group', 'aria-label': 'Major or minor' }, ...choiceButtons, undo, hearIdk));
+  // Sound off: a hear question cannot be answered (no blind guessing) and can always be left, with no score.
+  const noSound = h('div', { class: 'snow-nosound', 'data-testid': 'snow-nosound', role: 'status', hidden: true },
+    h('p', {}, NEEDS_SOUND),
+    h('button', { class: 'secondary', type: 'button', 'data-testid': 'snow-skip-ear', onClick: () => skipListening() }, 'Skip listening for now'),
+  );
+  const hearPane = h('div', { class: 'snow-pane snow-pane--hear' }, noSound, heard, replay, h('div', { class: 'pad snow-hear-pad', role: 'group', 'aria-label': 'Major or minor' }, ...choiceButtons, undo, hearIdk));
   // Chord pairs: both chords stay on screen, four slots filled in order; tap a filled slot to clear just that note.
   let pairNames: string[] = ['', '', '', ''];
   const pairSlots = [0, 1, 2, 3].map((i) =>
@@ -198,8 +203,28 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
     });
     undo.toggleAttribute('disabled', !open || hearPicks.length === 0);
   }
+  /** The hear pad answers only while a hear question is open AND sound is on. */
+  function applySound() {
+    const hearing = item.lane === 'hear';
+    const off = hearing && open && synth.muted;
+    noSound.hidden = !off;
+    if (hearing) {
+      choiceButtons.forEach((b) => (b.disabled = !open || synth.muted));
+      hearIdk.disabled = !open || synth.muted;
+      undo.toggleAttribute('disabled', !open || synth.muted || hearPicks.length === 0);
+    }
+    sawMuted = off;
+  }
+  let sawMuted = false;
+  // Turning the sound on (the top bar's button, anywhere on the page) wakes the question that was waiting.
+  const onDocClick = () => {
+    const was = sawMuted;
+    applySound();
+    if (was && !synth.muted && open && item.lane === 'hear') playAll();
+  };
+  document.addEventListener('click', onDocClick);
   function hearPick(q: 'M' | 'm') {
-    if (!open || hearPicks.length >= HEAR_LENGTH) return;
+    if (!open || synth.muted || hearPicks.length >= HEAR_LENGTH) return;
     hearPicks.push(q);
     drawHear();
     if (hearPicks.length === HEAR_LENGTH) onAnswer(hearPicks.join(''));
@@ -245,6 +270,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
         });
         drawHear();
       }
+      applySound();
       if (lane === 'treble' || lane === 'bass') {
         const clef: Clef = lane;
         staff = createStaffInput({
@@ -390,10 +416,14 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
     roots: () => roots,
     entered: () => (item.lane === 'pair' ? (pairNames.includes('') ? null : pairNames.join('')) : picked.length === 2 && item.lane === 'quality' ? picked.join('') : null),
     dispose() {
+      document.removeEventListener('click', onDocClick);
       staff?.setEnabled(false);
     },
   };
 }
+
+/** What a kid reads when a hear question meets sound that is off. */
+export const NEEDS_SOUND = 'This question needs sound. Tap the speaker button at the top to turn it on, or skip listening for now.';
 
 /** Reward timing: a short block chord, then the same notes broken (last one rings), about 1.8 s in all. */
 export const BLOCK_S = 0.6;
@@ -404,6 +434,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
   const revealHost = h('div', { class: 'snow-reveal', 'data-testid': 'snow-reveal' });
   const face = h('span', { class: 'snow-face', 'aria-hidden': 'true' }, '☃');
   let input: SnowInput | null = null;
+  let shell: PlayShell<string> | null = null;
   let outcome: 'correct' | 'wrong' | 'idk' = 'correct';
 
   /** A block chord, then (when right) the same notes broken, one after another. */
@@ -412,12 +443,13 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
     if (broken) midis.forEach((m, i) => synth.note(440 * 2 ** ((m - 69) / 12), at + BLOCK_S + 0.1 + i * BROKEN_GAP_S, 0.9, 0.3));
   };
 
-  return new PlayShell<string>(host, {
+  shell = new PlayShell<string>(host, {
     unit: 'snowmen',
+    earGroups: ['hear'],
     screenClass: 'snowman',
     cardClass: 'staff-card lm-card snow-card',
     promptEl,
-    input: (onAnswer) => (input = snowInput(onAnswer, revealHost, synth)),
+    input: (onAnswer) => (input = snowInput(onAnswer, revealHost, synth, () => shell?.skipEar())),
     newBadge: '✨ New one! Know it? If not, tap ?',
     correctMs: 1400,
     mastered: (state) => {
@@ -492,6 +524,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       );
     },
   });
+  return shell;
 }
 
 const TITLES: Record<SnowLane, string> = { spell: 'Spell it', treble: 'Build: treble', bass: 'Build: bass', quality: 'Major and minor: spell it', hear: 'Major and minor: hear it', pair: 'Chord pairs' };
@@ -625,6 +658,7 @@ export const snowmanMode = defineMode<string>({
   },
   createPlay: (host, env) => snowmanPlay(host, env.synth),
   groups: (clefs, profile) => snowGroups(clefs, profile?.snow),
+  earGroups: ['hear'],
   renderMap: renderSnowMap,
   itemLabel: snowLabel,
 });
