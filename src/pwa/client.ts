@@ -13,6 +13,7 @@ let waiting: ServiceWorker | null = null;
 let installEvent: BeforeInstallPromptEvent | null = null;
 let interacted = false;
 let reloading = false;
+let updateFailed = false;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
 
@@ -21,6 +22,10 @@ export const pwa = {
   /** A new version has downloaded and is waiting for the kid to tap "refresh". */
   get updateReady(): boolean {
     return waiting !== null;
+  },
+  /** A newer offline copy was downloaded and could not install (#174); the old one keeps working. */
+  get updateFailed(): boolean {
+    return updateFailed;
   },
   /** Chromium offered to install the app (`beforeinstallprompt`). */
   get canPrompt(): boolean {
@@ -74,6 +79,7 @@ async function registerServiceWorker(screen: () => string | undefined): Promise<
       if (w.state === 'installed' && sw.controller) setWaiting(w, screen);
       // "redundant" without ever installing = the install failed (a file was missing or the wrong type, see
       // sw.js). The old version keeps working; this only leaves a trace for whoever looks at the console (#174).
+      if (w.state === 'redundant' && !installed) updateFailed = true;
       if (w.state === 'redundant' && !installed) console.warn('Note Reader: the offline update could not install; the old version keeps working.');
     };
     w.addEventListener('statechange', check);

@@ -179,16 +179,16 @@ export function durabilityCard(): HTMLElement {
 }
 
 /** The text of the build line: which build this page is, and (when a service worker answers) which offline copy it runs from. */
-export function buildStampText(commit: string, offlineVersion: string | null): string {
-  return `Build ${commit}${offlineVersion ? ` · offline copy ${offlineVersion.slice(0, 8)}` : ''}`;
+export function buildStampText(commit: string, offlineVersion: string | null, updateFailed = false): string {
+  return `Build ${commit}${offlineVersion ? ` · offline copy ${offlineVersion.slice(0, 8)}` : ''}${updateFailed ? ' · update did not install' : ''}`;
 }
 
 /** A tiny muted line for the bottom of the Save / load screen. Nothing is sent anywhere. */
 export function buildStamp(): HTMLElement {
   const commit = typeof __BUILD_COMMIT__ === 'string' ? __BUILD_COMMIT__ : 'unknown';
-  const el = h('p', { class: 'muted build-stamp', 'data-testid': 'build-stamp' }, buildStampText(commit, null));
+  const el = h('p', { class: 'muted build-stamp', 'data-testid': 'build-stamp' }, buildStampText(commit, null, pwa.updateFailed));
   void serviceWorkerVersion().then((v) => {
-    if (v) el.textContent = buildStampText(commit, v);
+    if (v) el.textContent = buildStampText(commit, v, pwa.updateFailed);
   });
   return el;
 }

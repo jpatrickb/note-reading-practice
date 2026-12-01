@@ -773,5 +773,6 @@ describe('the build line', () => {
     const { buildStampText } = await import('../src/ui/pwa');
     expect(buildStampText('abc1234', null)).toBe('Build abc1234');
     expect(buildStampText('abc1234', '0123456789abcdef')).toBe('Build abc1234 · offline copy 01234567');
+    expect(buildStampText('abc1234', null, true)).toBe('Build abc1234 · update did not install');
   });
 });

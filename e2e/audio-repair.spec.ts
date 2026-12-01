@@ -2,6 +2,7 @@
 // The stuck context is simulated by patching the page's AudioContext before the app starts. No absolute time assertions:
 // every wait polls a condition.
 import { type Page, expect, test } from '@playwright/test';
+import { expectMenu, openGame, openTool } from './support/menu';
 
 interface Probe {
   __ctxs: { state: string; closeCalled: boolean; sampleRate: number }[];
@@ -74,7 +75,8 @@ test('a stuck first context is replaced at a later tap, and the old one is close
   page.on('pageerror', (e) => errs.push(e.message));
   await patchAudio(page, { repair: true, stuckFirst: true });
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click(); // the first context is made and "resumed" (it stays suspended)
+  await expectMenu(page);
+  await openGame(page, 'name'); // the first tap makes the context and "resumes" it (it stays suspended)
   await expect.poll(() => ctxCount(page)).toBeGreaterThanOrEqual(1);
   // Taps on an empty corner of the page: each is pointerdown, pointerup, click.
   await expect
@@ -93,7 +95,8 @@ test('a stuck first context is replaced at a later tap, and the old one is close
 test('without the switch (automated browsers), many taps never rebuild', async ({ page }) => {
   await patchAudio(page, { repair: false, stuckFirst: true });
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await expectMenu(page);
+  await openGame(page, 'name');
   for (let i = 0; i < 8; i++) {
     await page.mouse.click(2, 2);
     await page.waitForTimeout(150); // pacing only: nothing asserts on time
@@ -114,7 +117,7 @@ test('decoded piano samples work on the rebuilt context, even at another sample 
   const errs: string[] = [];
   page.on('pageerror', (e) => errs.push(e.message));
   await page.goto('/');
-  await page.getByRole('button', { name: /Songs/ }).click();
+  await openGame(page, 'songs');
   await page.locator('.song-card[data-song="au-clair"]').click();
   await page.getByTestId('song-playalong').click();
   const key = page.locator('.piano__key[data-midi="60"]');
@@ -152,10 +155,13 @@ test('decoded piano samples work on the rebuilt context, even at another sample 
 
 test('the build line is on Save / load, quiet and short, and not on the home menu', async ({ page }) => {
   await page.goto('/');
+  await expectMenu(page);
   await expect(page.getByTestId('build-stamp')).toHaveCount(0);
-  await page.getByRole('button', { name: /Save \/ load/ }).click();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 15_000 }).toBe(true);
+  await openTool(page, /Save \/ load/);
   const stamp = page.getByTestId('build-stamp');
   await expect(stamp).toBeVisible();
   await expect(stamp).toHaveText(/^Build [0-9a-f]{7,}|^Build unknown/);
+  await expect(stamp).toContainText('offline copy'); // the service worker answered the version question
   expect((await stamp.innerText()).length).toBeLessThan(60);
 });
