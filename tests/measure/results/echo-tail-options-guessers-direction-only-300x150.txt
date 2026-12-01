@@ -1,0 +1,101 @@
+# Guessers x options. 300 seeds at 10 sessions (bar 0.05), 150 seeds at 60 (bar Name It + 0.05 = 0.057; Name It informed guesser over the same seeds: 0.007).
+Cells: mean silver per run±SE (total silver events / runs). "scratch" = new player, "1/2/3" = every earlier stage silver (option-specific: with the 32-of-40 gate the last 8 originals are NOT given). FAIL = mean above the bar.
+
+## a: nothing (today)
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.027±0.009 (8/300) ok | 0.05 | 0.053±0.018 (8/150) ok | 0.057 | 0.0; gold 0 |
+| direction-only | 1 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 2 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 3 | 0.017±0.007 (5/300) ok | 0.05 | 0.040±0.016 (6/150) ok | 0.057 | 3.0; gold 0 |
+Cells over the bar for this option: 0
+
+## b: later rungs open at 32 of 40
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.027±0.009 (8/300) ok | 0.05 | 0.053±0.018 (8/150) ok | 0.057 | 0.0; gold 0 |
+| direction-only | 1 | 0.077±0.016 (23/300) FAIL | 0.05 | 0.087±0.025 (13/150) FAIL | 0.057 | 3.4; gold 2 |
+| direction-only | 2 | 0.017±0.007 (5/300) ok | 0.05 | 0.020±0.011 (3/150) ok | 0.057 | 3.0; gold 2 |
+| direction-only | 3 | 0.030±0.010 (9/300) ok | 0.05 | 0.053±0.018 (8/150) ok | 0.057 | 3.1; gold 0 |
+Cells over the bar for this option: 2
+
+## c1: up to 4 weak items may be open (1 per 4)
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.023±0.009 (7/300) ok | 0.05 | 0.047±0.017 (7/150) ok | 0.057 | 0.0; gold 0 |
+| direction-only | 1 | 0.003±0.003 (1/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 5.0; gold 0 |
+| direction-only | 2 | 0.000±0.000 (0/300) ok | 0.05 | 0.013±0.009 (2/150) ok | 0.057 | 5.0; gold 0 |
+| direction-only | 3 | 0.040±0.011 (12/300) ok | 0.05 | 0.073±0.021 (11/150) FAIL | 0.057 | 5.0; gold 3 |
+Cells over the bar for this option: 1
+
+## c2: up to 8 weak items may be open (1 per 2)
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.027±0.009 (8/300) ok | 0.05 | 0.047±0.017 (7/150) ok | 0.057 | 0.1; gold 0 |
+| direction-only | 1 | 0.003±0.003 (1/300) ok | 0.05 | 0.007±0.007 (1/150) ok | 0.057 | 9.0; gold 1 |
+| direction-only | 2 | 0.007±0.005 (2/300) ok | 0.05 | 0.013±0.009 (2/150) ok | 0.057 | 8.0; gold 0 |
+| direction-only | 3 | 0.043±0.012 (13/300) ok | 0.05 | 0.073±0.021 (11/150) FAIL | 0.057 | 9.1; gold 1 |
+Cells over the bar for this option: 1
+
+## d1: a miss costs half (recall, stability, run kept)
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.120±0.020 (36/300) FAIL | 0.05 | 0.227±0.037 (34/150) FAIL | 0.057 | 0.0; gold 2 |
+| direction-only | 1 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 2 | 0.010±0.006 (3/300) ok | 0.05 | 0.013±0.009 (2/150) ok | 0.057 | 3.2; gold 1 |
+| direction-only | 3 | 0.417±0.042 (125/300) FAIL | 0.05 | 0.527±0.067 (79/150) FAIL | 0.057 | 15.0; gold 16 |
+Cells over the bar for this option: 4
+
+## d2: a miss costs a quarter of the recall drop
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.350±0.034 (105/300) FAIL | 0.05 | 1.073±0.082 (161/150) FAIL | 0.057 | 0.0; gold 46 |
+| direction-only | 1 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.2; gold 0 |
+| direction-only | 2 | 0.017±0.007 (5/300) ok | 0.05 | 0.013±0.009 (2/150) ok | 0.057 | 3.3; gold 1 |
+| direction-only | 3 | 0.437±0.041 (131/300) FAIL | 0.05 | 0.633±0.070 (95/150) FAIL | 0.057 | 16.4; gold 34 |
+Cells over the bar for this option: 4
+
+## e1: scaffold after a miss, closes 3% of the gap
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.027±0.009 (8/300) ok | 0.05 | 0.053±0.018 (8/150) ok | 0.057 | 0.0; gold 0 |
+| direction-only | 1 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 2 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 3 | 0.017±0.007 (5/300) ok | 0.05 | 0.040±0.016 (6/150) ok | 0.057 | 3.0; gold 0 |
+Cells over the bar for this option: 0
+
+## e2: scaffold after a miss, closes 6% of the gap
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.027±0.009 (8/300) ok | 0.05 | 0.053±0.018 (8/150) ok | 0.057 | 0.0; gold 0 |
+| direction-only | 1 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 2 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 3 | 0.017±0.007 (5/300) ok | 0.05 | 0.040±0.016 (6/150) ok | 0.057 | 3.0; gold 0 |
+Cells over the bar for this option: 0
+
+## f1: a miss costs half once the item has 3 right answers
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.053±0.013 (16/300) FAIL | 0.05 | 0.193±0.036 (29/150) FAIL | 0.057 | 0.0; gold 2 |
+| direction-only | 1 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.0; gold 0 |
+| direction-only | 2 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 3.1; gold 0 |
+| direction-only | 3 | 0.110±0.020 (33/300) FAIL | 0.05 | 0.120±0.030 (18/150) FAIL | 0.057 | 7.4; gold 2 |
+Cells over the bar for this option: 4
+
+## f2: f1 + later rungs open at 32 of 40
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.053±0.013 (16/300) FAIL | 0.05 | 0.193±0.036 (29/150) FAIL | 0.057 | 0.0; gold 2 |
+| direction-only | 1 | 0.217±0.028 (65/300) FAIL | 0.05 | 0.273±0.041 (41/150) FAIL | 0.057 | 5.4; gold 14 |
+| direction-only | 2 | 0.070±0.015 (21/300) FAIL | 0.05 | 0.087±0.025 (13/150) FAIL | 0.057 | 5.1; gold 0 |
+| direction-only | 3 | 0.087±0.018 (26/300) FAIL | 0.05 | 0.140±0.031 (21/150) FAIL | 0.057 | 6.3; gold 4 |
+Cells over the bar for this option: 8
+
+## f3: f1 + c1 (4 weak items may be open)
+| guesser | stage | 10 sessions | bar | 60 sessions | bar | unlocked per run (60) |
+|---|---|---|---|---|---|---|
+| direction-only | scratch | 0.050±0.013 (15/300) ok | 0.05 | 0.187±0.036 (28/150) FAIL | 0.057 | 0.0; gold 2 |
+| direction-only | 1 | 0.003±0.003 (1/300) ok | 0.05 | 0.007±0.007 (1/150) ok | 0.057 | 5.1; gold 0 |
+| direction-only | 2 | 0.000±0.000 (0/300) ok | 0.05 | 0.000±0.000 (0/150) ok | 0.057 | 5.1; gold 0 |
+| direction-only | 3 | 0.100±0.019 (30/300) FAIL | 0.05 | 0.160±0.033 (24/150) FAIL | 0.057 | 8.7; gold 6 |
+Cells over the bar for this option: 3
