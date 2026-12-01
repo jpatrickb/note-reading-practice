@@ -72,9 +72,9 @@ jobs:
       - name: Build
         run: npm run build
 
-  # End-to-end tests run per browser project, and the slow real-WebKit iPad project is split into three
+  # End-to-end tests run per browser project, and the slow real-WebKit iPad project is split into five
   # shards, all in parallel jobs: same total compute (free for this public repo), less wall-clock time,
-  # and each job stays well inside its time limit (about 25 min unsharded, about 10 per shard). `ci-ok`
+  # and each job stays well inside its time limit (with three, the first took 16 to 19 min of 20). `ci-ok`
   # needs this whole matrix, so every shard must pass; the required check name stays `ci-ok`.
   e2e:
     needs: changes
@@ -91,16 +91,24 @@ jobs:
             shard-name: all
           - project: ipad-webkit
             browser: webkit
-            shard: 1/3
-            shard-name: 1of3
+            shard: 1/5
+            shard-name: 1of5
           - project: ipad-webkit
             browser: webkit
-            shard: 2/3
-            shard-name: 2of3
+            shard: 2/5
+            shard-name: 2of5
           - project: ipad-webkit
             browser: webkit
-            shard: 3/3
-            shard-name: 3of3
+            shard: 3/5
+            shard-name: 3of5
+          - project: ipad-webkit
+            browser: webkit
+            shard: 4/5
+            shard-name: 4of5
+          - project: ipad-webkit
+            browser: webkit
+            shard: 5/5
+            shard-name: 5of5
     name: e2e (${{ matrix.project }} ${{ matrix.shard-name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
