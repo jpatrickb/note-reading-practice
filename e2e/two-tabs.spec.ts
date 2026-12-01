@@ -28,7 +28,16 @@ const sumN = (s: StudentState | null) => Object.values(s?.items ?? {}).reduce((t
 const medals = (s: StudentState | null) => Object.values(s?.items ?? {}).filter((i) => i.best > 0).length;
 const unlocked = (s: StudentState | null) => Object.values(s?.items ?? {}).filter((i) => i.unlocked).length;
 
-async function twoTabs(context: BrowserContext, seed: { name?: StudentState; letters?: StudentState } = {}) {
+interface Opts {
+  /** 'grant': a browser lock that never excludes (the merge alone, as the safety net); 'heartbeat': no Web Locks (an old iPad). */
+  lock?: 'grant' | 'heartbeat';
+  /** Tab B never hears about other tabs' storage changes (a missed or throttled event). */
+  deafB?: boolean;
+}
+
+async function twoTabs(context: BrowserContext, seed: { name?: StudentState; letters?: StudentState } = {}, opts: Opts = {}) {
+  if (opts.lock === 'grant') await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_n: string, _o: unknown, cb: (l: unknown) => unknown) => Promise.resolve(cb({})) } }));
+  if (opts.lock === 'heartbeat') await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined }));
   await context.addInitScript(
     ([name, letters]) => {
       if (localStorage.getItem('nrp:test:seeded')) return;
@@ -40,6 +49,7 @@ async function twoTabs(context: BrowserContext, seed: { name?: StudentState; let
   );
   const a = await context.newPage();
   const b = await context.newPage();
+  if (opts.deafB) await b.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
   await a.goto('/');
   await b.goto('/');
   return { a, b };
@@ -114,8 +124,8 @@ test.describe('two tabs, one browser', () => {
     expect(unlocked(stored)).toBeGreaterThanOrEqual(unlocked(afterA));
   });
 
-  test('same mode, both mid-session: the second tab folds the first one in and keeps playing', async ({ context }) => {
-    const { a, b } = await twoTabs(context);
+  test('safety net, no lock at all: both tabs mid-session, the second folds the first one in and keeps playing', async ({ context }) => {
+    const { a, b } = await twoTabs(context, {}, { lock: 'grant' });
     await startLetters(b);
     await question(b); // B's session is running, on empty progress
     await startLetters(a);
@@ -160,20 +170,33 @@ test.describe('two tabs, one browser', () => {
     await stop(a);
   });
 
-  test('a load while the other tab is mid-session: the session carries on, the load stands, and a kind note follows', async ({ context }) => {
+  test('a load while the other tab is mid-session: told at once, the session ends after that answer, the load stands', async ({ context }) => {
     const { a, b } = await twoTabs(context, { letters: played.letters! });
     const low = decodeProfile(lowCode(), Date.now()).letters!;
     await startLetters(a);
     await question(a);
     await importCode(b, lowCode());
-    await answer(a, 2);
-    // Not swapped under the question: A is still playing.
-    await expect(a.getByTestId('lm-question')).toBeVisible();
-    expect(medals(await read(a, LM))).toBeLessThanOrEqual(medals(low) + 2);
-    await a.getByRole('button', { name: 'Stop and go home' }).click();
+    const right = await question(a);
+    await a.locator(`[data-answer="${right}"]`).click(); // this one answer is lost
     await expect(a.getByText(/replaced in another window/i)).toBeVisible();
-    await expect(a.getByRole('button', { name: /Start/ })).toBeVisible();
-    expect(medals(await read(a, LM))).toBeLessThanOrEqual(medals(low) + 2);
+    // The session ends at the next safe point (its summary), not at 20 answers.
+    await expect(a.getByTestId('score')).toBeVisible();
+    expect(medals(await read(a, LM))).toBe(medals(low));
+    expect(sumN(await read(a, LM))).toBe(sumN(low));
+    // Its Save screen offers the code of what is stored now, not of what was replaced.
+    await a.getByRole('button', { name: 'Home', exact: true }).click();
+    await a.getByRole('button', { name: /Save/ }).first().click();
+    const code = await a.getByTestId('progress-code').inputValue();
+    expect(medals(decodeProfile(code, Date.now()).letters!)).toBe(medals(low));
+  });
+
+  test('a missed storage event changes nothing: leaving a replaced session still lands on the replacement, and the Save code is the new one', async ({ context }) => {
+    const { a, b } = await twoTabs(context, { letters: played.letters! }, { deafB: true });
+    const low = decodeProfile(lowCode(), Date.now()).letters!;
+    await importCode(a, lowCode());
+    await b.getByRole('button', { name: /Save/ }).first().click(); // B never heard: leaving for Save must still refresh it
+    const code = await b.getByTestId('progress-code').inputValue();
+    expect(medals(decodeProfile(code, Date.now()).letters!)).toBe(medals(low));
   });
 
   test('restore from the sync backup while the other tab plays: the restore stands and the other tab follows it after its session', async ({ context }) => {
@@ -190,18 +213,41 @@ test.describe('two tabs, one browser', () => {
     expect(medals(await read(b, LM))).toBe(medals(low));
     expect(medals(await read(b, NAME))).toBe(0); // the backup holds no Name It: exactly the backup is back
 
-    await answer(a, 2); // A still plays on its old numbers; nothing of them is written
-    await expect(a.getByTestId('lm-question')).toBeVisible();
+    const right = await question(a);
+    await a.locator(`[data-answer="${right}"]`).click(); // A still has its old numbers: this one answer is not written, and A is told
+    await expect(a.getByText(/replaced in another window/i)).toBeVisible();
+    await expect(a.getByTestId('score')).toBeVisible(); // the session ends at the next safe point
     expect(medals(await read(b, LM))).toBe(medals(low));
     expect(medals(await read(b, NAME))).toBe(0);
-    await stop(a);
-    await expect(a.getByText(/replaced in another window/i)).toBeVisible();
+    await a.getByRole('button', { name: 'Home', exact: true }).click();
     expect(medals(await read(a, LM))).toBe(medals(low));
     expect(medals(await read(a, NAME))).toBe(0);
     // And A plays normally again afterwards.
     await startLetters(a);
     await answer(a, 1);
     expect(sumN(await read(a, LM))).toBeGreaterThanOrEqual(sumN(low));
+    // The tab that restored plays on normally too (it adopted the new generation).
+    await stop(a);
+    await b.getByRole('button', { name: 'Back' }).click();
+    await startLetters(b);
+    await answer(b, 1);
+    expect(sumN(await read(b, LM))).toBeGreaterThan(sumN(low));
+  });
+
+  test('a restore keeps as its undo copy what ALL tabs saved, even from a tab that never heard of them', async ({ context }) => {
+    const { a, b } = await twoTabs(context, {}, { deafB: true });
+    await b.evaluate((progress) => localStorage.setItem('nrp:v1:sync-backup', JSON.stringify({ at: Date.now(), progress })), lowCode());
+    await startLetters(a);
+    await answer(a, 4);
+    await stop(a);
+    const aN = sumN(await read(a, LM));
+    await b.reload(); // keep the deaf script but start from the stored backup screen
+    await b.getByRole('button', { name: /Save/ }).first().click();
+    await b.getByTestId('restore-start').click();
+    await b.getByTestId('restore-confirm').click();
+    await expect(b.getByTestId('restore-done')).toBeVisible();
+    const undo = JSON.parse((await b.evaluate(() => localStorage.getItem('nrp:v1:sync-backup'))) ?? '{}') as { progress: string };
+    expect(sumN(decodeProfile(undo.progress, Date.now()).letters!)).toBeGreaterThanOrEqual(Math.min(aN, 4));
   });
 
   test('settings: a change in one tab does not revert another tab’s change', async ({ context }) => {
@@ -216,14 +262,194 @@ test.describe('two tabs, one browser', () => {
     expect(settings.muted).toBe(true);
   });
 
-  test('an idle tab follows the other tab by itself, with no toast, medal or reload', async ({ context }) => {
+  test('an idle tab takes the other tab’s numbers without being rebuilt: no toast, no focus jump, and they are there when it next shows them', async ({ context }) => {
     const { a, b } = await twoTabs(context);
-    const pill = b.locator('.pill[aria-label$="silver"]').first();
-    await expect(pill).toHaveAttribute('aria-label', '0 gold, 0 silver');
+    await b.evaluate(() => {
+      const el = document.querySelector('button.primary') as HTMLElement;
+      el.setAttribute('data-mark', 'kept');
+      el.focus();
+    });
     await importCode(a, GOLDEN_CODES.v3Played!.code);
-    // B sits on the home screen; the new numbers appear from the storage event alone.
-    await expect(pill).not.toHaveAttribute('aria-label', '0 gold, 0 silver');
+    await b.waitForTimeout(600);
+    expect(await b.evaluate(() => document.activeElement?.getAttribute('data-mark'))).toBe('kept'); // the same node: home was not rebuilt
     await expect(b.locator('.toast')).toHaveCount(0);
+    await b.getByRole('button', { name: /Save/ }).first().click();
+    await b.getByRole('button', { name: 'Back' }).click();
+    await expect(b.locator('.pill[aria-label$="silver"]').first()).not.toHaveAttribute('aria-label', '0 gold, 0 silver');
     await expect(b.getByText(/replaced in another window/i)).toHaveCount(0);
+  });
+
+  test('one window plays at a time: a second window is asked, and playing there takes over calmly', async ({ context }) => {
+    const { a, b } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 3);
+    const aN = sumN(await read(a, LM));
+
+    await b.getByRole('radio', { name: /Letter Math/ }).click();
+    await b.getByRole('button', { name: /Start/ }).click();
+    await expect(b.getByTestId('play-elsewhere')).toContainText('playing in another window');
+    await expect(a.getByTestId('lm-question')).toBeVisible(); // A is untouched while B only asks
+    await b.getByTestId('play-here').click();
+    const skip = b.getByTestId('placement-skip');
+    if (await skip.isVisible()) await skip.click();
+    await question(b);
+    // A ends calmly with its summary and a kind note; what it saved is kept.
+    await expect(a.getByTestId('score')).toBeVisible();
+    await expect(a.getByText(/started playing in another window/i)).toBeVisible();
+    await answer(b, 2);
+    expect(sumN(await read(b, LM))).toBeGreaterThanOrEqual(aN + 2 - 1);
+    await stop(b);
+  });
+
+  test('"Not now" leaves the playing window alone, and a finished session lets the other window start with no question', async ({ context }) => {
+    const { a, b } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 1);
+    await b.getByRole('radio', { name: /Letter Math/ }).click();
+    await b.getByRole('button', { name: /Start/ }).click();
+    await b.getByTestId('play-not-now').click();
+    await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
+    await expect(b.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expect(a.getByTestId('lm-question')).toBeVisible();
+    await stop(a); // the lock is let go
+    await b.getByRole('button', { name: /Start/ }).click();
+    const skip = b.getByTestId('placement-skip');
+    if (await skip.isVisible()) await skip.click();
+    await question(b);
+    await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
+  });
+
+  test('without Web Locks (an old iPad) a heartbeat key does the same job', async ({ context }) => {
+    const { a, b } = await twoTabs(context, {}, { lock: 'heartbeat' });
+    await startLetters(a);
+    await answer(a, 2);
+    await b.getByRole('radio', { name: /Letter Math/ }).click();
+    await b.getByRole('button', { name: /Start/ }).click();
+    await expect(b.getByTestId('play-elsewhere')).toBeVisible();
+    await b.getByTestId('play-here').click();
+    await expect(a.getByTestId('score')).toBeVisible(); // told at once by the storage event
+    await expect(a.getByText(/started playing in another window/i)).toBeVisible();
+  });
+
+  test('leaving the page (bfcache) lets go of the lock; coming back while another window plays ends the stale session calmly', async ({ context }) => {
+    const { a, b } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 2);
+    await a.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    await startLetters(b); // no question: A let go
+    await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
+    await question(b);
+    await a.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await expect(a.getByText(/started playing in another window/i)).toBeVisible();
+    await expect(a.getByTestId('lm-question')).toHaveCount(0);
+  });
+
+  test('a reload in the middle of a session (an app update) loses nothing and the window can play again at once', async ({ context }) => {
+    const { a } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 3);
+    const n = sumN(await read(a, LM));
+    await a.reload();
+    expect(sumN(await read(a, LM))).toBe(n);
+    await startLetters(a);
+    await expect(a.getByTestId('play-elsewhere')).toHaveCount(0);
+    await answer(a, 1);
+    expect(sumN(await read(a, LM))).toBeGreaterThan(n - 1);
+  });
+
+  test('a load while the other tab sits on the placement offer: the offer carries on from the replacement', async ({ context }) => {
+    const { a, b } = await twoTabs(context);
+    await a.getByRole('radio', { name: /Letter Math/ }).click();
+    await a.getByRole('button', { name: /Start/ }).click();
+    await expect(a.getByTestId('placement-offer')).toBeVisible();
+    const low = decodeProfile(lowCode(), Date.now()).letters!;
+    await importCode(b, lowCode());
+    await a.getByTestId('placement-skip').click();
+    await question(a);
+    await answer(a, 1);
+    const stored = await read(a, LM);
+    expect(sumN(stored)).toBeGreaterThanOrEqual(sumN(low)); // the replacement is the base, not a fresh learner
+    expect(unlocked(stored)).toBeGreaterThanOrEqual(unlocked(low));
+  });
+});
+
+// Two tabs with sync on, end to end (the service is mocked, never the real one).
+test.describe('two tabs with sync on', () => {
+  const CODE = 'plum-tiger-river-kite-42';
+  async function mock(context: BrowserContext, api: { record: { progress: string; version: number } | null; puts: number; hold: Promise<void> | null }) {
+    await context.route('**/api/health', (r) => r.fulfill({ status: 200, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: '{"ok":true,"pepper":true}' }));
+    await context.route('**/api/sync', async (route) => {
+      const req = route.request();
+      const json = (status: number, body: unknown) => route.fulfill({ status, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: JSON.stringify(body) });
+      if (req.method() === 'GET') {
+        await api.hold;
+        return api.record ? json(200, { ...api.record, updatedAt: Date.now() }) : json(404, { error: 'not_found' });
+      }
+      const body = JSON.parse(req.postData() ?? '{}') as { progress: string; baseVersion: number };
+      if (!api.record && body.baseVersion === 0) {
+        api.puts++;
+        api.record = { progress: body.progress, version: 1 };
+        return json(201, { version: 1, updatedAt: Date.now() });
+      }
+      if (!api.record || api.record.version !== body.baseVersion) return json(409, { error: 'conflict', current: api.record ? { ...api.record, updatedAt: Date.now() } : undefined });
+      api.puts++;
+      api.record = { progress: body.progress, version: api.record.version + 1 };
+      return json(200, { version: api.record.version, updatedAt: Date.now() });
+    });
+  }
+  async function syncTabs(context: BrowserContext, api: Parameters<typeof mock>[1], seed: { letters?: StudentState }) {
+    await mock(context, api);
+    await context.addInitScript(
+      ([letters, code]) => {
+        if (localStorage.getItem('nrp:test:seeded')) return;
+        localStorage.setItem('nrp:test:seeded', '1');
+        if (letters) localStorage.setItem('nrp:v1:state:letters', letters);
+        localStorage.setItem('nrp:v1:sync', JSON.stringify({ code, lastSyncedAt: 1 }));
+      },
+      [seed.letters ? JSON.stringify(seed.letters) : null, CODE],
+    );
+    const a = await context.newPage();
+    const b = await context.newPage();
+    await a.goto('/');
+    await b.goto('/');
+    return { a, b };
+  }
+  const syncNow = async (page: Page) => {
+    await page.getByRole('button', { name: /Save/ }).first().click();
+    await page.getByTestId('sync-now').click();
+  };
+
+  test('a session in one tab reaches the service once, and the other tab neither loses nor re-sends it', async ({ context }) => {
+    const api = { record: null as { progress: string; version: number } | null, puts: 0, hold: null as Promise<void> | null };
+    const { a, b } = await syncTabs(context, api, {});
+    await startLetters(a);
+    await answer(a, 4);
+    await stop(a);
+    await syncNow(a);
+    await expect.poll(() => api.puts).toBeGreaterThan(0);
+    await a.waitForTimeout(2500); // every round of both tabs has finished
+    const sent = decodeProfile(api.record!.progress, Date.now()).letters!;
+    expect(sumN(sent)).toBeGreaterThanOrEqual(1);
+    const before = api.puts;
+    await syncNow(b); // B follows A's saves from storage: nothing new to send
+    await b.waitForTimeout(1500);
+    expect(api.puts).toBe(before);
+    expect(sumN(await read(b, LM))).toBe(sumN(await read(a, LM)));
+  });
+
+  test('progress replaced while a round is on the wire is never sent', async ({ context }) => {
+    const low = lowerLetters();
+    const lowProgress = encodeProfile({ letters: low }, Date.now());
+    const api = { record: { progress: lowProgress, version: 100 } as { progress: string; version: number } | null, puts: 0, hold: null as Promise<void> | null };
+    const { a, b } = await syncTabs(context, api, { letters: played.letters! });
+    let release!: () => void;
+    api.hold = new Promise<void>((r) => (release = r));
+    await a.getByRole('button', { name: /Save/ }).first().click();
+    await a.getByTestId('sync-now').click(); // A's round starts and waits on the service
+    await importCode(b, lowCode()); // meanwhile B replaces the progress on purpose
+    release();
+    await a.waitForTimeout(2500);
+    expect(api.puts).toBe(0); // A's old, higher progress was not sent
+    expect(medals(await read(a, LM))).toBe(medals(low));
   });
 });
