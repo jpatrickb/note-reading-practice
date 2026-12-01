@@ -1162,11 +1162,12 @@ key, "?", a white key, or the next question clears it. A wrong black answer is t
 answered, black taps included (D220). Review found a silent first tap is needed: when it sounded, a child could try each
 black key near the reference and match by ear, which makes black questions easier than white ones.
 *Why:* the first tap's sound would turn "hear the half step" into "find the matching key".
-*Limits:* independent re-tap mis-taps remain. A white key aimed at the middle of its height lands on a black key 43% to 63%
-of the time (it only picks), and a second, independent tap within the 5 s then scores that black key 9.8% (8 px finger
-error) to 19% (14 px) of the time (reviewer, on the version before the 400 ms guard and the narrower hit while picked, which
-close the quick-double-tap case of 35% to 56%). Answer time runs to the second tap; with 500 or 900 ms added to black
-answers only, honest listeners' first silver did not move (6.7 and 6.1 sessions).
+*Limits:* independent re-tap mis-taps remain. Re-measured after the 400 ms guard (builder, 3,000 trials per row at 390,
+820 and 1180 px, aimed mid-key between two black keys): a quick double tap meant for a white key scored a wrong black key
+0% (finger error 8 px) and 0.6 to 0.9% (14 px), against 8 to 17% before; an independent second tap scored it 3.9 to 5.5%
+and about 13%, against 7 to 18% before. (The reviewer's 35% and 56% used a different trial structure.) Later the pick
+expiry became 5 s and the guard reads the input event's own timestamps. Answer time runs to the second tap; with 500 or
+900 ms added to black answers only, honest listeners' first silver did not move (6.7 and 6.1 sessions).
 
 **D237. The new menu is the default (owner, #146 with #103; built in #167).** The owner tried it on an iPad and decided on
 2026-12-01: "looks good; promote it to the default". A device with nothing stored, or a stored `new`, gets the new menu; a
@@ -1248,10 +1249,11 @@ and of the right type, using throwaway queries. Live evidence (#174's comments):
 were served as HTML at 0.7 s and 6.0 s and the deploy was ready at 11.3 s, so the start of a deploy does serve HTML for new
 files; missing paths gave 404 `no-store` (BYPASS, twice); `sw.js` was `no-store`, so the four-hour update delay is gone on
 staging; the offline copy installed and worked offline. A second deploy had old and new mixed for 32.5 s and missing files
-were 404, not HTML. That this caused the two blank-page deploys is likely, not proven (no trace was kept).
+were 404, not HTML. The mechanism was observed live; that it caused the two earlier blank-page failures is not proven (no trace was kept). The
+key-signatures retry in that period was confirmed as a test race, not this bug (right answers move on).
 *Why:* a wrong answer cached for a year cannot be undone, and blank pages must fail loudly instead of being stored.
-*Limits:* existing files still get `max-age=14400` from the zone (harmless, names change with content) until the owner sets
-Browser Cache TTL to "Respect Existing Headers" (`infra/README.md`); a poisoned edge copy under a plain URL is not healed by
-the recovery script, only avoided by the rename and the worker's `?v=` fetch; `/audio/piano/nope.mp3`, a made-up name asked
-during testing, still answers from the old cache; without the worker, a repeat visit costs a revalidation round trip
-(0.26 s against 0.30 to 0.35 s for a full file).
+*Limits:* hashed files still get `max-age=14400` from the zone (harmless, names change with content; live after #177 `sw.js`
+is `no-store`, BYPASS). Setting Browser Cache TTL to "Respect Existing Headers" is optional (`infra/README.md`). A poisoned
+edge copy under a plain URL is not healed by the recovery script, only avoided by the rename and the worker's `?v=` fetch;
+`/audio/piano/nope.mp3`, a made-up name asked during testing, still answers from the old cache; without the worker, a repeat
+visit costs a revalidation round trip (0.26 s against 0.30 to 0.35 s for a full file).

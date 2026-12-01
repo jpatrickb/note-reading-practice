@@ -75,7 +75,7 @@ Remaining (human-only):
 - Echo: 80 to 85% listeners take very long to finish the original 40 questions (#171).
 - Intermittent iPad WebKit failure in `menu-new.spec` (#173), and tests that pass only on retry (#178).
 - Remove the old menu (`?menu=old`) after v0.1.0. Nothing is filed yet.
-- The owner's Cloudflare step: Browser Cache TTL "Respect Existing Headers" (D242, `infra/README.md`).
+- Optional: Cloudflare Browser Cache TTL "Respect Existing Headers" (D242, `infra/README.md`); not needed.
 
 ## Not built and not scheduled
 

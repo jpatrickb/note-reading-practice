@@ -16,8 +16,8 @@ that holds it and the decision entry that records the measurements.
   PUT on the wire cannot be recalled, and a lower code loaded with sync on comes back at the next sync).
 - **Frère Jacques eighths and song arrangements (#127, #100).** The teacher's check of the song arrangements
   and of the hint wording. The proposed eighth-note Frère Jacques line (D211) waits for this check.
-- **Cloudflare Browser Cache TTL (D242).** Set it to "Respect Existing Headers" (`infra/README.md`); until then existing
-  files keep `max-age=14400` (harmless, names change with content).
+- **Cloudflare Browser Cache TTL (D242), optional.** "Respect Existing Headers" (`infra/README.md`) would stop hashed
+  files getting `max-age=14400`; harmless, so not needed (`sw.js` is already `no-store`).
 
 Decided on 2026-12-01 and no longer pending: one-clef opening of 5 notes (#141, D229), the end-of-session revisit for
 Letter Math (#147, D230), Letter Math 2nds and 3rds left as they are (#25, D231; D210's open conflict is settled), and
@@ -79,7 +79,7 @@ apps works, Compose works, the menu is approved.
 - **Losing progress when switching devices** without sync. Accepted for tier 0; mitigated by the
   progress code and optional sync.
 - **Reward design gets gamed** in ways we haven't predicted. Watch real kids play.
-- **Blank page after a deploy (D242):** fixed in code; the exact cause on the two failed deploys is likely, not proven.
+- **Blank page after a deploy (D242):** fixed in code; the mechanism was seen live, but that it caused the two earlier failures is not proven.
 - **Sync free-tier writes:** one client can use the free-tier write quota without the edge rule.
   The edge rule (D209) is the first defence and is not verified live (see above).
 - **Sync storage growth:** the "about 5 days to fill a 500 MB database" estimate in #158 (D218) is from memory
