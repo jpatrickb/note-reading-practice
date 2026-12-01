@@ -38,6 +38,10 @@ export async function openGame(page: Page, id: string, clef?: ClefButton): Promi
  */
 export async function openTool(page: Page, name: RegExp): Promise<void> {
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
-  if ((await menu.isVisible()) && (await menu.getAttribute('aria-expanded')) !== 'true') await menu.click();
-  await page.getByRole('button', { name }).first().click();
+  const tool = page.getByRole('button', { name }).first();
+  // `isVisible` looks once and does not wait (#178: it looked before the top bar was laid out and never opened the menu),
+  // so first wait until one of the two is there. Press Menu at most once: a menu that closed by itself must still fail.
+  await expect.poll(async () => (await menu.isVisible()) || (await tool.isVisible())).toBe(true);
+  if (!(await tool.isVisible()) && (await menu.getAttribute('aria-expanded')) !== 'true') await menu.click();
+  await tool.click();
 }
