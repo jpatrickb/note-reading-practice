@@ -62,13 +62,16 @@ export function practisedClefs(profile: Readonly<Record<string, { items: Record<
 /**
  * What the new menu's clef switch shows before a child has ever touched it (nothing is stored then).
  * The rule is "nobody loses a clef they use": the union of every clef they chose for any game (the old
- * menu's per-game `lanes`) and every clef they have answered in (so an imported or synced code counts
- * too). Only when there is neither, the old single `clefs` setting decides (a brand-new player: Both).
- * The old per-game choices are never touched, so `?menu=old` shows them as they were.
+ * menu's per-game `lanes`), the clef choice they saved (`savedClefs`: the old menu's last choice, or the
+ * both a new player saved), and every clef they have answered in (so an imported or synced code counts
+ * too). Only when there is none of these (a brand-new player, or a default filled in on load), the
+ * `clefs` setting decides: Both for a new player. The old per-game choices are never touched, so
+ * `?menu=old` shows them as they were.
  */
-export function inferMenuClef(settings: Pick<Settings, 'clefs' | 'lanes'>, profile: Profile): ClefChoice {
+export function inferMenuClef(settings: Pick<Settings, 'clefs' | 'lanes'>, profile: Profile, savedClefs: boolean): ClefChoice {
   const used = new Set<Clef>(practisedClefs(profile as never));
   for (const clefs of Object.values(settings.lanes ?? {})) for (const c of clefs) used.add(c);
+  if (savedClefs) for (const c of settings.clefs) used.add(c);
   if (used.size === 0) for (const c of settings.clefs) used.add(c);
   return choiceOfClefs((['treble', 'bass'] as Clef[]).filter((c) => used.has(c)));
 }

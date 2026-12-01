@@ -17,6 +17,7 @@ import { restoreBackup, restoreOffer } from '../core/syncRestore';
 import {
   DEFAULT_MODE,
   type Settings,
+  hasSavedClefs,
   lanesFor,
   loadSettings,
   refreshSettings,
@@ -644,7 +645,7 @@ export class App {
 
   /** The one clef switch of the new menu; until it is touched, every clef this player has used (see inferMenuClef). */
   private menuClef(): ClefChoice {
-    return loadMenuClef(localStorage, inferMenuClef(this.settings, this.profile));
+    return loadMenuClef(localStorage, inferMenuClef(this.settings, this.profile, hasSavedClefs(localStorage)));
   }
 
   /** The clefs a game starts with: the new menu's one switch for a clef-based game, else the mode's own saved choice. */

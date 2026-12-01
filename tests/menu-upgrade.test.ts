@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { nameEngine } from '../src/core/engine';
 import { hasEarned } from '../src/core/menuSuggest';
 import { inferMenuClef, loadMenuClef, saveMenuClef } from '../src/core/menuClef';
-import { SETTINGS_KEY, lanesFor, loadSettings } from '../src/core/storage';
+import { SETTINGS_KEY, hasSavedClefs, lanesFor, loadSettings } from '../src/core/storage';
 import type { Profile } from '../src/core/codec';
 
 const memoryStore = () => {
@@ -27,7 +27,7 @@ function firstSees(settingsJson: object | null, profile: Profile): string {
   const store = memoryStore();
   if (settingsJson) store.setItem(SETTINGS_KEY, JSON.stringify(settingsJson));
   const settings = loadSettings(store, undefined, profile);
-  return loadMenuClef(store, inferMenuClef(settings, profile));
+  return loadMenuClef(store, inferMenuClef(settings, profile, hasSavedClefs(store)));
 }
 
 describe('what an existing player first sees on the new menu', () => {
@@ -46,6 +46,10 @@ describe('what an existing player first sees on the new menu', () => {
     expect(firstSees({ clefs: ['bass'], muted: false }, empty())).toBe('bass'); // chose it, has not answered yet
   });
 
+  it('a saved Both stays Both even if only treble has been played (the gentle start needs it)', () => {
+    expect(firstSees({ clefs: ['treble', 'bass'], muted: false }, progress('treble'))).toBe('both');
+  });
+
   it('both', () => {
     expect(firstSees({ clefs: ['treble', 'bass'], muted: false, lanes: { name: ['treble', 'bass'] } }, progress('treble', 'bass'))).toBe('both');
   });
@@ -54,8 +58,8 @@ describe('what an existing player first sees on the new menu', () => {
     // The old "last chosen anywhere" was treble here, which would have taken bass away from Name It.
     const mixed = { clefs: ['treble'], muted: false, lanes: { name: ['bass'], place: ['treble'] } };
     expect(firstSees(mixed, progress('bass'))).toBe('both');
-    // Every game on bass, though the last choice recorded was both: stays bass.
-    expect(firstSees({ clefs: ['treble', 'bass'], muted: false, lanes: { name: ['bass'], place: ['bass'] } }, empty())).toBe('bass');
+    // Every game on bass and the last choice bass: stays bass.
+    expect(firstSees({ clefs: ['bass'], muted: false, lanes: { name: ['bass'], place: ['bass'] } }, empty())).toBe('bass');
   });
 
   it('no settings at all but progress (cleared settings, a restored device): the clefs played', () => {
@@ -73,9 +77,9 @@ describe('what an existing player first sees on the new menu', () => {
   it('once the child touches the switch, that choice wins and is remembered', () => {
     const store = memoryStore();
     const settings = loadSettings(store, undefined, progress('bass'));
-    expect(loadMenuClef(store, inferMenuClef(settings, progress('bass')))).toBe('bass');
+    expect(loadMenuClef(store, inferMenuClef(settings, progress('bass'), false))).toBe('bass');
     saveMenuClef(store, 'treble');
-    expect(loadMenuClef(store, inferMenuClef(settings, progress('bass')))).toBe('treble');
+    expect(loadMenuClef(store, inferMenuClef(settings, progress('bass'), false))).toBe('treble');
   });
 
   it('reading what to show never changes the old per-game choices', () => {
@@ -83,7 +87,7 @@ describe('what an existing player first sees on the new menu', () => {
     store.setItem(SETTINGS_KEY, JSON.stringify({ clefs: ['treble'], muted: false, lanes: { name: ['bass'], place: ['treble'] } }));
     const settings = loadSettings(store, undefined, progress('bass'));
     const before = JSON.stringify(settings);
-    inferMenuClef(settings, progress('bass'));
+    inferMenuClef(settings, progress('bass'), true);
     expect(JSON.stringify(settings)).toBe(before);
     expect(lanesFor(settings, 'name')).toEqual(['bass']);
   });

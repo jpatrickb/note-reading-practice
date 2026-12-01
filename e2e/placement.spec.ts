@@ -200,7 +200,7 @@ for (const [mode, name, answer, cells] of [
     await answer(page, 'idk');
     await page.getByTestId('continue').click();
     await page.getByRole('button', { name: 'Stop and go home' }).click();
-    await openGame(page, 'name');
+    await openGame(page, mode);
     await expect(page.getByTestId('placement-offer')).toHaveCount(0);
   });
 }

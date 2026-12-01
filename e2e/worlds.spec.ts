@@ -126,9 +126,9 @@ test('every theme has its own illustrated world and mascot', async ({ page }) =>
     await page.reload();
     await expect(page.locator('.world')).toHaveAttribute('data-world', theme);
     await expect(page.locator('.world__ground')).toBeVisible();
-    await expect(page.locator(`.hero .mascot--${theme}`)).toBeVisible();
+    await expect(page.locator(`.nm .mascot--${theme}`)).toBeVisible();
     // Chrome buttons use the SVG icon set, not emoji.
-    await expect(page.locator('.topbar .icon-btn svg.icon')).toHaveCount(1);
+    await expect(page.locator('.nm-top .icon-btn svg.icon')).toHaveCount(1);
   }
 });
 

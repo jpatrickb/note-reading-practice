@@ -1,6 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 
-// The new home menu (#136), behind ?menu=new: the switch, one tap starts a game, locked reasons, the one clef switch,
+// The new home menu (#136, the default since #146): the switch, one tap starts a game, locked reasons, the one clef switch,
 // suggestions, "Almost yours", the new-player state and the layout at every size. Progress is made up (seeded).
 
 const TREBLE = ['G4', 'C4', 'A4', 'F4', 'E4', 'B4', 'D4', 'C5', 'D5', 'E5', 'F5', 'G5', 'A5'];
@@ -40,37 +40,48 @@ async function openTools(page: Page) {
 const game = (page: Page, id: string) => page.locator(`.nm-game[data-game="${id}"]`);
 const screen = (page: Page) => page.locator('#app');
 
-test.describe('the hidden switch', () => {
-  test('is off by default: the old menu shows', async ({ page }) => {
+test.describe('the switch: the new menu is the default, ?menu=old keeps the old one', () => {
+  test('is the default: a device with nothing stored gets the new menu', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('mode-chooser')).toBeVisible();
-    await expect(page.getByTestId('menu-new')).toHaveCount(0);
+    await expect(page.getByTestId('menu-new')).toBeVisible();
+    await expect(page.getByTestId('mode-chooser')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('nrp:v1:menu'))).toBeNull(); // nothing is written for the default
   });
 
-  test('?menu=new turns it on, strips the query (keeping the hash), and is remembered', async ({ page }) => {
+  test('a device that remembered "new" (the old hidden switch) still gets it, and the query is stripped (keeping the hash)', async ({ page }) => {
     await page.goto('/?menu=new#hello');
     await expect(page.getByTestId('menu-new')).toBeVisible();
     expect(page.url()).not.toContain('menu=');
     expect(page.url()).toContain('#hello');
     await page.goto('/'); // a later visit, no query
     await expect(page.getByTestId('menu-new')).toBeVisible();
-    await page.reload();
-    await expect(page.getByTestId('menu-new')).toBeVisible();
   });
 
-  test('?menu=old turns it off again, and keeps other parameters', async ({ page }) => {
-    await page.goto('/?menu=new');
-    await expect(page.getByTestId('menu-new')).toBeVisible();
+  test('?menu=old brings the old menu back, remembers it, and keeps other parameters; ?menu=new returns', async ({ page }) => {
     await page.goto('/?debug&menu=old');
     await expect(page.getByTestId('mode-chooser')).toBeVisible();
     expect(page.url()).toContain('debug');
     expect(page.url()).not.toContain('menu=');
+    await page.goto('/'); // a later visit, no query
+    await expect(page.getByTestId('mode-chooser')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('mode-chooser')).toBeVisible();
+    await page.goto('/?menu=new');
+    await expect(page.getByTestId('menu-new')).toBeVisible();
+    await page.goto('/');
+    await expect(page.getByTestId('menu-new')).toBeVisible();
+  });
+
+  test('a device that stored "old" stays old with no query (the installed home-screen app opens with none)', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('nrp:v1:menu', 'old'));
+    await page.goto('/');
+    await expect(page.getByTestId('mode-chooser')).toBeVisible();
   });
 });
 
 test.describe('the new menu', () => {
   test('shows every game in five labelled categories, each sign with an icon', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     for (const name of ['Read notes', 'Find keys', 'Letters and chords', 'Listen', 'Make music']) {
       await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
     }
@@ -85,14 +96,14 @@ test.describe('the new menu', () => {
 
   test('one tap on an open game starts it (a lane with progress goes straight to the questions)', async ({ page }) => {
     await seed(page, { silver: TREBLE });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await game(page, 'name').click();
     await expect(screen(page)).toHaveAttribute('data-screen', 'play');
     await expect(page.locator('.pad__key').first()).toBeVisible();
   });
 
   test('a game that offers a placement round still does, once, on a fresh lane (and Back returns to the menu)', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await game(page, 'letters').click();
     await expect(page.getByTestId('placement-offer')).toBeVisible();
     await page.waitForTimeout(400); // taps right after a start are held back (double-tap guard)
@@ -102,7 +113,7 @@ test.describe('the new menu', () => {
 
   test('a double tap starts the game once and cannot answer its first question', async ({ page }) => {
     await seed(page, { silver: TREBLE });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     // The second tap of a double tap arrives in the same instant, on whatever the new screen put under the finger.
     await page.evaluate(() => {
       (document.querySelector('.nm-game[data-game="name"]') as HTMLElement).click();
@@ -120,7 +131,7 @@ test.describe('the new menu', () => {
 
   test('a swipe or a drag that ends elsewhere never starts a game', async ({ page, isMobile }) => {
     await seed(page, { silver: TREBLE });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     const a = (await game(page, 'name').boundingBox())!;
     const b = (await game(page, 'find').boundingBox())!;
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
@@ -132,7 +143,7 @@ test.describe('the new menu', () => {
   });
 
   test('a locked game shows its kind reason, says it when tapped, and does not start', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     const words = game(page, 'words');
     await expect(words).toHaveAttribute('aria-disabled', 'true');
     await expect(words).toContainText('Learn a few more notes in Name It first!');
@@ -145,7 +156,7 @@ test.describe('the new menu', () => {
   test('keyboard: arrows move between games, Enter starts one', async ({ page, isMobile }) => {
     test.skip(!!isMobile, 'keyboard navigation is a desktop feature');
     await seed(page, { silver: TREBLE });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await game(page, 'name').focus();
     await page.keyboard.press('ArrowRight');
     await expect(game(page, 'place')).toBeFocused();
@@ -159,7 +170,7 @@ test.describe('the new menu', () => {
   });
 
   test('songs, compose, progress, theme and save/load are reachable from the menu', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await game(page, 'songs').click();
     await expect(screen(page)).toHaveAttribute('data-screen', 'songs');
     await page.waitForTimeout(400); // taps right after a start are held back (double-tap guard)
@@ -182,7 +193,7 @@ test.describe('the new menu', () => {
   });
 
   test('the sound button and the weekly goal are on the menu', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await openTools(page);
     await expect(page.getByTestId('weekly-goal')).toBeVisible();
     const mute = page.getByRole('button', { name: /Turn sound/ });
@@ -200,7 +211,7 @@ test.describe('the new menu', () => {
       localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
       localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true }));
     });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(game(page, 'songs')).toContainText('2 new songs!');
     await expect(page.locator('.home-banner--song')).toHaveCount(0); // no big card
     await page.reload();
@@ -210,7 +221,7 @@ test.describe('the new menu', () => {
 
 test.describe('the clef switch', () => {
   test('is one setting for the clef-based games, remembered, and carried into a game', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await page.getByRole('button', { name: 'Bass', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Bass', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await game(page, 'name').click();
@@ -225,13 +236,57 @@ test.describe('the clef switch', () => {
     await expect(page.getByTestId('placement-lane')).toHaveText('Bass clef');
   });
 
+  // #146: what a player who already has settings first sees. Nobody loses a clef they use (see inferMenuClef).
+  async function upgraded(page: Page, settings: object, bassSilver: string[] = []) {
+    await page.addInitScript(
+      ([json, ids]) => {
+        if (sessionStorage.getItem('seeded')) return;
+        sessionStorage.setItem('seeded', '1');
+        localStorage.setItem('nrp:v1:settings', json as string);
+        if ((ids as string[]).length > 0) {
+          const rec = { unlocked: true, m: 1.5, s: 6, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 };
+          const items = Object.fromEntries((ids as string[]).map((id) => [`name:bass:${id}`, rec]));
+          localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+        }
+      },
+      [JSON.stringify(settings), bassSilver] as const,
+    );
+    await page.goto('/');
+  }
+  const pressed = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+  test('an existing bass-only player first sees Bass, not Treble, and a game starts in bass', async ({ page }) => {
+    await upgraded(page, { clefs: ['bass'], muted: true, lanes: { name: ['bass'] } }, ['G2', 'F3', 'A2']);
+    await expect(pressed(page, 'Bass')).toHaveAttribute('aria-pressed', 'true');
+    await expect(pressed(page, 'Treble')).toHaveAttribute('aria-pressed', 'false');
+    await game(page, 'name').click();
+    await expect(page.locator('svg.staff')).toHaveAttribute('data-clef', 'bass');
+  });
+
+  test('a player with game choices that differ (Name It on bass, Place It on treble) first sees Both', async ({ page }) => {
+    await upgraded(page, { clefs: ['treble'], muted: true, lanes: { name: ['bass'], place: ['treble'] } });
+    await expect(pressed(page, 'Both')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('bass progress and no settings at all (a restored device) first sees Bass', async ({ page }) => {
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      const rec = { unlocked: true, m: 1.5, s: 6, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 };
+      const items = Object.fromEntries(['G2', 'F3', 'A2'].map((id) => [`name:bass:${id}`, rec]));
+      localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+    });
+    await page.goto('/');
+    await expect(pressed(page, 'Bass')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('does not touch the per-mode choices the old menu keeps', async ({ page }) => {
     await page.addInitScript(() => {
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
       localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true, lanes: { name: ['treble'], place: ['bass'] } }));
     });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await page.getByRole('button', { name: 'Both', exact: true }).click();
     const settings = await page.evaluate(() => JSON.parse(localStorage.getItem('nrp:v1:settings')!));
     expect(settings.lanes).toEqual({ name: ['treble'], place: ['bass'] });
@@ -242,7 +297,7 @@ test.describe('the clef switch', () => {
 
   test('a game that is not open in the chosen clef says so kindly instead of breaking', async ({ page }) => {
     await seed(page, { silver: TREBLE });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await page.getByRole('button', { name: 'Treble', exact: true }).click();
     await expect(game(page, 'melody')).not.toHaveAttribute('aria-disabled', 'true');
     await page.getByRole('button', { name: 'Bass', exact: true }).click();
@@ -265,7 +320,7 @@ test.describe('the clef switch', () => {
       localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
       localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true }));
     });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await page.getByRole('button', { name: 'Bass', exact: true }).click();
     await expect(game(page, 'words')).not.toHaveAttribute('aria-disabled', 'true');
     await game(page, 'words').click();
@@ -284,7 +339,7 @@ test.describe('the clef switch', () => {
   });
 
   test('Songs keep their own clef: the switch does not change them', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await page.getByRole('button', { name: 'Bass', exact: true }).click();
     await expect(game(page, 'songs')).not.toHaveAttribute('aria-disabled', 'true');
     await game(page, 'songs').click();
@@ -311,7 +366,7 @@ test.describe('the gentle start from the new menu (#137)', () => {
 
   test('a new player defaults to Both and the first session from the menu is treble only, with no toast', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await game(page, 'name').click();
     await page.waitForTimeout(400);
@@ -324,7 +379,7 @@ test.describe('the gentle start from the new menu (#137)', () => {
 
   test('once treble is solid, bass joins from the menu with the same toast', async ({ page }) => {
     await seedTreble(page, ['C4', 'E4', 'D4', 'F4', 'G4']);
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await game(page, 'name').click();
     await expect(page.getByTestId('placement-lane')).toContainText('Bass clef');
     await page.waitForTimeout(400);
@@ -334,7 +389,7 @@ test.describe('the gentle start from the new menu (#137)', () => {
 
   test('a waiting clef is not a lock or a failure: nothing is greyed out for it, and nothing says "not open"', async ({ page }) => {
     await seedTreble(page, ['C4', 'E4', 'D4']); // bass keeps waiting under Both
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(game(page, 'name')).not.toHaveAttribute('aria-disabled', 'true');
     await expect(game(page, 'place')).not.toHaveAttribute('aria-disabled', 'true');
@@ -347,7 +402,7 @@ test.describe('the gentle start from the new menu (#137)', () => {
 test.describe('suggestions and Almost yours', () => {
   test('at most one review and one new game, an outline plus words, only on open games', async ({ page }) => {
     await seed(page, { silver: TREBLE, ago: 40 * DAY });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(page.locator('.nm-game--review')).toHaveCount(1);
     await expect(game(page, 'name')).toHaveClass(/nm-game--review/);
     await expect(game(page, 'name')).toContainText('Good one to review');
@@ -362,13 +417,13 @@ test.describe('suggestions and Almost yours', () => {
 
   test('no suggestions when everything is fresh and tried', async ({ page }) => {
     await seed(page, { silver: TREBLE });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(page.locator('.nm-game--review')).toHaveCount(0);
   });
 
   test('Almost yours shows the real nearest unlocks with honest progress', async ({ page }) => {
     await seed(page, { silver: ['C4', 'E4'] });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     const strip = page.locator('.nm-strip');
     await expect(strip.getByRole('heading', { name: 'Almost yours' })).toBeVisible();
     await expect(strip.locator('.nm-unlock')).toHaveCount(3);
@@ -380,7 +435,7 @@ test.describe('suggestions and Almost yours', () => {
 
 test.describe('the new player', () => {
   test('sees one large "Start here" on Name It, no suggestions, and nothing locked just for a goal', async ({ page }) => {
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(page.locator('.nm-chip')).toHaveCount(1);
     await expect(game(page, 'name').locator('.nm-chip')).toHaveText('Start here');
     await expect(game(page, 'name')).toHaveClass(/nm-game--start/);
@@ -390,9 +445,17 @@ test.describe('the new player', () => {
     if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/new-player.png` });
   });
 
+  test('the strip is headed "Coming up" until something is earned, then "Almost yours"', async ({ page }) => {
+    await page.goto('/');
+    const strip = page.locator('.nm-strip');
+    await expect(strip.getByRole('heading', { name: 'Coming up' })).toBeVisible();
+    await expect(strip).not.toContainText('Almost yours');
+    await expect(strip.locator('.nm-unlock').first()).toBeVisible();
+  });
+
   test('"Start here" goes away once a first session is done', async ({ page }) => {
     await seed(page, { silver: TREBLE.slice(0, 3) }); // 24 answers
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(page.locator('.nm-game--start')).toHaveCount(0);
   });
 });
@@ -410,7 +473,7 @@ for (const theme of ['sunny', 'space']) {
         test.skip(isMobile, 'a phone-sized window on the iPad profile is not a real device; the iPad has its own test below');
         await seed(page, { silver: TREBLE, ago: 40 * DAY, theme });
         await page.setViewportSize({ width: w, height: h });
-        await page.goto('/?menu=new');
+        await page.goto('/');
         await expect(page.getByTestId('menu-new')).toBeVisible();
         const fit = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, sw: document.documentElement.scrollWidth, ih: innerHeight, iw: innerWidth }));
         expect(fit.sh).toBeLessThanOrEqual(fit.ih);
@@ -436,7 +499,7 @@ for (const theme of ['sunny', 'space']) {
       test.skip(isMobile, 'see above');
       await seed(page, { theme });
       await page.setViewportSize({ width: 360, height: 640 });
-      await page.goto('/?menu=new');
+      await page.goto('/');
       const boxes = await page.locator('.nm-game, .nm-seg').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ w: r.width, h: r.height, right: r.right })));
       for (const b of boxes) {
         expect(b.h).toBeGreaterThanOrEqual(44);
@@ -451,7 +514,7 @@ for (const theme of ['sunny', 'space']) {
 
 test('the iPad at its own size: fits without scrolling, targets at least 44px', async ({ page }) => {
   await seed(page, { silver: TREBLE, ago: 40 * DAY });
-  await page.goto('/?menu=new');
+  await page.goto('/');
   await expect(page.getByTestId('menu-new')).toBeVisible();
   const fit = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, sw: document.documentElement.scrollWidth, ih: innerHeight, iw: innerWidth }));
   expect(fit.sh).toBeLessThanOrEqual(fit.ih);
@@ -464,7 +527,7 @@ test.describe('phones fold the tools into a Menu button', () => {
   test('Menu opens a panel with progress, theme, save/load; Escape closes it', async ({ page, isMobile }) => {
     test.skip(isMobile, 'see above');
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     const tools = page.getByTestId('menu-tools');
     await expect(tools).toBeHidden();
     const menu = page.getByRole('button', { name: 'Menu' });
@@ -484,7 +547,7 @@ test.describe('small screens', () => {
     test(`${w}px: the last row is not covered by the strip`, async ({ page, isMobile }) => {
       test.skip(isMobile, 'phone-sized window on the iPad profile');
       await page.setViewportSize({ width: w, height: 844 });
-      await page.goto('/?menu=new');
+      await page.goto('/');
       const tiles = await page.locator('.nm-row:last-child .nm-game').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
       const strip = (await page.locator('.nm-strip').boundingBox())!;
       for (const b of tiles) expect(b).toBeLessThanOrEqual(strip.y + 1);
@@ -494,7 +557,7 @@ test.describe('small screens', () => {
   test('a locked game on a phone is a lock with its reason in its name, and tapping says it', async ({ page, isMobile }) => {
     test.skip(isMobile, 'phone-sized window on the iPad profile');
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     const words = game(page, 'words');
     await expect(words).toHaveAttribute('aria-label', /Word Decoder\. Learn a few more notes in Name It first!/);
     await words.click({ force: true });
@@ -506,7 +569,7 @@ test.describe('small screens', () => {
     test(`${w}px: "Start here" covers neither its sign nor anything else`, async ({ page, isMobile }) => {
       test.skip(isMobile, 'phone-sized window on the iPad profile');
       await page.setViewportSize({ width: w, height: 844 });
-      await page.goto('/?menu=new');
+      await page.goto('/');
       const chip = (await page.locator('.nm-chip').boundingBox())!;
       const sign = (await page.locator('.nm-row[data-group="read"] .nm-sign').boundingBox())!;
       const tile = (await game(page, 'name').boundingBox())!;
@@ -518,7 +581,7 @@ test.describe('small screens', () => {
 
   test('two unlocks share the whole strip', async ({ page }) => {
     await seed(page, { silver: TREBLE });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     const boxes = await page.locator('.nm-unlock').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()));
     const strip = (await page.locator('.nm-unlocks').boundingBox())!;
     expect(boxes.length).toBeGreaterThanOrEqual(1);
@@ -530,7 +593,7 @@ test.describe('scenery', () => {
   for (const theme of ['sunny', 'ocean', 'forest', 'candy', 'space', 'studio']) {
     test(`${theme}: five hills and its own scenery, never under text`, async ({ page }) => {
       await seed(page, { theme });
-      await page.goto('/?menu=new');
+      await page.goto('/');
       await expect(page.locator('.nm-land')).toHaveCount(5);
       await expect(page.locator('.nm-deco svg')).toHaveCount(10);
       const decoDecorative = await page.locator('.nm-deco').evaluateAll((els) => els.every((e) => getComputedStyle(e).pointerEvents === 'none' && !e.textContent));
@@ -540,7 +603,7 @@ test.describe('scenery', () => {
 
   test('calm mode: nothing on the menu moves', async ({ page }) => {
     await seed(page, { calm: true });
-    await page.goto('/?menu=new');
+    await page.goto('/');
     await expect(page.locator('html')).toHaveAttribute('data-calm', 'true');
     const moving = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && (a.effect as KeyframeEffect | null)?.target?.closest?.('.nm')).length);
     expect(moving).toBe(0);
@@ -549,7 +612,7 @@ test.describe('scenery', () => {
   test('reduced motion: nothing on the menu moves', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await seed(page);
-    await page.goto('/?menu=new');
+    await page.goto('/');
     const moving = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && (a.effect as KeyframeEffect | null)?.target?.closest?.('.nm')).length);
     expect(moving).toBe(0);
   });

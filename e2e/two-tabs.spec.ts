@@ -308,7 +308,7 @@ test.describe('two tabs, one browser', () => {
   test('an idle tab takes the other tab’s numbers without being rebuilt: no toast, no focus jump, and they are there when it next shows them', async ({ context }) => {
     const { a, b } = await twoTabs(context);
     await b.evaluate(() => {
-      const el = document.querySelector('button.primary') as HTMLElement;
+      const el = document.querySelector('.nm-game') as HTMLElement;
       el.setAttribute('data-mark', 'kept');
       el.focus();
     });
@@ -353,7 +353,7 @@ test.describe('two tabs, one browser', () => {
     await expectMenu(b);
     await expect(a.getByTestId('lm-question')).toBeVisible();
     await stop(a); // the lock is let go
-    await openGame(b, 'name');
+    await openGame(b, 'letters');
     const skip = b.getByTestId('placement-skip');
     if (await skip.isVisible()) await skip.click();
     await question(b);
@@ -410,8 +410,8 @@ test.describe('two tabs, one browser', () => {
       await b.keyboard.press('Tab');
       expect(await b.evaluate(() => !!document.activeElement?.closest('[data-testid=play-elsewhere]'))).toBe(true);
     }
-    // A second Start from behind (a script, or a screen reader) does not stack a second question or start a second game.
-    await b.evaluate(() => (document.querySelector('.primary') as HTMLElement | null)?.click());
+    // A second start from behind (a script, or a screen reader) does not stack a second question or start a second game.
+    await b.evaluate(() => (document.querySelector('.nm-game[data-game="name"]') as HTMLElement | null)?.click());
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(1);
     await b.keyboard.press('Escape');
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
@@ -452,7 +452,7 @@ test.describe('two tabs, one browser', () => {
     await b.getByTestId('play-not-now').click();
     await a.getByRole('button', { name: 'Back' }).click();
     await expectMenu(a);
-    await openGame(b, 'name');
+    await openGame(b, 'letters');
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
     await expect(b.getByTestId('placement-offer')).toBeVisible();
   });
@@ -460,7 +460,7 @@ test.describe('two tabs, one browser', () => {
   test('a window that gains focus with nothing new is not rebuilt', async ({ context }) => {
     const { b } = await twoTabs(context);
     await b.evaluate(() => {
-      const el = document.querySelector('button.primary') as HTMLElement;
+      const el = document.querySelector('.nm-game') as HTMLElement;
       el.setAttribute('data-mark', 'kept');
       el.focus();
     });
