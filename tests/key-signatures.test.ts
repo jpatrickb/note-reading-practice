@@ -552,12 +552,12 @@ function afterMajors(): StudentState {
 
 const minorMedals = (state: StudentState) => KEY_SIGNATURES.items.filter((i) => i.rung === 'minor' && ['silver', 'gold'].includes(level(state.items[i.id]!))).length;
 
-function runMinor(policy: (open: () => string[]) => Policy<string>, seed: number, sessions: number) {
+function runMinor(policy: (open: () => string[]) => Policy<string>, seed: number, sessions: number, groups: string[] = ['treble', 'bass']) {
   const { engine } = KEY_SIG_MODE;
   let state: StudentState | null = null;
   const spy = { ...KEY_SIG_MODE, engine: { ...engine, newStudent: () => (state = afterMajors()) } };
   const open = () => [...new Set(engine.set.items.filter((i) => state!.items[i.id]!.unlocked && (i as KeySigItem).rung === 'minor').map((i) => engine.answerOf(i.id)))];
-  const r = simulate({ mode: spy, groups: ['treble', 'bass'], policy: policy(open), sessions, seed });
+  const r = simulate({ mode: spy, groups, policy: policy(open), sessions, seed });
   return { ...r, state: state! };
 }
 
@@ -625,6 +625,12 @@ describe('guardrails: the minor rung', () => {
     expect(silver / SEEDS).toBeLessThanOrEqual(0.05);
   });
 
+  it.each(['treble', 'bass'])('single-clef play (%s only): the uniform minor guesser still earns <= 0.05 minor silver per 10 sessions', (clef) => {
+    let silver = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) silver += minorMedals(runMinor(cases[0]![1], seed, SESSIONS, [clef]).state);
+    expect(silver / SEEDS).toBeLessThanOrEqual(0.05);
+  });
+
   it("...and at 60 sessions no more than Name It's informed-guesser rate plus 0.05", { timeout: 240000 }, () => {
     const reference = nameItLongRate();
     for (const [name, policy] of cases) {
@@ -662,5 +668,19 @@ describe('guardrails: the minor rung', () => {
       console.log(`honest learner, slip ${slip}, 10 sessions after the majors: minors open`, opened / N, 'at silver or gold', medals / N);
       expect(medals / N, `slip ${slip}`).toBeGreaterThanOrEqual(slip > 0.1 ? 3 : 6);
     }
+  });
+});
+
+describe('the key name beside a seven-accidental signature (#163)', () => {
+  it('moves right of the signature and squeezes a long minor name so it never runs into the accidentals or off the staff', () => {
+    for (const clef of ['treble', 'bass'] as const)
+      for (const count of [6, -6, 7, -7]) {
+        const svg = renderKeyStaff(count, clef, { label: 'A♭ minor', state: 'reveal' });
+        const t = svg.querySelector('text')!;
+        const x = Number(t.getAttribute('x'));
+        const width = Number(t.getAttribute('textLength') ?? 8 * 14);
+        expect(x - width / 2, `${count} ${clef}`).toBeGreaterThan(KEY_SIG_X + keySignatureWidth(count));
+        expect(x + width / 2).toBeLessThanOrEqual(290);
+      }
   });
 });
