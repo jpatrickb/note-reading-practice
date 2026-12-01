@@ -78,6 +78,18 @@ async function answer(page: Page, n: number) {
   }
 }
 
+/** Every toast that ever appears on the page, in order (a toast fades, so counting the ones on screen is a race). */
+async function logToasts(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __toasts?: string[] };
+    w.__toasts = [];
+    new MutationObserver((records) => {
+      for (const r of records) r.addedNodes.forEach((n) => n instanceof HTMLElement && n.classList.contains('toast') && w.__toasts!.push(n.textContent ?? ''));
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+}
+const toasts = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { __toasts?: string[] }).__toasts ?? []);
+
 const stop = async (page: Page) => {
   await page.getByRole('button', { name: 'Stop and go home' }).click();
   await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
@@ -488,14 +500,16 @@ test.describe('two tabs, one browser', () => {
       }
     });
     const { a } = await twoTabs(context);
+    await logToasts(a);
     await startLetters(a);
     await answer(a, 2);
-    await expect(a.getByText(/newer version of the game/i)).toHaveCount(1);
+    expect((await toasts(a)).filter((t) => /newer version of the game/i.test(t))).toHaveLength(1);
     expect(await a.evaluate(() => localStorage.getItem('nrp:v1:state:letters'))).toBe(JSON.stringify({ version: 2, items: {}, from: 'tomorrow' }));
   });
 
   test('a full device says once, kindly, that progress is not being saved', async ({ context }) => {
     const { a } = await twoTabs(context);
+    await logToasts(a);
     await startLetters(a);
     await a.evaluate(() => {
       const set = Storage.prototype.setItem;
@@ -505,7 +519,7 @@ test.describe('two tabs, one browser', () => {
       };
     });
     await answer(a, 2);
-    await expect(a.getByText(/couldn’t be saved on this device/i)).toHaveCount(1);
+    expect((await toasts(a)).filter((t) => /couldn’t be saved on this device/i.test(t))).toHaveLength(1);
   });
 
   test('a load while the other tab sits on the placement offer: the offer carries on from the replacement', async ({ context }) => {
