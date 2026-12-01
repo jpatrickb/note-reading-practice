@@ -777,8 +777,8 @@ export class App {
       this.placing = { run: startPlacement(mode.core.engine, lane), lane, applied: false };
       return this.go('offer');
     }
-    // Both with one clef alone so far: open its first five notes (D104), like a lane that starts with five.
-    if (mode.lanes && chosen.length > 1 && clefs.length === 1 && state) openGentleStart(mode.core.engine.set, state, clefs[0]!);
+    // One clef alone (chosen, or Both starting gently): open its first five notes (D104, #141); a fresh lane only.
+    if (mode.lanes && clefs.length === 1 && state) openGentleStart(mode.core.engine.set, state, clefs[0]!);
     // Sound off: the by-ear lanes are left out (they cannot be answered without sound, and a blind guess teaches nothing).
     // A mode that is ear all the way (Echo) keeps its lane and says so on screen.
     const lanes = mode.groups(clefs, this.profile);
