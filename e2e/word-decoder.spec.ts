@@ -66,14 +66,22 @@ test('decoding a word: the cursor moves along, the blanks fill, and the word is 
 });
 
 test('a wrong note shows its hint and waits for Got it; the word is then shown plainly', async ({ page }) => {
-  await seed(page, SILVER_TREBLE);
+  // Five silver notes (G C A F E) give each letter exactly one note, so the first letter decides the hint: G and C are guide
+  // notes (the hint names the guide note), A, F and E count from one. The five open words start with A, A, F, C or E.
+  await seed(page, ['G4', 'C4', 'A4', 'F4', 'E4']);
   await start(page);
   const word = await currentWord(page);
   await tap(page, wrongFor(word[0]!));
   const hint = page.getByTestId('wd-hint');
   await expect(hint).toContainText(`That note is ${word[0]}, not ${wrongFor(word[0]!)}.`);
   await expect(hint).toContainText('This note is on');
-  await expect(hint).toContainText('Count');
+  if ('GC'.includes(word[0]!)) {
+    await expect(hint).toContainText('This is a guide note');
+    await expect(hint).not.toContainText('Count');
+  } else {
+    await expect(hint).toContainText('Count');
+    await expect(hint).not.toContainText('This is a guide note');
+  }
   await expect(page.locator('.staff-seq__mark--wrong')).toHaveCount(1);
   await expect(page.locator('.wd-blank').first()).toHaveText(word[0]!); // the right letter is filled in
   await page.waitForTimeout(1500);
@@ -98,4 +106,17 @@ test('"?" reveals the note with its hint, and the keyboard works', async ({ page
   await expect(page.getByTestId('wd-hint')).toHaveCount(0);
   await page.keyboard.press(word[1]!.toLowerCase());
   await expect(page.locator('.wd-blank').nth(1)).toHaveText(word[1]!);
+});
+
+test('a fresh single-clef lane opens five words from the first question (#141)', async ({ page }) => {
+  await seed(page, ['G4', 'C4', 'A4', 'F4', 'E4']); // the five first notes: just enough for Word Decoder
+  await start(page);
+  const word = await currentWord(page);
+  for (const l of word) await tap(page, l); // an answer saves the learner model
+  await expect(page.getByTestId('wd-reveal')).toBeVisible();
+  const open = await page.evaluate(() => {
+    const all = Object.entries(JSON.parse(localStorage.getItem('nrp:v1:state:words')!).items) as [string, { unlocked: boolean }][];
+    return all.filter(([id, v]) => id.startsWith('word:treble:') && v.unlocked).length;
+  });
+  expect(open).toBe(5);
 });

@@ -78,7 +78,7 @@ export function openGentleStart(set: ItemSet<PracticeItem, string>, state: Stude
   if (initial >= GENTLE_OPEN) return;
   const fresh = lane.every((item, i) => {
     const it = state.items[item.id];
-    return !!it && it.n === 0 && it.unlocked === i < initial;
+    return !!it && it.n === 0 && it.best === 0 && it.unlocked === i < initial;
   });
   if (!fresh) return;
   // Respect a mode's own gate (Name It holds sharps and flats back; Word Decoder and Melody Boss wait for Name It): stop at the first closed item.
