@@ -7,7 +7,7 @@
 // or Space commits, Esc cancels. No sound here; modes play sounds from onAnswer.
 
 import { type Clef, type Note, ledgerLines, noteAtPosition, noteId, staffPosition } from '../core/music';
-import { type GhostSpot, nearestGhost, place, shiftedHeads, snapPosition, spokenPosition, stepPosition, toViewBox } from '../core/staffTap';
+import { type GhostSpot, captureRadius, nearestGhost, place, shiftedHeads, snapPosition, spokenPosition, stepPosition, toViewBox } from '../core/staffTap';
 import { GLYPHS } from './glyphs';
 import { ACCIDENTAL_GLYPH, STAFF_GEOMETRY as G, el, glyph, yOf } from './geometry';
 import '../ui/staffInput.css';
@@ -67,10 +67,12 @@ const REVEAL_X = NOTE_X + HEAD_W * 2.4;
 /** Pointer slack (CSS px) outside the staff before a slide counts as "slid off" (cancel). */
 const SLIDE_OFF_SLACK = 36;
 /**
- * Pick mode: a tap picks the open ghost nearest in 2D if one is within this many CSS px (a 44px-wide target
- * for each ghost, as far as its neighbours allow); otherwise the row at the tap's height, as before.
+ * Pick mode: a tap picks the open ghost nearest in 2D if one is within its capture radius, else the row at the
+ * tap's height, as before. The radius is just over half the gap to the nearest neighbouring ghost, between these
+ * (CSS px): 22 is a 44px target, 36 keeps a tap on a locked line near the ghosts from always being swallowed.
  */
-export const GHOST_CAPTURE_PX = 22;
+export const GHOST_CAPTURE_MIN_PX = 22;
+export const GHOST_CAPTURE_MAX_PX = 36;
 /** Smallest height of one position band on screen (CSS px); the staff never renders smaller. */
 const MIN_BAND_PX = 16;
 
@@ -396,7 +398,7 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     const pt = toViewBox(e.clientX, e.clientY, rect, vb);
     if (opts.pick) {
       const scale = rect.width && rect.height ? Math.min(rect.width / vb.width, rect.height / vb.height) : 1;
-      const near = nearestGhost(pt.x, pt.y, spots, GHOST_CAPTURE_PX / scale);
+      const near = nearestGhost(pt.x, pt.y, spots, captureRadius(spots, GHOST_CAPTURE_MIN_PX / scale, GHOST_CAPTURE_MAX_PX / scale));
       if (near) return setGhost(near.pos);
     }
     setGhost(snapPosition(pt.y, low, high, G));

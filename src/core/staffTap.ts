@@ -122,3 +122,14 @@ export function nearestGhost(x: number, y: number, spots: readonly GhostSpot[], 
   }
   return best;
 }
+
+/**
+ * How far from a ghost a tap still chooses it: just over half the distance to its nearest neighbour (so the
+ * ghosts' zones nearly meet and a finger that lands between two still gets one of them), but never under `lo`
+ * (a 44px target) and never over `hi` (so a tap on a locked line near the ghosts is not always swallowed).
+ */
+export function captureRadius(spots: readonly GhostSpot[], lo: number, hi: number): number {
+  let gap = Infinity;
+  for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) gap = Math.min(gap, Math.hypot(spots[i]!.x - spots[j]!.x, spots[i]!.y - spots[j]!.y));
+  return Math.min(hi, Math.max(lo, gap * 0.55));
+}

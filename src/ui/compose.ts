@@ -86,9 +86,11 @@ function viewOf(t: Tune, bars?: readonly number[]): View {
   return v;
 }
 
-/** Open notes shown at once on the input staff: a phone's staff is too narrow for more. */
-const PHONE_PER_PAGE = 6;
+/** Open notes shown at once on the input staff for a finger (a coarse pointer, or a window under 1000px). */
+const FINGER_PER_PAGE = 6;
+/** ...and with a mouse on a wide window. */
 const PER_PAGE = 9;
+const FINGER_QUERY = '(pointer: coarse), (max-width: 999px)';
 
 export function renderCompose(o: ComposeOptions): HTMLElement {
   const root = h('main', { class: 'screen compose', 'data-testid': 'compose' });
@@ -122,6 +124,7 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
   let handle: SequenceHandle | null = null;
   let chords = true;
   let panel: 'none' | 'tunes' | 'share' = 'none';
+  const fingerQuery = window.matchMedia?.(FINGER_QUERY) ?? null;
   let input: StaffInput | null = null;
   let song: MountedStaffSequence | null = null;
 
@@ -180,8 +183,8 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       highPos: high,
       onAnswer: () => {},
       pick: {
-        // Few ghosts at once on a phone, so each one is a target a finger can hit (#134).
-        perPage: window.matchMedia?.('(max-width: 700px)').matches ? PHONE_PER_PAGE : PER_PAGE,
+        // Few ghosts at once for a finger (a touch screen, or any narrow window), so each is a target it can hit (#134).
+        perPage: fingerQuery?.matches ? FINGER_PER_PAGE : PER_PAGE,
         isOpen: (pos) => open.has(idAt(pos)),
         onPick: (pos) => {
           const id = idAt(pos);
@@ -509,6 +512,15 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
     drawAll();
   }
 
+  // Rotating a tablet or resizing the window changes the pages: rebuild the input staff for the new size.
+  if (fingerQuery) {
+    let was = fingerQuery.matches;
+    fingerQuery.addEventListener?.('change', () => {
+      if (!root.isConnected || fingerQuery.matches === was) return;
+      was = fingerQuery.matches;
+      buildInput();
+    });
+  }
   buildInput();
   drawAll();
   say(`Your tune can be up to ${MAX_BARS} bars.`);

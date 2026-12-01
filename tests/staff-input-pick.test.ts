@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nearestGhost } from '../src/core/staffTap';
+import { captureRadius, nearestGhost } from '../src/core/staffTap';
 import { yOf } from '../src/render/staff';
-import { GHOST_CAPTURE_PX, GHOST_W, type StaffInput, createStaffInput } from '../src/render/staffInput';
+import { GHOST_CAPTURE_MAX_PX, GHOST_W, type StaffInput, createStaffInput } from '../src/render/staffInput';
 
 describe('nearestGhost', () => {
   const spots = [
@@ -27,6 +27,17 @@ describe('nearestGhost', () => {
     ];
     expect(nearestGhost(0, 0, tie, 50)?.pos).toBe(2);
     expect(nearestGhost(0, 0, [...tie].reverse(), 50)?.pos).toBe(2);
+  });
+});
+
+describe('captureRadius', () => {
+  const at = (...xs: number[]) => xs.map((x, i) => ({ pos: i, x, y: 0 }));
+  it('is just over half the gap to the nearest neighbour, between the limits', () => {
+    expect(captureRadius(at(0, 100), 22, 36)).toBe(36); // 55 -> capped
+    expect(captureRadius(at(0, 50, 100), 22, 36)).toBeCloseTo(27.5);
+    expect(captureRadius(at(0, 20), 22, 36)).toBe(22); // 11 -> floor
+    expect(captureRadius(at(5), 22, 36)).toBe(36); // a lone ghost
+    expect(captureRadius([], 22, 36)).toBe(36);
   });
 });
 
@@ -135,8 +146,8 @@ describe('pick staff: taps choose the nearest ghost', () => {
   it('the capture radius is a real limit: just outside it, the row rule applies', () => {
     mount([0, 8]);
     const a = headCentre(0);
-    // GHOST_CAPTURE_PX + 4 px to the right of the ghost, at the row of position 1 (closed): not captured.
-    ptr('pointerdown', a.x + GHOST_CAPTURE_PX + 4, yOf(1) - vb[1]);
+    // GHOST_CAPTURE_MAX_PX + 4 px to the right of the ghost, at the row of position 1 (closed): not captured.
+    ptr('pointerdown', a.x + GHOST_CAPTURE_MAX_PX + 4, yOf(1) - vb[1]);
     expect(ghost()).toBe(1);
     ptr('pointercancel', 0, 0);
   });

@@ -104,9 +104,19 @@
   min-height: 44px;
   min-width: 44px;
   padding: 4px 14px;
+  border: 2px solid transparent;
 }
 .staff-input__pager-label {
   font-weight: 700;
   color: var(--muted);
   font-size: 0.9rem;
+}
+/* A button that can't be used says so: no fill, a dashed outline and muted text (theme colours, contrast-checked). */
+.staff-input__pager-btn:disabled {
+  background: transparent;
+  color: var(--muted);
+  border: 2px dashed var(--line);
+  cursor: default;
+  opacity: 1;
+  box-shadow: none;
 }

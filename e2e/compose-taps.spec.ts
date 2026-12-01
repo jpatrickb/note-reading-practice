@@ -6,14 +6,18 @@ import { type Page, expect, test } from '@playwright/test';
 // geometry); "after" is what the page really does (real pointer events, the chosen ghost read from the DOM).
 
 const ALL = ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5', 'D5', 'E5', 'F5', 'G5', 'A5', 'B5', 'C6', 'B3', 'A3'];
+// Touch devices report a coarse pointer (6 notes per page); the desktop row has a mouse (9 per page).
 const SIZES = [
-  { name: 'phone 390', width: 390, height: 844 },
-  { name: 'iPad 820', width: 820, height: 1180 },
-  { name: 'wide 1180', width: 1180, height: 820 },
+  { name: 'phone 390', width: 390, height: 844, touch: true },
+  { name: 'iPad 820', width: 820, height: 1180, touch: true },
+  { name: 'iPad 1180', width: 1180, height: 820, touch: true },
+  { name: 'desktop 1180', width: 1180, height: 820, touch: false },
 ];
 const OPEN = [5, 9, 17];
-const SIGMA = 8;
-const SAMPLES = 400;
+/** Finger error in CSS px: a steady hand, and a 5 to 7 year old's. */
+const SIGMAS = [8, 11];
+const SEEDS = [11, 23, 37, 41, 59];
+const SAMPLES = 200; // per page, per seed
 
 async function seed(page: Page, silver: string[]) {
   await page.addInitScript((ids) => {
@@ -33,10 +37,10 @@ interface Measured {
 }
 
 /** Simulate finger error around each ghost; returns mis-tap rates (0..1). */
-async function measure(page: Page, sigma: number, samples: number): Promise<Measured> {
+async function measure(page: Page, sigma: number, samples: number, seed: number): Promise<Measured> {
   return page.evaluate(
-    ([sg, n]) => {
-      let a = 12345;
+    ([sg, n, seed0]) => {
+      let a = seed0;
       const rnd = () => {
         a = (a + 0x6d2b79f5) >>> 0;
         let t = a;
@@ -79,13 +83,13 @@ async function measure(page: Page, sigma: number, samples: number): Promise<Meas
       }
       return { samples: n, before: bad0 / n, after: bad1 / n, minGap: gap };
     },
-    [sigma, samples] as const,
+    [sigma, samples, seed] as const,
   );
 }
 
-const results: { size: string; open: number; m: Measured }[] = [];
-
 for (const size of SIZES) {
+  test.describe(size.name, () => {
+  test.use({ hasTouch: size.touch, isMobile: size.touch });
   for (const open of OPEN) {
     test(`mis-tap rate, ${size.name}, ${open} notes open`, async ({ page }) => {
       await page.setViewportSize({ width: size.width, height: size.height });
@@ -93,26 +97,34 @@ for (const size of SIZES) {
       await page.goto('/');
       await page.getByRole('button', { name: /Compose/ }).click();
       await expect(page.locator('.staff-input__open').first()).toBeVisible();
-      // Every page of ghosts is measured (a page is one screenful of open notes), weighted by its ghosts.
-      const pages: Measured[] = [];
-      const higher = page.getByRole('button', { name: 'Show higher notes' });
-      for (;;) {
-        pages.push(await measure(page, SIGMA, SAMPLES));
-        if ((await higher.count()) === 0 || (await higher.isDisabled())) break;
-        await higher.click();
+      for (const sigma of SIGMAS) {
+        // Every page of ghosts is measured, with several seeds, pooled (each page weighs the same).
+        const runs: Measured[] = [];
+        const higher = page.getByRole('button', { name: 'Show higher notes' });
+        const lower = page.getByRole('button', { name: 'Show lower notes' });
+        let pages = 1;
+        for (;;) {
+          for (const sd of SEEDS) runs.push(await measure(page, sigma, SAMPLES, sd));
+          if ((await higher.count()) === 0 || (await higher.isDisabled())) break;
+          await higher.click();
+          pages++;
+        }
+        while ((await lower.count()) && !(await lower.isDisabled())) await lower.click();
+        const mean = (f: (x: Measured) => number) => runs.reduce((t, x) => t + f(x), 0) / runs.length;
+        const before = mean((x) => x.before);
+        const after = mean((x) => x.after);
+        const worstSeed = Math.max(...runs.map((x) => x.after));
+        const gap = Math.min(...runs.map((x) => x.minGap));
+        console.log(`MISTAP sigma=${sigma} ${size.name} open=${open} pages=${pages} before=${(before * 100).toFixed(1)}% after=${(after * 100).toFixed(1)}% worstRun=${(worstSeed * 100).toFixed(1)}% gap=${gap.toFixed(1)}px`);
+        // Margins: pooled over every page and seed. At 8px the final rate stays under 10% and under a quarter of the
+        // row rule's; at 11px (a 5 to 7 year old) under 10% on iPad (any number open); the phone with 17 open (about 21%) and a mouse with 17 open (about 18%) are weaker and bounded at 25%.
+        expect(after).toBeLessThan(before / (sigma === 8 ? 4 : 3));
+        if (sigma === 8) expect(after).toBeLessThan(0.1);
+        else expect(after).toBeLessThan(size.name.startsWith('iPad') ? 0.1 : open === 17 ? 0.25 : 0.15); // phone and mouse with 17 open: 18-21%, said plainly in the PR
       }
-      const m: Measured = {
-        samples: pages.length * SAMPLES,
-        before: pages.reduce((t, x) => t + x.before, 0) / pages.length,
-        after: pages.reduce((t, x) => t + x.after, 0) / pages.length,
-        minGap: Math.min(...pages.map((x) => x.minGap)),
-      };
-      results.push({ size: size.name, open, m });
-      console.log(`MISTAP pages=${pages.length} ${size.name} open=${open} before=${(m.before * 100).toFixed(1)}% after=${(m.after * 100).toFixed(1)}% gap=${m.minGap.toFixed(1)}px`);
-      expect(m.after).toBeLessThan(0.1);
-      expect(m.after).toBeLessThan(m.before / 4);
     });
   }
+  });
 }
 
 test('a real press shows the ghost it will choose; releasing places it, sliding off cancels', async ({ page }, info) => {
@@ -148,4 +160,27 @@ test('a real press shows the ghost it will choose; releasing places it, sliding 
   const noteRow = await page.locator(`.staff-input__hit[data-pos="${row}"]`).getAttribute('data-note');
   await expect(note.first()).toHaveAttribute('data-note', noteRow!);
   await page.screenshot({ path: `${shots}/placed-390-17.png` });
+});
+
+test('resizing or rotating re-pages the input staff, and a disabled page button looks disabled', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await seed(page, ALL);
+  await page.goto('/');
+  await page.getByRole('button', { name: /Compose/ }).click();
+  await expect(page.locator('.staff-input__open')).toHaveCount(9);
+  await expect(page.locator('.staff-input__pager-label')).toHaveText('Notes 1 of 2');
+  // A narrower window (a tablet rotated to portrait) means a finger: 6 at a time.
+  await page.setViewportSize({ width: 800, height: 1000 });
+  await expect(page.locator('.staff-input__open')).toHaveCount(6);
+  await expect(page.locator('.staff-input__pager-label')).toHaveText('Notes 1 of 3');
+  const lower = page.getByRole('button', { name: 'Show lower notes' });
+  const higher = page.getByRole('button', { name: 'Show higher notes' });
+  await expect(lower).toBeDisabled();
+  const style = (b: typeof lower) => b.evaluate((e) => ({ border: getComputedStyle(e).borderTopStyle, bg: getComputedStyle(e).backgroundColor, color: getComputedStyle(e).color }));
+  const off = await style(lower);
+  const on = await style(higher);
+  expect(off.border).toBe('dashed');
+  expect(on.border).not.toBe('dashed');
+  expect(off.bg).not.toBe(on.bg);
+  expect(off.color).not.toBe(on.color);
 });
