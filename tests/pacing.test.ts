@@ -86,16 +86,23 @@ describe('pacing: a true beginner keeps a comfortable pace', () => {
 
   // Bounds are what this engine measures (strict: struggling 3, worst session 0.70). At ~82% success a
   // 20-question session has a spread of about ±9%, so the worst of ~110 sessions lands near 0.6
-  // from chance alone; a bound much above that would test the dice, not the pacing. Likewise the struggling
-  // count: over 300 seeds 7.5% of runs top 6 (max 10) with or without the end-of-session revisit (#147), median 4 either way.
+  // from chance alone; a bound much above that would test the dice, not the pacing.
   it('Letter Math: ~80% success, no rough sessions, never many items they can’t answer yet', () => {
     for (const [i, r] of fast.entries()) {
       expect(overallSuccess(r), `seed ${SEEDS[i]}`).toBeGreaterThan(0.78);
       expect(overallSuccess(r), `seed ${SEEDS[i]}`).toBeLessThan(0.88);
       expect(worstSession(r), `seed ${SEEDS[i]}`).toBeGreaterThanOrEqual(0.6);
-      expect(maxStruggling(r), `seed ${SEEDS[i]}`).toBeLessThanOrEqual(8);
     }
     expect(median(fast.map(maxStruggling))).toBeLessThanOrEqual(4);
+  });
+
+  // Struggling items per run is a rate, not a per-seed bound: a seed or two always lands high (measured over 300 seeds, with or
+  // without the end-of-session revisit of #147: 7.5% of runs top 6, max 10, median 4).
+  it('Letter Math: few runs with more than 6 items they can’t answer yet (100 seeds)', () => {
+    const runs = Array.from({ length: 100 }, (_, i) => maxStruggling(simulate({ mode: LETTER_MATH_MODE, groups: [LETTER_GROUP], policy: lmBeginner, sessions: 12, seed: i + 1 })));
+    expect(runs.filter((x) => x > 6).length / runs.length).toBeLessThanOrEqual(0.15);
+    expect(Math.max(...runs)).toBeLessThanOrEqual(10);
+    expect(median(runs)).toBeLessThanOrEqual(4);
   });
 
   it('Letter Math: still makes more progress than before', () => {

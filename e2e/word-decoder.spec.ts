@@ -99,3 +99,16 @@ test('"?" reveals the note with its hint, and the keyboard works', async ({ page
   await page.keyboard.press(word[1]!.toLowerCase());
   await expect(page.locator('.wd-blank').nth(1)).toHaveText(word[1]!);
 });
+
+test('a fresh single-clef lane opens five words from the first question (#141)', async ({ page }) => {
+  await seed(page, ['G4', 'C4', 'A4', 'F4', 'E4']); // the five first notes: just enough for Word Decoder
+  await start(page);
+  const word = await currentWord(page);
+  for (const l of word) await tap(page, l); // an answer saves the learner model
+  await expect(page.getByTestId('wd-reveal')).toBeVisible();
+  const open = await page.evaluate(() => {
+    const all = Object.entries(JSON.parse(localStorage.getItem('nrp:v1:state:words')!).items) as [string, { unlocked: boolean }][];
+    return all.filter(([id, v]) => id.startsWith('word:treble:') && v.unlocked).length;
+  });
+  expect(open).toBe(5);
+});

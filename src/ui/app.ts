@@ -6,6 +6,7 @@ import { codeFromHash, codeFromPasted, scannableQr, syncCodeFromHash } from '../
 import type { Clef } from '../core/music';
 import { type PlacementRun, MAX_ANSWERS, applyPlacement, startPlacement } from '../core/placement';
 import { gentleClefs, joiningClef, openGentleStart } from '../core/gentleClef';
+import { setNameItSource } from '../core/wordDecoder';
 import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
 import { SYNC_KEY, type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
@@ -778,7 +779,11 @@ export class App {
       return this.go('offer');
     }
     // One clef alone (chosen, or Both starting gently): open its first five notes (D104, #141); a fresh lane only.
-    if (mode.lanes && clefs.length === 1 && state) openGentleStart(mode.core.engine.set, state, clefs[0]!);
+    if (mode.lanes && clefs.length === 1 && state) {
+      setNameItSource(() => this.profile['name']); // Word Decoder's gate reads Name It; its play screen sets this only later
+      openGentleStart(mode.core.engine.set, state, clefs[0]!);
+      setNameItSource(null);
+    }
     // Sound off: the by-ear lanes are left out (they cannot be answered without sound, and a blind guess teaches nothing).
     // A mode that is ear all the way (Echo) keeps its lane and says so on screen.
     const lanes = mode.groups(clefs, this.profile);
