@@ -5,7 +5,15 @@
 import './sound-check.css';
 import { SAFARI_QUESTIONS, SETUP_QUESTIONS, type Answer, type Setup, type StepResult, formatReport, modeName, parseReport, parseSwVersion, patternNote, readMuted, sideBySide, summaryLines } from './pure';
 import { watchSection } from './watchPanel';
-import { type Env, type FollowUp, STEPS, type Step, diag, log, noteError, runStep, sessionType } from './steps';
+import { type Env, type FollowUp, STEPS, type Step, diag, log, noteError, runStep, sessionType, withTimeout } from './steps';
+
+/** A step that never finishes must not leave the page stuck: after this it asks anyway. */
+const STEP_LIMIT_MS = 30_000;
+async function limited<T>(what: string, p: Promise<T>): Promise<T> {
+  const r = await withTimeout(p, STEP_LIMIT_MS);
+  if (r === 'timeout') throw new Error(`${what} did not finish in ${STEP_LIMIT_MS / 1000} s`);
+  return r;
+}
 
 const COMMIT = typeof __BUILD_COMMIT__ === 'string' ? __BUILD_COMMIT__ : 'unknown';
 
@@ -219,7 +227,7 @@ function stepCard(step: Step, result: StepResult): HTMLElement {
       follow.hidden = true;
       go.disabled = true;
       status.textContent = 'Playing... listen.';
-      void guard(() => f.run(mkEnv(e))).then(showAsk);
+      void guard(() => limited('the second tap', f.run(mkEnv(e)))).then(showAsk);
     });
     skip.addEventListener('click', () => {
       done();
@@ -240,7 +248,7 @@ function stepCard(step: Step, result: StepResult): HTMLElement {
     // The audio setup must start synchronously inside this tap: runStep is called here, not after an await.
     let started: Promise<FollowUp | void>;
     try {
-      started = runStep(step, mkEnv(e));
+      started = limited(`test ${step.id}`, runStep(step, mkEnv(e)));
     } catch (err) {
       started = Promise.reject(err);
     }

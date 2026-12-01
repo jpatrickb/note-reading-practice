@@ -41,7 +41,7 @@ test('the sound check loads with its ten tests, the three questions and a live r
 });
 
 test('every test runs without throwing, answers are recorded, and the results copy', async ({ page, context, browserName }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(150_000);
   if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -55,7 +55,7 @@ test('every test runs without throwing, answers are recorded, and the results co
     await page.locator(hook(`play-${i}`)).scrollIntoViewIfNeeded();
     await page.locator(hook(`play-${i}`)).click();
     const waiting = page.locator(`${hook(`ask-${i}`)}:not([hidden]), ${hook(`follow-${i}`)}:not([hidden])`);
-    await expect(waiting).toBeVisible({ timeout: 40_000 });
+    await expect(waiting).toBeVisible({ timeout: 35_000 });
     if (await page.locator(`${hook(`follow-${i}`)}:not([hidden])`).count()) {
       if (i === 10) {
         await expect(page.locator(hook(`follow-go-${i}`))).toBeDisabled(); // not until the page was left and re-entered
@@ -127,7 +127,7 @@ test('pasted results from the other way of opening the page line up side by side
 });
 
 test('watch mode logs changes and each recovery can be tried in place without throwing', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(100_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/sound-check.html');
@@ -138,7 +138,7 @@ test('watch mode logs changes and each recovery can be tried in place without th
   await expect(page.locator(hook('watch-status'))).toContainText('Watching.', { timeout: 30_000 });
   for (const id of ['note', 'resume', 'suspend', 'session', 'newctx', 'newsynth']) {
     await page.locator(hook(`watch-${id}`)).click();
-    await expect(page.locator(`${hook('watch-ask')}:not([hidden])`)).toBeVisible({ timeout: 40_000 });
+    await expect(page.locator(`${hook('watch-ask')}:not([hidden])`)).toBeVisible({ timeout: 35_000 });
     await page.locator(hook(id === 'resume' ? 'watch-no' : 'watch-yes')).click();
   }
   await page.evaluate(() => {

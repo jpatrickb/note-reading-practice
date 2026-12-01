@@ -215,9 +215,14 @@ async function trackedFetch(url: string): Promise<Response> {
 }
 
 function decode(ctx: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
-  return new Promise<AudioBuffer>((resolve, reject) => {
+  const real = new Promise<AudioBuffer>((resolve, reject) => {
     const p = ctx.decodeAudioData(data, resolve, reject) as Promise<AudioBuffer> | undefined;
     p?.then?.(resolve, reject);
+  });
+  // Some browsers never answer; do not hang the test.
+  return withTimeout(real, 10_000).then((r) => {
+    if (r === 'timeout') throw new Error('decodeAudioData did not answer in 10 s');
+    return r;
   });
 }
 
@@ -306,8 +311,8 @@ export const STEPS: Step[] = [
       });
       a.addEventListener('error', () => log(`audio element error code ${a.error?.code}`));
       a.addEventListener('ended', () => log('audio element ended'));
-      await a.play();
-      env.fact('audio element play() accepted');
+      const played = await withTimeout(Promise.resolve(a.play()).then(() => 'ok'), 3000);
+      env.fact(played === 'timeout' ? 'audio element play() did not settle in 3 s (the browser kept it pending)' : 'audio element play() accepted');
       await sleep(500);
       env.fact(`audio element position after 0.5 s: ${fmtNum(a.currentTime)} (paused: ${a.paused})`);
       await sleep(700);
