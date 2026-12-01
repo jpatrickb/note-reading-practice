@@ -96,3 +96,40 @@ export function shiftedHeads(positions: readonly number[]): boolean[] {
 export function spokenPosition(pos: number): string {
   return describePosition(pos).replace(/^(the|a) /, '');
 }
+
+/** Where an open position's faint head is drawn, in the same units as the tap (viewBox units or screen px). */
+export interface GhostSpot {
+  pos: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * Compose's "pick" staff (#134): the open ghosts sit in their own columns, so a tap is matched to the
+ * ghost nearest in 2D, not to the row at its height (rows can be 6px apart on a phone). Only a ghost within
+ * `radius` of the tap counts; the caller falls back to the row at the tap's height otherwise (so "tap anywhere
+ * along a line or space" and the hint for a locked position still work). A tie goes to the lower position.
+ */
+export function nearestGhost(x: number, y: number, spots: readonly GhostSpot[], radius: number): GhostSpot | null {
+  let best: GhostSpot | null = null;
+  let bestD = radius * radius;
+  for (const s of spots) {
+    const d = (s.x - x) ** 2 + (s.y - y) ** 2;
+    if (d < bestD || (d === bestD && best !== null && s.pos < best.pos)) {
+      best = s;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * How far from a ghost a tap still chooses it: just over half the distance to its nearest neighbour (so the
+ * ghosts' zones nearly meet and a finger that lands between two still gets one of them), but never under `lo`
+ * (a 44px target) and never over `hi` (so a tap on a locked line near the ghosts is not always swallowed).
+ */
+export function captureRadius(spots: readonly GhostSpot[], lo: number, hi: number): number {
+  let gap = Infinity;
+  for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) gap = Math.min(gap, Math.hypot(spots[i]!.x - spots[j]!.x, spots[i]!.y - spots[j]!.y));
+  return Math.min(hi, Math.max(lo, gap * 0.55));
+}

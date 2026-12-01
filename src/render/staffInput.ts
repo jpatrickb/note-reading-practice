@@ -7,7 +7,7 @@
 // or Space commits, Esc cancels. No sound here; modes play sounds from onAnswer.
 
 import { type Clef, type Note, ledgerLines, noteAtPosition, noteId, staffPosition } from '../core/music';
-import { place, shiftedHeads, snapPosition, spokenPosition, stepPosition, toViewBox } from '../core/staffTap';
+import { type GhostSpot, captureRadius, nearestGhost, place, shiftedHeads, snapPosition, spokenPosition, stepPosition, toViewBox } from '../core/staffTap';
 import { GLYPHS } from './glyphs';
 import { ACCIDENTAL_GLYPH, STAFF_GEOMETRY as G, el, glyph, yOf } from './geometry';
 import '../ui/staffInput.css';
@@ -27,7 +27,13 @@ export interface StaffInputOptions {
    * "Pick" mode (the compose sandbox): every tap on an open position calls `onPick` and nothing is kept on the
    * staff or locked; a tap on a closed position calls `onClosed`. Closed positions are drawn muted with a mark.
    */
-  pick?: { isOpen: (pos: number) => boolean; onPick: (pos: number) => void; onClosed: (pos: number) => void };
+  pick?: {
+    isOpen: (pos: number) => boolean;
+    onPick: (pos: number) => void;
+    onClosed: (pos: number) => void;
+    /** Most open ghosts shown at once. More are split into pages (lowest notes first) with Lower/Higher buttons. Default: no paging. */
+    perPage?: number;
+  };
 }
 
 export interface StaffInput {
@@ -52,12 +58,21 @@ const GUTTER_X = CLEF_END + 10;
 const PIP_R = 6;
 /** Pick mode: each open position's faint head is this wide, in its own column this far apart (no overlap). */
 const GHOST_SCALE = 0.6;
-const GHOST_W = GLYPHS.noteheadWhole.bounds[2] * G.glyphScale * GHOST_SCALE;
+export const GHOST_W = GLYPHS.noteheadWhole.bounds[2] * G.glyphScale * GHOST_SCALE;
 const GHOST_STEP = Math.ceil(GHOST_W) + 3;
 const GHOST_PAD = 14;
+/** Pick mode spreads the ghosts of a page across the staff, at most this far apart (viewBox units). */
+const GHOST_MAX_STEP = 40;
 const REVEAL_X = NOTE_X + HEAD_W * 2.4;
 /** Pointer slack (CSS px) outside the staff before a slide counts as "slid off" (cancel). */
 const SLIDE_OFF_SLACK = 36;
+/**
+ * Pick mode: a tap picks the open ghost nearest in 2D if one is within its capture radius, else the row at the
+ * tap's height, as before. The radius is just over half the gap to the nearest neighbouring ghost, between these
+ * (CSS px): 22 is a 44px target, 36 keeps a tap on a locked line near the ghosts from always being swallowed.
+ */
+export const GHOST_CAPTURE_MIN_PX = 22;
+export const GHOST_CAPTURE_MAX_PX = 36;
 /** Smallest height of one position band on screen (CSS px); the staff never renders smaller. */
 const MIN_BAND_PX = 16;
 
@@ -92,7 +107,21 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
   const { top, bottom } = verticalBox(clef, low, high);
   // Pick mode lays the open positions out left to right (one column each), widening the drawing when many are open.
   const openPos = opts.pick ? Array.from({ length: high - low + 1 }, (_, i) => low + i).filter((p) => opts.pick!.isOpen(p)) : [];
-  const W = Math.max(G.width, CLEF_END + 2 * GHOST_PAD + openPos.length * GHOST_STEP);
+  // With many open notes they are split into evenly sized pages, so the ghosts stay far enough apart to tap.
+  const perPage = opts.pick?.perPage && opts.pick.perPage > 0 ? Math.floor(opts.pick.perPage) : Infinity;
+  const pageCount = Math.max(1, Math.ceil(openPos.length / perPage));
+  const chunk = Math.max(1, Math.ceil(openPos.length / pageCount));
+  const W = Math.max(G.width, CLEF_END + 2 * GHOST_PAD + chunk * GHOST_STEP);
+  let page = 0;
+  /** Pick mode: where each open ghost of the page is drawn (viewBox units), spread across the staff. */
+  let spots: GhostSpot[] = [];
+  function layoutPage() {
+    const mine = openPos.slice(page * chunk, (page + 1) * chunk);
+    const step = Math.min(GHOST_MAX_STEP, Math.max(GHOST_STEP, (W - CLEF_END - 2 * GHOST_PAD) / Math.max(1, mine.length)));
+    const start = CLEF_END + GHOST_PAD + ((W - CLEF_END - 2 * GHOST_PAD) - step * mine.length) / 2;
+    spots = mine.map((p, i) => ({ pos: p, x: start + step * i + step / 2, y: yOf(p) }));
+  }
+  layoutPage();
   const vb = { x: 0, y: top, width: W, height: bottom - top };
 
   // The slider has presentational children for assistive tech, so the live region is its sibling.
@@ -167,6 +196,51 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
   root.append(svg);
   wrap.append(root, status);
 
+  // Pick mode with several pages: Lower / Higher buttons (outside the slider, so they never take a staff tap).
+  const pagerLabel = document.createElement('span');
+  pagerLabel.className = 'staff-input__pager-label';
+  const pagerBtn = (text: string, label: string, delta: number) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'secondary staff-input__pager-btn';
+    b.textContent = text;
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => goPage(page + delta));
+    return b;
+  };
+  const lowerBtn = pagerBtn('‹ Lower', 'Show lower notes', -1);
+  const higherBtn = pagerBtn('Higher ›', 'Show higher notes', 1);
+  if (pageCount > 1) {
+    const pager = document.createElement('div');
+    pager.className = 'staff-input__pager';
+    pager.dataset.testid = 'staff-pager';
+    pager.append(lowerBtn, pagerLabel, higherBtn);
+    wrap.append(pager);
+  }
+  function updatePager() {
+    lowerBtn.disabled = page === 0;
+    higherBtn.disabled = page === pageCount - 1;
+    pagerLabel.textContent = `Notes ${page + 1} of ${pageCount}`;
+    wrap.dataset.page = String(page);
+  }
+  function goPage(n: number) {
+    const next = Math.min(pageCount - 1, Math.max(0, n));
+    if (next === page) return;
+    setGhost(null);
+    page = next;
+    layoutPage();
+    render();
+    updatePager();
+    say(`Showing ${spots.length} notes, page ${page + 1} of ${pageCount}.`);
+  }
+  /** Keyboard: move the ghost, turning to the page that has its open ghost. */
+  function stepGhost(delta: number) {
+    const pos = stepPosition(ghost, delta, low, high);
+    const at = opts.pick ? openPos.indexOf(pos) : -1;
+    if (at >= 0) goPage(Math.floor(at / chunk));
+    setGhost(pos);
+  }
+
   // ----- drawing -----
   function head(x: number, pos: number, cls: string) {
     const g = el('g', { class: 'staff-input__head', 'data-pos': pos });
@@ -193,9 +267,8 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
 
     if (opts.pick) {
       // Faint hollow heads on every OPEN position say "tap here"; a locked position draws nothing (its tap gives a hint).
-      openPos.forEach((p, i) => {
-        const x = CLEF_END + GHOST_PAD + GHOST_STEP * i + GHOST_STEP / 2;
-        const g = el('g', { class: `staff-input__open${i === 0 ? ' staff-input__open--first' : ''}`, 'data-pos': p });
+      spots.forEach(({ pos: p, x }, i) => {
+        const g = el('g', { class: `staff-input__open${i === 0 && page === 0 ? ' staff-input__open--first' : ''}`, 'data-pos': p });
         for (const l of ledgerLines(p)) g.append(el('line', { x1: x - GHOST_W / 2 - 3, x2: x + GHOST_W / 2 + 3, y1: yOf(l), y2: yOf(l), class: 'staff__ledger' }));
         g.append(el('path', { d: GLYPHS.noteheadWhole.path, transform: `translate(${x - GHOST_W / 2} ${yOf(p)}) scale(${G.glyphScale * GHOST_SCALE} ${-G.glyphScale * GHOST_SCALE})`, class: 'staff-input__open-head' }));
         notes.append(g);
@@ -268,7 +341,12 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     }
     highlight.setAttribute('y', String(yOf(pos) - G.space / 4));
     highlight.setAttribute('visibility', 'visible');
-    ghostLayer.append(head(NOTE_X, pos, 'staff-input__ghost'));
+    const spot = opts.pick ? spots.find((s) => s.pos === pos) : undefined;
+    if (spot) {
+      // Pick mode: light up the very ghost that will be chosen (a ring and a solid head, in its own column).
+      ghostLayer.append(el('circle', { cx: spot.x, cy: spot.y, r: GHOST_W * 0.95, class: 'staff-input__pick-ring' }));
+      ghostLayer.append(el('path', { d: GLYPHS.noteheadWhole.path, transform: `translate(${spot.x - GHOST_W / 2} ${spot.y}) scale(${G.glyphScale * GHOST_SCALE} ${-G.glyphScale * GHOST_SCALE})`, class: 'staff-input__ghost' }));
+    } else if (!opts.pick) ghostLayer.append(head(NOTE_X, pos, 'staff-input__ghost'));
     // Pips at both gutters: a finger can cover the middle ghost but not both edges.
     for (const x of [GUTTER_X, W - GUTTER_X]) {
       ghostLayer.append(el('circle', { cx: x, cy: yOf(pos), r: PIP_R, class: 'staff-input__pip' }));
@@ -316,8 +394,14 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
       e.clientY < box.top - SLIDE_OFF_SLACK ||
       e.clientY > box.top + box.height + SLIDE_OFF_SLACK;
     if (off) return setGhost(null);
-    const { y } = toViewBox(e.clientX, e.clientY, svg.getBoundingClientRect(), vb);
-    setGhost(snapPosition(y, low, high, G));
+    const rect = svg.getBoundingClientRect();
+    const pt = toViewBox(e.clientX, e.clientY, rect, vb);
+    if (opts.pick) {
+      const scale = rect.width && rect.height ? Math.min(rect.width / vb.width, rect.height / vb.height) : 1;
+      const near = nearestGhost(pt.x, pt.y, spots, captureRadius(spots, GHOST_CAPTURE_MIN_PX / scale, GHOST_CAPTURE_MAX_PX / scale));
+      if (near) return setGhost(near.pos);
+    }
+    setGhost(snapPosition(pt.y, low, high, G));
   }
 
   function endPointer() {
@@ -379,11 +463,11 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
     switch (e.key) {
       case 'ArrowUp':
       case 'ArrowRight':
-        setGhost(stepPosition(ghost, 1, low, high));
+        stepGhost(1);
         break;
       case 'ArrowDown':
       case 'ArrowLeft':
-        setGhost(stepPosition(ghost, -1, low, high));
+        stepGhost(-1);
         break;
       case 'Enter':
       case ' ':
@@ -421,6 +505,7 @@ export function createStaffInput(opts: StaffInputOptions): StaffInput {
   root.setAttribute('aria-valuetext', 'no note chosen');
   setEnabled(true);
   render();
+  updatePager();
 
   return {
     el: wrap,

@@ -18,7 +18,20 @@ const open = async (page: Page) => {
   await page.goto('/');
   await page.getByRole('button', { name: /Compose/ }).click();
 };
-const tapNote = (page: Page, id: string) => page.locator(`.staff-input__hit[data-note="${id}"]`).click();
+/**
+ * Tap a note the way a child does: on its ghost when it is open (taps pick the nearest ghost, #134), else along its
+ * line or space at the right-hand end, away from every ghost (a locked position, or a note on another page).
+ */
+async function tapNote(page: Page, id: string) {
+  const hit = page.locator(`.staff-input__hit[data-note="${id}"]`);
+  const pos = await hit.getAttribute('data-pos');
+  const head = page.locator(`.staff-input__open[data-pos="${pos}"] .staff-input__open-head`);
+  if (await head.count()) await head.click({ force: true });
+  else {
+    const box = (await hit.boundingBox())!;
+    await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2);
+  }
+}
 const noteCount = (page: Page) => page.locator('[data-testid="compose-song"] .staff-seq__group');
 
 test('with nothing mastered, Compose explains how to open it', async ({ page }) => {
