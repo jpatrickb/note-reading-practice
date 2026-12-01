@@ -897,3 +897,170 @@ supersede older entries by number; no older entry was edited.
 **D209. The edge rate limit is 20 requests per 10 seconds per IP, not 60 (supersedes D190's 60).** `infra/main.tf` and PR #107 set 20 per 10 s, with a 10 s block, for `/api/*` on both hostnames. The D190 claims that the owner enabled it and that it is applied at the first production deploy are not verified here: #112 is still open and labelled human-only.
 
 **D210. Letter Math 2nds and 3rds (owner, #25): the owner's 2026-11-24 direction, the 2026-11-29 outcome, and a conflict with D62.** On 2026-11-24 the owner decided to keep 2nds and 3rds, delete no item, and let kids move through them quickly, with transfer from the matching next-letter and skip items. D62 (2026-11-25) then allowed transfer only within a rung. #93 found no speed-up that kept the struggle guardrail. On 2026-11-29 the owner decided to keep Letter Math as it is (D175). So the 2026-11-24 transfer idea was not built, D62 stands, and the conflict is not recorded as resolved. The owner should confirm D62 or reopen transfer. #25 is still open with its labels.
+
+### 2026-12-01: Catch-up from merged PRs #144 and #148–#160 (D211–D227)
+
+Recorded by the scribe from each PR's "Proposed decisions", its review follow-ups and the code on `develop` at 8b2e1ce.
+Where the code and a PR text differed, the code is what is written here, and the difference is noted. D211–D227 do
+not edit any older entry. Where a new entry replaces an older one, the older entry is named and left as it was.
+Each entry says who decided it: "lead" (taken in a build PR, owner informed) or "owner". Pending owner decisions are
+listed in `docs/open-questions.md`, not here.
+
+**D211. Staff engraving: eighths, sixteenths, dots, rests and ties follow fixed rules (lead, #148).** Beams group notes
+within one beat (a dotted quarter in 6/8, 9/8 and 12/8), never across the middle of a bar. A beam slants at most one staff
+space, and only when the notes move steadily; otherwise it is flat. Stems go down from the middle line and up, and up
+below it; a beamed group follows its farthest note. A tie curves away from the stems, crosses bar lines, and its second
+note shows no accidental. Whole rests hang from the fourth line, half rests sit on the middle line, others are centred.
+Dots sit in spaces, one per distinct space in a chord. Spacing is proportional to duration, with a minimum. A shared
+helper, `tuneStaff(t)` (code: `src/core/tuneStaff.ts`; the PR text said `src/render/`), turns a Tune into staff options
+for later song and Melody Boss work. Compose splits bars with a dotted-quarter piece only when 1.5 beats remain, so
+tunes without eighths split as before. `tests/staff-sequence-baseline.test.ts` pins the output of the existing modes byte
+for byte. The proposed Frère Jacques eighths are not applied: they wait for the teacher check (#127).
+*Why:* the simplest rules a beginner can read, matching how students count.
+
+**D212. Compose: a tap picks the nearest open ghost note in 2D (lead, #153).** Within a capture radius, the chosen
+ghost is the nearest one; the tap shows a ring on it while the finger is down, release places it, sliding to another
+ghost changes it, and sliding off the staff cancels. If no ghost is in range, the old rule applies (the row at the tap
+height), so "tap anywhere along a line or space" and the locked-position hint still work. A locked row shows the band
+only, with no head. The radius in develop is `GHOST_CAPTURE_MIN_PX` 22 to `GHOST_CAPTURE_MAX_PX` 36 CSS px, scaled to the
+staff (`captureRadius` in `src/render/staffInput.ts`). The PR text gave one 22 px constant; that is not what develop has.
+Other `staffInput` modes (Place It, Key to Staff, Snowman) are unchanged; the behaviour is only in the `pick` option.
+*Why:* on phones the rows are 6 px apart, but the ghosts sit in separate columns, so the column carries the intent.
+
+**D213. Compose: open notes are paged on narrow screens, and the mis-tap limits are measured (lead, #153).** Compose
+shows 6 open notes per page where the device is touch or narrow (`FINGER_QUERY` in `src/ui/compose.ts`:
+`(pointer: coarse), (max-width: 999px)`; the PR text said 700 px, and develop is wider than that) and 9 elsewhere. Notes
+are split into evenly sized pages, lowest first, with 44 px Lower and Higher buttons and "Notes 1 of 3". A tap on an
+open note on another page still picks it by its row. Measured mis-tap rate (sigma 8 px, aimed at each ghost, 400 taps
+per page; `e2e/compose-taps.spec.ts`): the old row rule 32.8% to 63.7%; nearest ghost without paging 1.8% to 26.3%; this
+rule 1.5% to 6.2% across 390, 820 and 1180 px and 5, 9 and 17 open. The test fails above 10% or if the gain over the row
+rule is under 4x. 44 px targets cannot all fit for 17 notes in 358 px; the phone worst case, 6.2%, is accepted.
+*Why:* paging is the only way to keep ghosts far enough apart for a finger; the limits keep future layout changes honest.
+
+**D214. Restore from before the last sync (lead, #152).** The Save screen shows a two-step "Restore from before the last
+sync" card, only when the stored backup (`nrp:v1:sync-backup`) is valid and would change something. A restore is exactly
+the backup: a game the backup does not mention goes back to not started. The current progress is saved as the new
+backup first; if that write fails (quota), nothing changes. If sync is on, it is turned off on this device first and the
+card says so, because the next round would merge the restored (lower) progress straight back. If applying the backup
+throws, the old backup is put back. A corrupt, oversized or newer-format backup is left in place and the card says it
+was left alone. The date is shown only if it is plausible; otherwise the card says the device clock was off.
+*Why:* an exact "before the sync" state is the only one a family can reason about, and undo makes it safe. Nothing is dropped.
+
+**D215. End-of-session revisit for a near-perfect session with no silver yet (lead, #149 with #147).** In the last three
+questions of a session with at least `REVISIT_MIN` (10) answers and at least `REVISIT_ACCURACY` (85%) right, and no
+silver yet, the engine asks an open, never-missed item that was answered at least once and is not yet silver. Otherwise
+the usual finish runs. It is `Pacing.revisitNearEnd`: on by default, off in `STRICT_PACING`, and off for Letter Math
+(`src/core/letters.ts`). Letter Math stays off pending the owner's decision on #147. Measured: Letter Math's perfect first
+session with no silver goes from 3.3% to 0% with the revisit on; 90% learners from 8.2% to 5.7%; no honest learner's
+milestone changed in 651 comparisons; the informed guesser's rate is unchanged, because the trigger needs 85% right.
+*Why:* a perfect child should not finish with nothing; a guesser cannot reach the 85% trigger.
+
+**D216. Single-clef opening of 5 notes: not decided (pending owner, #141).** Measured: with one clef chosen and the three
+usual opening answers, an informed guesser earns 0.181 silver per run at 10 sessions and 0.57 at 60 in Name It, against
+the D174 bar of 0.05 and 0.087. Opening 5 notes (`openGentleStart`) brings this to 0.011 and 0.03, at the cost of the
+first silver arriving about one session later (a fast learner's first silver moves from 1.00 to 1.86 sessions of
+play). Develop applies `openGentleStart` only for Both with one clef already known (`app.ts`, `chosen.length > 1`), so an
+explicit single clef still opens 3. Five modes' single-clef guardrails are `it.fails` with a reference, marked UNFIXED.
+*Status:* open. The owner has not chosen between 3 and 5. This entry records the measurements only.
+
+**D217. Find All's 60-session informed-guesser rate is inside the margin, not equal to Name It (lead, #149 with #115).**
+Over 800 seeds, Find All earns 0.059 ± 0.009 silver per run at 60 sessions, Name It (both clefs) 0.037 ± 0.007, and the
+D174 limit is Name It plus 0.05 (0.087). It passes D174, so it is not an exception. The gap is real (about 0.02 to 0.04)
+and is recorded as a passing test with 120 seeds. The earlier 0.12 came from 25 seeds (standard error about 0.07). This
+closes D176's open gap; D176 is not edited.
+*Why:* the margin, not the noise, decides; a 25-seed figure is not evidence.
+
+**D218. Sync size limit is 8,000 characters, with a CI gate at 80% of it (supersedes the 3,600 limit in D206 and
+design §6a) (lead, #158).** The worst measured case before this change was 3,991 characters (12 modes, 556 items, a
+fully played profile); with the items from #155 and #157 it is about 4,240, and with 50% more about 6,360.
+`tests/sync-size.test.ts` fails when the worst case passes 6,400 (80%), so the limit is raised before a child hits it.
+`MAX_PUT_BYTES` follows the constant. The stuffing defence compares against the re-encode (plus 16 characters), not the
+limit, so the larger limit adds no room to stuff a record. Decode and re-encode cost a median 2.2 ms (p95 3.4 ms) in node,
+against the 10 ms Workers free limit.
+*Why:* the old limit came from the QR budget, not from the worst case a dedicated child can reach.
+
+**D219. A progress that is too large to sync stops retrying until the next hour (lead, #158).** The sync result `too_large`
+is kindly reported: "Nothing is lost: it is all safe on this device. Saving online will start again after an update to the
+app." It is also used when the code is over the limit before anything is sent, so nothing is sent. There is no retry
+timer. The stored wait `nextAllowedAt` is one hour (`MAX_STORED_WAIT_MS`), which every tab and reload honours, so at
+most one attempt an hour, at session end or app start. The pull half still runs. Local progress is never touched.
+*Why:* waiting cannot fix a size problem, and retrying only adds load.
+
+**D220. By-ear lanes: left out of muted sessions, never answerable blind, always leavable without a score (lead, #159
+with #157, #123 and #111).** A session started with sound off has no by-ear lane (`earGroups` on the mode). Echo, which is
+ear all the way, keeps its lane and its own message. If sound goes off while an ear question is up, the kid sees a kind
+message, the answer keys and "?" are disabled, and "Skip listening for now" replaces the question with another, with
+nothing scored. The rest of that session has no ear questions, even after sound comes back. Turning sound on replays the
+question and opens the keys.
+*Why:* an ear question is the one place sound is the content; a blind guess teaches nothing, and a locked question
+strands a child.
+
+**D221. Step or Skip by ear: a named first note, 14 answers, a gate, and a one-third cap (lead, #157 closing #109).**
+A new `hear` lane (canonical items 28 to 41, `ss:hear:<dir><size>`). A natural first note at octave 4, named and shown,
+is drawn independently of the item, so its place says nothing. The kid names the interval (2nd to 8th) and the
+direction: 14 answers and "?". Replay is unlimited (button and R key). The second note is never shown before the answer.
+Order: 2nd, 3rd, 5th and 8th both ways, then the 4th, then 6th and 7th. The lane opens once the reading lane has silver on
+2nd, 3rd, 5th and 8th and 12 silver reading items in all (`EAR_GATE_SILVER`); nobody is placed into it. At most a third of
+a session's questions are ear questions (`EAR_SHARE` = 1/3). Measured: with the gate, reading silver at 10 sessions is
+unchanged (12.6 alone, 12.5 with an ear lane at 60% accuracy). An informed guesser and a single-button masher earn
+nothing. **Documented residual (lead decision, owner informed, may veto):** a contour listener, who hears direction and
+near versus far and tosses a coin within each, earns 0.91 at 10 sessions and 1.88 at 40, above the 0.05 bar. That is a
+real ear skill (register and direction), not a blind guess; ceilings of 1.2 and 2.4 are asserted.
+*Why:* ear work needs the interval names first, must not slow reading, and placing sound-only items would be guessing.
+
+**D222. Snowman chord pairs: two chords per answer, all or nothing, are the guess-proof part of the quality ladder (lead,
+#155 closing #122).** A new `pair` lane: 12 pairs of two chords, four exact names, canonical items 41 to 52
+(`snow:pair:<chord>+<chord>`). They open once ten of the 14 single chords are silver, and never in placement. Pairs mix
+roots (B♭, E♭, F♯, A♭, D♭, C♯) and qualities (major, minor, diminished, augmented), with no double accidentals. Both
+chords stay on screen while the four notes are entered; a tap on any filled slot clears that note. Measured, pair lane
+alone (500 seeds): letters only, third-by-chance with a natural fifth, sign rules, and "fifth follows the root" earn
+0.000 to 0.036 silver per run, all at or under the bar. Honest learners who are right on each chord with probability p:
+95% earns all 12 pairs by 10 sessions; 90% earns 11.0 by 10 and 12.0 by 40; 85% earns 6.9 by 10 and 11.2 by 40; 80% crawls
+(5.8 of 12 at 40 sessions).
+*Why:* any single chord is a 1-in-2 guess for a sign-rule guesser; two chords are 1 in 4 or less.
+*Residual (lead decision, owner informed, may veto):* a guesser who knows every fifth exactly, and tosses a coin for each
+third, earns 0.07 to 0.08 (ceiling 0.12, above the 0.05 bar). Three-chord answers would close it, at the cost of tedious entry.
+
+**D223. Snowman single chords: the introduction is a documented exception to D174 (lead decision, owner informed, may
+veto; with D196).** The 14 single natural-root chords stay as the introduction and keep their order and answers. Their
+guessers, measured over 150 seeds at 10 sessions alone, are: letters only 0.00; a third-by-chance guesser 0.05; a sign-rule
+guesser 0.50; a "fifth follows the root" guesser 1.48. The last two are above the bar and are not met. Their ceilings are
+asserted (0.15 and 1.0) so they cannot get worse. The pairs of D222 are what makes the lane guess-proof.
+*Why:* a single chord is a 1-in-2 guess for a sign-rule guesser whatever the root; a pair of chords is not.
+
+**D224. One playing window at a time; the play lock fails open (lead, #156).** A session or placement round holds a lock.
+A second window asks "You're playing in another window. Play here instead?"; yes takes over, and the first window ends
+calmly with a note, keeping what it saved. The lock uses Web Locks where they exist, otherwise a heartbeat key
+`nrp:v1:play` (beat 3 s, dead after 10 s). The lock never blocks play: a takeover starts the session within 1 s whatever
+the browser does (granted, refused, throws, or never answers), and that start is never asked about again. A play key that
+cannot be written means "no lock", not "ended". A property test covers 300 random browser behaviours.
+*Why:* this removes concurrent sessions and the multi-tab guessing gain without ever blocking a child.
+
+**D225. Saves merge with what is stored; a deliberate replacement wins through a generation id; unusable stored data is never
+overwritten (lead, #156).** A save writes plainly when storage has not changed since this tab's last write; otherwise it
+merges per item. A merge keeps the further-along record and never lowers a level; a miss on either side ends a lane's run.
+Load a code, reset and restore write a generation id (`nrp:v1:gen`). Only a present, different id means the progress was
+replaced; a missing id keeps memory, and nobody writes an id back. A stale tab's session ends between questions, with a
+note, after at most one lost answer. Unusable stored text (a newer game, or damaged) is never overwritten: it is kept
+aside as up to three copies (`<key>:unreadable[2|3]`), and when there is no room nothing is overwritten. The family is
+told once, kindly. Measured: a save costs 2 reads and 1 write (about 0.05 ms plain, 0.34 ms merging). Four tabs answering
+at once merge-only earn 0.113 silver per run, against 0.037 with turns, and that gain is what the lock removes.
+*Why:* a replacement must win, and no child's data may be lost to a stale or unreadable copy.
+
+**D226. Test stability: the iPad WebKit e2e job runs in three shards, and time budgets scale there (lead, #144, #151, CI).**
+The `ipad-webkit` project is split into three shards (`.github/workflows/ci.yml`), and `budget()` (`e2e/support/budget.ts`)
+scales the test timeouts by 2.5 there (the project's default is 75 s). `ci-ok` still needs every shard. Other flake fixes
+in #144 and #151: Letter Math's steady-reaction session is seeded, so a perfect session always earns silver in CI (about
+2.7% of unseeded sessions did not); Compose's button check is one `page.evaluate`, not one round trip per button; and the
+teacher add-student form clears only if its fields still hold what was submitted (a real app race, fixed in
+`src/teacher/main.ts`, not a test race).
+*Why:* the iPad job takes about 2.5x as long as desktop Chromium, and the race was in the app.
+
+**D227. No absolute time or CPU assertions in CI tests; time-dependent e2e tests run on a fixed clock (lead, #160, #151,
+#149).** The sync CPU-time assertions moved to `tests/measure/sync-cpu.measure.ts` (not in CI); the size gates and an exact
+count of codec operations stay in `tests/sync-size.test.ts`. Time-dependent e2e tests use `e2e/support/fixedClock.ts`
+(one instant and time zone for the page, the mocked server and the fixtures); the teacher cases use two zones and assert
+the exact label. Fixed dates in 2029 are valid for builds from mid-2024 to mid-2029. Long-horizon guardrail rates use at
+least 100 seeds: 25 seeds gave a standard error of 0.04 and a false alarm (#115). Other e2e specs use `Date.now()` only
+relatively; the scan found no day-name or week assertions.
+*Why:* CI machines are loaded unevenly; a fixed clock and enough seeds make the same test mean the same thing every run.
