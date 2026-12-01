@@ -9,11 +9,11 @@ through a website.
 
 ## Status
 
-**Phase: Phase 1 done and most of Phases 2 and 3 on `develop`** (as of 2026-11-30); the first production
-release (v0.1.0) is still pending. The game has a "Name It" drill (staff → note name), an in-browser adaptive
-engine, a mastery keyboard, progress codes, optional anonymous sync with a teacher page, and modes for
-letters, placement, key signatures, intervals, chords, relative pitch, phrases and songs. See
-[docs/roadmap.md](docs/roadmap.md).
+**Phase: Phases 1 to 3 built on `develop`** (as of 2026-12-01); the first production release (v0.1.0) is still
+pending, and the owner's and teacher's checks are open. The game has a "Name It" drill (staff → note name), an
+in-browser adaptive engine, a mastery keyboard, progress codes, optional anonymous sync with a teacher page, and
+modes for letters, placement, key signatures, intervals, chords, relative pitch (including by-ear lanes), phrases,
+songs and a free composition sandbox. See [docs/roadmap.md](docs/roadmap.md).
 
 **Letter Math** (pick it on the home screen) drills the musical alphabet with no staff: next letter
 up and down, skips, then 2nd–8th intervals. It uses the same adaptive engine: each game mode supplies

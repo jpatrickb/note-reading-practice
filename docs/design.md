@@ -202,7 +202,7 @@ Sync is optional. The app is complete without it, and nothing in it names a stud
   (`GET|PUT /api/sync`, `POST /api/sync/batch`, `GET /api/health`). PUT is compare-and-set on the record
   version; a conflict returns the current record, and the client merges and retries.
 - **Stored:** an HMAC-SHA256 of the code (keyed by a Terraform-generated pepper that is never rotated), the
-  canonical progress code (at most 3,600 characters), its version and a timestamp. Records not written for
+  canonical progress code (at most 8,000 characters, with a CI gate at 80% of it; D218), its version and a timestamp. Records not written for
   400 days are deleted by a scheduled job.
 - **Guessing:** the code travels in a header, never in a URL. Miss budgets per client and per IPv6 /48 are
   reserved before each lookup, and a create on a taken code reveals nothing. The edge rule allows 20
@@ -210,7 +210,8 @@ Sync is optional. The app is complete without it, and nothing in it names a stud
 - **Client:** merges per mode (medals are never lost, unlocks are OR'd, the earliest silver day is kept, and
   the speed baseline comes from the side with more coded answers), so two devices settle on the same code.
   Sync runs at start, session end, on return online and on request, never during a game. Failures back off
-  and honour Retry-After. A server date is trusted only if it is plausible and agrees with this device's clock
+  and honour Retry-After. A progress too large to sync (`too_large`) waits an hour between tries and is never
+  touched locally (D219). A server date is trusted only if it is plausible and agrees with this device's clock
   (or a second check agrees).
 - **Stop syncing** forgets the code on this device only; retention removes the record later.
 
@@ -244,7 +245,8 @@ With about fifteen games planned, one long list is hard for a child to read (#10
   on the signs. One tap starts a game; there is no start panel.
 - **"Almost yours"** lists real next unlocks from the existing rules. **Suggested** games (one review, one new)
   are an outline only. Suggestions earn nothing (D12, D14).
-- **One clef switch** (Treble / Bass / Both) for every clef-based game, replacing the per-game choice. Both
+- **One clef switch** (Treble / Bass / Both) for every clef-based game in the new menu. Per-game lane choices
+  (D135) are kept and untouched by it (D193). Both
   is the default and starts gently: one clef until five silver notes, then both (D193, D195).
 - **Locked games stay visible** with a kind reason, and nothing is locked just to create a goal (D133 rules).
 
