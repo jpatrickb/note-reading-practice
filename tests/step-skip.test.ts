@@ -19,7 +19,7 @@ import {
 import { seededRng } from './helpers';
 import { honestLearner, masher, randomGuesser, simulate } from './sim';
 
-const items = STEP_SKIP.items;
+const items = STEP_SKIP.items.filter((i) => !i.ear); // the reading lanes (the by-ear lane is in step-skip-ear.test.ts)
 const GROUPS = ['treble', 'bass'];
 
 describe('Step or Skip items', () => {
