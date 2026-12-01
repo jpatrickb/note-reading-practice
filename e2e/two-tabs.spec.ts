@@ -241,7 +241,6 @@ test.describe('two tabs, one browser', () => {
     await answer(a, 4);
     await stop(a);
     const aN = sumN(await read(a, LM));
-    await b.reload(); // keep the deaf script but start from the stored backup screen
     await b.getByRole('button', { name: /Save/ }).first().click();
     await b.getByTestId('restore-start').click();
     await b.getByTestId('restore-confirm').click();
@@ -397,7 +396,7 @@ test.describe('two tabs with sync on', () => {
       return json(200, { version: api.record.version, updatedAt: Date.now() });
     });
   }
-  async function syncTabs(context: BrowserContext, api: Parameters<typeof mock>[1], seed: { letters?: StudentState }) {
+  async function syncTabs(context: BrowserContext, api: Parameters<typeof mock>[1], seed: { letters?: StudentState }, deafA = false) {
     await mock(context, api);
     await context.addInitScript(
       ([letters, code]) => {
@@ -410,6 +409,7 @@ test.describe('two tabs with sync on', () => {
     );
     const a = await context.newPage();
     const b = await context.newPage();
+    if (deafA) await a.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
     await a.goto('/');
     await b.goto('/');
     return { a, b };
@@ -441,7 +441,7 @@ test.describe('two tabs with sync on', () => {
     const low = lowerLetters();
     const lowProgress = encodeProfile({ letters: low }, Date.now());
     const api = { record: { progress: lowProgress, version: 100 } as { progress: string; version: number } | null, puts: 0, hold: null as Promise<void> | null };
-    const { a, b } = await syncTabs(context, api, { letters: played.letters! });
+    const { a, b } = await syncTabs(context, api, { letters: played.letters! }, true); // A misses the storage event: only the round's own check can stop it
     let release!: () => void;
     api.hold = new Promise<void>((r) => (release = r));
     await a.getByRole('button', { name: /Save/ }).first().click();
@@ -450,6 +450,6 @@ test.describe('two tabs with sync on', () => {
     release();
     await a.waitForTimeout(2500);
     expect(api.puts).toBe(0); // A's old, higher progress was not sent
-    expect(medals(await read(a, LM))).toBe(medals(low));
+    expect(medals(await read(b, LM))).toBe(medals(low));
   });
 });
