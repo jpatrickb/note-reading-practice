@@ -80,7 +80,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Roomy on purpose: Ubuntu's package mirror has taken over 15 min to install WebKit's libraries.
+    # The tests themselves have their own, tighter limit below.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +135,7 @@ jobs:
         if: steps.pw-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps ${{ matrix.browser }}
       - name: End-to-end tests (${{ matrix.project }} ${{ matrix.shard-name }})
+        timeout-minutes: 20
         run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
