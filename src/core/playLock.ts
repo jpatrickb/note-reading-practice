@@ -39,6 +39,8 @@ export class PlayLock {
   private releaseWeb: (() => void) | null = null;
   private beat: unknown = null;
   private inflight: Promise<LockResult> | null = null;
+  /** The window let go while a request was still on its way: if it is granted late, it is given straight back. */
+  private cancelled = false;
   private readonly id: string;
 
   constructor(
@@ -58,6 +60,7 @@ export class PlayLock {
     if (this.held) return Promise.resolve('got');
     // One request in flight per window: asking again (a double tap) joins it, and a takeover waits for it to finish first,
     // so a window can never take the lock from itself.
+    this.cancelled = false; // wanted (again)
     if (this.inflight && !steal) return this.inflight;
     const before: Promise<unknown> = this.inflight ?? Promise.resolve();
     const p: Promise<LockResult> = before.then(() => (this.held ? 'got' : this.env.locks ? this.acquireWeb(this.env.locks, steal) : this.acquireHeartbeat(steal)));
@@ -69,6 +72,7 @@ export class PlayLock {
   }
 
   release(): void {
+    if (this.inflight && !this.held) this.cancelled = true;
     if (this.releaseWeb) {
       const done = this.releaseWeb;
       this.releaseWeb = null;
@@ -123,6 +127,11 @@ export class PlayLock {
       try {
         const request = locks.request(LOCK_NAME, steal ? { steal: true } : { ifAvailable: true }, (lock) => {
           if (!lock) {
+            done('busy');
+            return;
+          }
+          if (this.cancelled) {
+            // Granted after the child had already left: hold nothing, so no other window is asked about it.
             done('busy');
             return;
           }

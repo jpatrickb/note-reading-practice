@@ -14,7 +14,7 @@
 // alone, so nothing changes under the running engine; the next `refresh` after the session folds it in.
 
 import { type Profile } from './codec';
-import type { StudentState } from './engine';
+import { PARAMS, type StudentState } from './engine';
 import { mergeStates } from './merge';
 import { CORE_MODES, type CoreMode } from './modes';
 import { type KeyValueStore, parseState, stateKey } from './storage';
@@ -85,11 +85,27 @@ export function assignState(target: StudentState, source: StudentState): void {
   Object.assign(target, source);
 }
 
+/**
+ * The stored state, for a tab with nothing of its own to protect. Nothing is lowered: a level this tab holds that storage
+ * lacks (an older build overwrote it), practice days and items it knows are kept too.
+ */
+function adoptStored(mine: StudentState, stored: StudentState): StudentState {
+  const out: StudentState = { ...stored, items: { ...stored.items } };
+  for (const [id, it] of Object.entries(mine.items)) {
+    const s = out.items[id];
+    out.items[id] = !s ? { ...it } : s.best >= it.best && (s.unlocked || !it.unlocked) ? s : { ...s, best: Math.max(s.best, it.best) as 0 | 1 | 2, unlocked: s.unlocked || it.unlocked };
+  }
+  out.practiceDays = [...new Set([...stored.practiceDays, ...mine.practiceDays])].sort((x, y) => x - y).slice(-PARAMS.maxPracticeDays);
+  return out;
+}
+
 export class ProfileStore {
   /** The generation this tab's progress belongs to. */
   private gen: string | null = null;
   /** The text each key held when this tab last wrote or read it: unchanged since = nobody else wrote, no merge needed. */
   private readonly seen = new Map<string, string | null>();
+  /** What this tab's own copy of each mode looked like (as text) when it last read or wrote storage: unchanged since = no local answers to protect. */
+  private readonly mine = new Map<string, string>();
 
   constructor(
     private readonly store: KeyValueStore,
@@ -116,6 +132,7 @@ export class ProfileStore {
       if (parsed.kind === 'ok' || parsed.kind === 'none') this.seen.set(stateKey(m.engine), raw);
       else this.seen.delete(stateKey(m.engine));
       profile[m.id] = parsed.kind === 'ok' ? parsed.state : m.engine.newStudent();
+      this.mine.set(stateKey(m.engine), JSON.stringify(profile[m.id]));
     }
     return profile as Profile;
   }
@@ -152,9 +169,11 @@ export class ProfileStore {
     const raw = this.get(key);
     if (raw === undefined) return 'failed';
     let text: string;
+    let memText: string; // what this tab's own copy looks like afterwards
     let adopt: StudentState | null = null;
     if (raw === this.seen.get(key)) {
       text = JSON.stringify(state);
+      memText = text;
     } else {
       const stored = parseState(raw, mode.engine);
       if (stored.kind === 'newer') return 'newer';
@@ -163,6 +182,7 @@ export class ProfileStore {
       const merged = stored.kind === 'ok' ? mergeStates(state, stored.state) : state;
       text = JSON.stringify(merged);
       if (!live && merged !== state) adopt = merged;
+      memText = !live || merged === state ? text : JSON.stringify(state);
     }
     try {
       if (text !== raw) this.store.setItem(key, text);
@@ -173,6 +193,7 @@ export class ProfileStore {
     // Only when this tab's memory holds everything stored can the next save skip the merge.
     if (!live || raw === this.seen.get(key)) this.seen.set(key, text);
     else this.seen.delete(key);
+    this.mine.set(key, memText);
     return 'saved';
   }
 
@@ -213,6 +234,7 @@ export class ProfileStore {
         const mine = profile[m.id];
         if (mine) assignState(mine, next);
         else profile[m.id] = next;
+        this.mine.set(key, JSON.stringify(next));
       }
       return 'replaced';
     }
@@ -229,13 +251,19 @@ export class ProfileStore {
       if (stored.kind !== 'ok') continue;
       if (!mine) {
         profile[m.id] = stored.state;
+        this.mine.set(key, JSON.stringify(stored.state));
         changed = true;
       } else {
-        const merged = mergeStates(mine, stored.state);
-        if (JSON.stringify(merged) !== JSON.stringify(mine)) {
-          assignState(mine, merged);
+        const now = JSON.stringify(mine);
+        // This tab has answered nothing since it last read or wrote storage: there is nothing local to protect, so the
+        // stored state is taken as it is (runs included; they only fall when answers really were concurrent). Levels,
+        // practice days and items it knows that storage lacks are still kept: nothing is ever lowered.
+        const next = now === this.mine.get(key) ? adoptStored(mine, stored.state) : mergeStates(mine, stored.state);
+        if (JSON.stringify(next) !== now) {
+          assignState(mine, next);
           changed = true;
         }
+        this.mine.set(key, JSON.stringify(mine));
       }
     }
     return changed ? 'merged' : 'same';
@@ -249,6 +277,7 @@ export class ProfileStore {
       const raw = this.get(key) ?? null;
       if (['ok', 'none'].includes(parseState(raw, m.engine).kind)) this.seen.set(key, raw);
       else this.seen.delete(key);
+      this.mine.delete(key); // memory was replaced by code outside this class: unknown, so merged (not adopted) next time
     }
   }
 
@@ -281,7 +310,10 @@ export class ProfileStore {
       return 'failed';
     }
     this.gen = gen;
-    for (const m of touched) this.seen.set(stateKey(m.engine), JSON.stringify(profile[m.id]));
+    for (const m of touched) {
+      this.seen.set(stateKey(m.engine), JSON.stringify(profile[m.id]));
+      this.mine.set(stateKey(m.engine), JSON.stringify(profile[m.id]));
+    }
     return 'replaced';
   }
 

@@ -307,7 +307,7 @@ export class App {
       // Told at once, and the session ends at its next safe point: at most this one answer is lost.
       this.interrupt = true;
       this.noted = true;
-      this.toast('Your progress was replaced in another window, so this practice isn’t being kept. Let’s start again from there.', 'unlock');
+      this.showNotice('Your progress was replaced in another window, so this practice isn’t being kept. Let’s start again from there.');
     }
     // Progress that cannot be saved is said once, kindly (it stays in memory and is never written over a newer game's).
     if (outcome === 'newer') this.noteOnce('newer', 'This device has progress from a newer version of the game, so playing here isn’t being saved. Please update the game, or ask a grown-up.');
@@ -318,15 +318,42 @@ export class App {
   private noteOnce(key: string, text: string): void {
     if (this.notes.has(key)) return;
     this.notes.add(key);
-    this.toast(text, 'unlock');
+    this.notice(text);
+  }
+
+  /** Notices said while a session runs wait until it is over: never over a question. */
+  private queued: string[] = [];
+  private notice(text: string): void {
+    if (this.root.dataset.screen === 'play') this.queued.push(text);
+    else this.showNotice(text);
+  }
+
+  /**
+   * A longer note (about 25 words): it stays until the OK is tapped, or for a reading time of at least 8 s, and is
+   * announced politely (the toasts host is a polite live region). The short celebration toasts are unchanged.
+   */
+  private showNotice(text: string): void {
+    let host = document.querySelector('.toasts');
+    if (!host) document.body.append((host = h('div', { class: 'toasts', 'aria-live': 'polite' })));
+    const note = h(
+      'div',
+      { class: 'toast toast--unlock toast--notice', 'data-testid': 'notice' },
+      icon('lock', 'toast__icon'),
+      h('span', {}, text),
+      h('button', { class: 'secondary toast__ok', 'data-testid': 'notice-ok', onClick: () => note.remove() }, 'OK'),
+    );
+    host.append(note);
+    const readMs = Math.max(8000, text.split(/\s+/).length * 400 + 4000);
+    window.setTimeout(() => note.classList.add('toast--out'), readMs);
+    window.setTimeout(() => note.remove(), readMs + 600);
   }
 
   /** Another window took the play lock (the family chose to play there), or progress moved on while this page was away: this session ends calmly, with what it saved. */
   private playTakenOver(note: string): void {
     if (!PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) return;
     const answered = this.session && !this.placing ? summarize(this.session).total > 0 : false;
-    this.toast(note, 'unlock');
     this.go(answered ? 'summary' : 'home');
+    this.showNotice(note); // after the screen changed: it is read on the summary or home, not over a question
   }
 
   /**
@@ -444,6 +471,7 @@ export class App {
         }),
     }[screen];
     this.root.append(render());
+    if (screen !== 'play' && this.queued.length > 0) for (const q of this.queued.splice(0)) this.showNotice(q);
     (this.root.querySelector('[data-autofocus]') as HTMLElement | null)?.focus();
   }
 

@@ -29,7 +29,7 @@ class Mem implements KeyValueStore {
 type Condition = 'one tab' | 'tabs at the same time (merge only)' | 'tabs take turns (play lock)';
 
 /** Silver earned per run over 10 days. */
-async function silverPerRun(cond: Condition, tabs: number, seed: number): Promise<number> {
+async function silverPerRun(cond: Condition, tabs: number, seed: number, honest = false): Promise<number> {
   const rng = seededRng(seed);
   const cutRng = seededRng(seed * 7919 + 1);
   const store = new Mem();
@@ -42,7 +42,14 @@ async function silverPerRun(cond: Condition, tabs: number, seed: number): Promis
     return tab;
   });
   let silver = 0;
-  const guess = (state: Tab['profile'][string]) => {
+  const guess = (state: Tab['profile'][string], id?: string): string => {
+    // An honest, fast child: right 95% of the time, otherwise a wrong answer.
+    if (honest && id) {
+      const right = nameEngine.answerOf(id);
+      if (rng() < 0.95) return right;
+      const others = [...new Set(nameEngine.set.items.map((i) => nameEngine.answerOf(i.id)))].filter((a) => a !== right);
+      return others[Math.floor(rng() * others.length)]!;
+    }
     const answers = [...new Set(nameEngine.set.items.filter((i) => BOTH.includes(nameEngine.set.groupOf(i)) && state.items[i.id]!.unlocked).map((i) => nameEngine.answerOf(i.id)))];
     return answers[Math.floor(rng() * answers.length)]!;
   };
@@ -52,9 +59,9 @@ async function silverPerRun(cond: Condition, tabs: number, seed: number): Promis
     const cuts = Array.from({ length: tabs }, () => (cutRng() < 0.5 ? 5 + Math.floor(cutRng() * 11) : null));
     const step = (t: Tab, session: ReturnType<typeof startSession>) => {
       const state = t.profile.name!;
-      nextQuestion(session, state, now, rng);
-      now += 300 + Math.floor(rng() * 100);
-      const res = submit(session, state, guess(state), now);
+      const q = nextQuestion(session, state, now, rng);
+      now += honest ? 900 : 300 + Math.floor(rng() * 100);
+      const res = submit(session, state, guess(state, q.itemId), now);
       silver += res.events.filter((e) => e.kind === 'silver').length;
       now += res.outcome === 'correct' ? 800 : 4000;
       t.ps.saveMode(state, NAME, true);
@@ -100,9 +107,9 @@ async function silverPerRun(cond: Condition, tabs: number, seed: number): Promis
   return silver;
 }
 
-async function mean(cond: Condition, tabs: number): Promise<number> {
+async function mean(cond: Condition, tabs: number, honest = false): Promise<number> {
   let total = 0;
-  for (let seed = 1; seed <= SEEDS; seed++) total += await silverPerRun(cond, tabs, seed);
+  for (let seed = 1; seed <= SEEDS; seed++) total += await silverPerRun(cond, tabs, seed, honest);
   return total / SEEDS;
 }
 
@@ -115,6 +122,19 @@ describe('an informed guesser gains nothing from extra tabs', () => {
       console.info(`${tabs} tabs, silver per run: one tab ${one.toFixed(3)}, taking turns ${turns.toFixed(3)}, at the same time (merge only, no lock) ${together.toFixed(3)}`);
       // Taking turns is the same play as one tab (same seeds, same questions, same cut points): the difference is zero up to noise.
       expect(Math.abs(turns - one)).toBeLessThanOrEqual(0.04);
+    });
+  }
+});
+
+// The other side of the same coin: windows that take turns must not cost an honest, fast child anything either (an idle
+// window used to keep an old, shorter run of right answers and pull the saved run down to it, slowing the fast track).
+describe('an honest child loses nothing to extra windows', () => {
+  for (const tabs of [2, 4]) {
+    it(`${tabs} windows taking turns earn what one tab earns (${SEEDS} seeds)`, { timeout: 300_000 }, async () => {
+      const one = await mean('one tab', tabs, true);
+      const turns = await mean('tabs take turns (play lock)', tabs, true);
+      console.info(`${tabs} tabs, honest child, silver per run: one tab ${one.toFixed(2)}, taking turns ${turns.toFixed(2)}`);
+      expect(turns).toBeGreaterThanOrEqual(one - 0.25);
     });
   }
 });
