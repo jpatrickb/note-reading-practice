@@ -53,8 +53,10 @@ const TYPES: Record<string, string> = {
  */
 async function serveDist() {
   let version = '';
+  let swDelayMs = 0;
   const server = createServer(async (req, res) => {
     const path = new URL(req.url!, 'http://x').pathname;
+    if (path === '/sw.js' && swDelayMs) await new Promise((r) => setTimeout(r, swDelayMs));
     const file = normalize(join('dist', path.endsWith('/') ? `${path}index.html` : path));
     try {
       let body: Buffer | string = await readFile(file);
@@ -68,7 +70,7 @@ async function serveDist() {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
-    deploy: (v: string) => (version = v),
+    deploy: (v: string, delayMs = 0) => ((version = v), (swDelayMs = delayMs)),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
@@ -100,6 +102,69 @@ test('the manifest is linked and valid, and its icons load', async ({ page, requ
 
   const touch = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href');
   expect(pngSize(await (await request.get(new URL(touch!, page.url()).href)).body())).toBe('180x180');
+});
+
+// #173: on a first visit the page loads exactly once. The very first worker claims the page within milliseconds; it
+// once looked like an "update" and reloaded the page (seen on iPad WebKit, 150 ms after sw.js was fetched). Runs
+// on every project, WebKit included, with a fresh context each time.
+test('a first visit loads the page once: no reload when the first worker takes over, and no update banner', async ({ page }) => {
+  test.skip(!!process.env.E2E_BASE_URL, 'counts a local build');
+  const documents: string[] = [];
+  page.on('request', (r) => {
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) documents.push(r.url());
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Note Reader/ })).toBeVisible();
+  await waitForServiceWorker(page);
+  // Longer than the 3 s fallback reload an applied update has, so a late reload cannot slip past.
+  await page.waitForTimeout(4000);
+  await expect(page.getByTestId('update-ready')).toHaveCount(0);
+  expect(documents).toHaveLength(1);
+  expect(await page.evaluate(() => performance.getEntriesByType('navigation').length)).toBe(1);
+});
+
+// Successive real updates in ONE tab, at an untouched home, all apply by themselves (no tap, no banner): the
+// loop guard's mark is cleared at startup once an apply worked (resetAppliedMark). Every project, WebKit included.
+test.describe('successive updates in one tab', () => {
+  const countLoads = (page: Page) => page.addInitScript(() => sessionStorage.setItem('loads', String(Number(sessionStorage.getItem('loads') ?? 0) + 1)));
+  const loads = (page: Page) => page.evaluate(() => sessionStorage.getItem('loads')).catch(() => null);
+
+  test('two updates in a row both apply at launch without a tap', async ({ page }) => {
+    test.skip(!!process.env.E2E_BASE_URL, 'needs a local build to "deploy" new versions');
+    const site = await serveDist();
+    await countLoads(page);
+    await page.goto(site.url);
+    await waitForServiceWorker(page); // load 1
+    site.deploy('v2');
+    await page.reload(); // load 2, finds v2, applies by itself: load 3
+    await expect.poll(() => loads(page), { timeout: 15_000 }).toBe('3');
+    await expect.poll(() => hasWaitingWorker(page)).toBe(false);
+    site.deploy('v3');
+    await page.reload(); // load 4, finds v3, applies by itself: load 5
+    await expect.poll(() => loads(page), { timeout: 15_000 }).toBe('5');
+    await expect.poll(() => hasWaitingWorker(page)).toBe(false);
+    await expectMenu(page);
+    await expect(page.getByTestId('update-ready')).toHaveCount(0);
+    await site.close();
+  });
+
+  test('an update found right after the startup check (a slow sw.js) still applies by itself', async ({ page }) => {
+    test.skip(!!process.env.E2E_BASE_URL, 'needs a local build to "deploy" new versions');
+    const site = await serveDist();
+    await countLoads(page);
+    await page.goto(site.url);
+    await waitForServiceWorker(page);
+    site.deploy('v2');
+    await page.reload();
+    await expect.poll(() => loads(page), { timeout: 15_000 }).toBe('3');
+    // v3 is found only 1.5 s after the page started: after registration and the startup check.
+    site.deploy('v3', 1500);
+    await page.reload(); // load 4
+    await expect.poll(() => loads(page), { timeout: 20_000 }).toBe('5');
+    await expect.poll(() => hasWaitingWorker(page)).toBe(false);
+    await expect(page.getByTestId('update-ready')).toHaveCount(0);
+    await site.close();
+  });
 });
 
 test.describe('service worker (Chromium only)', () => {
