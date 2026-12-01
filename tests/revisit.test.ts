@@ -66,15 +66,18 @@ describe('end-of-session revisit', () => {
     expect(picks.size).toBeGreaterThan(1);
   });
 
-  it("is off for Letter Math (owner-tuned pacing, #25) and in STRICT pacing, where 'revisit' is 'finish'", () => {
+  it("is on for Letter Math (#147; its other pacing stays owner-tuned, #25) and off in STRICT pacing, where 'revisit' is 'finish'", () => {
     const { engine } = LETTER_MATH_MODE;
+    expect(engine.set.pacing?.revisitNearEnd).not.toBe(false);
     const state = engine.newStudent();
     const first = engine.set.groups[LETTER_GROUP]![0]!;
     Object.assign(state.items[first.id]!, { n: 1, c: 1 });
-    const others = engine.set.groups[LETTER_GROUP]!.slice(1, 3);
     const picks = new Set(Array.from({ length: 60 }, (_, i) => engine.selectItem(state, [LETTER_GROUP], T0, seededRng(i), [], 'revisit')));
-    expect(picks.size).toBeGreaterThan(1);
-    expect([...picks].some((id) => others.some((o) => o.id === id))).toBe(true);
-    expect(createEngine(nameEngine.set, { ...PACING, revisitNearEnd: false }).selectItem).toBeTypeOf('function');
+    expect([...picks]).toEqual([first.id]);
+    const strict = createEngine(LETTER_MATH_MODE.engine.set, { ...PACING, revisitNearEnd: false });
+    const others = engine.set.groups[LETTER_GROUP]!.slice(1, 3);
+    const strictPicks = new Set(Array.from({ length: 60 }, (_, i) => strict.selectItem(state, [LETTER_GROUP], T0, seededRng(i), [], 'revisit')));
+    expect(strictPicks.size).toBeGreaterThan(1);
+    expect([...strictPicks].some((id) => others.some((o) => o.id === id))).toBe(true);
   });
 });
