@@ -18,6 +18,11 @@ describe('precacheList', () => {
     expect(precacheList(files)).toEqual(['./', 'assets/index-abc.js', 'assets/index-def.css', 'assets/modes-xyz.js', 'icons/icon-192.png', 'manifest.webmanifest']);
   });
 
+  it('leaves the sound-check page and its own files out too', () => {
+    const files = [...DIST, 'sound-check.html', 'assets/sound-check-abc.js', 'assets/sound-check-def.css'];
+    expect(precacheList(files)).toEqual(precacheList(DIST));
+  });
+
   it('normalizes Windows paths and skips dotfiles', () => {
     expect(precacheList(['index.html', 'assets\\a.js', '.DS_Store', 'icons/.keep'])).toEqual(['./', 'assets/a.js']);
   });
