@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame } from './support/menu';
 
 // Key Signatures: a signature on the staff, answered with the letter pad and its ♯/♭ keys.
 
@@ -25,8 +26,7 @@ const itemId = async (page: Page) => (await page.getByTestId('ks-question').getA
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Key Signatures/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'keysig');
   await skipPlacement(page);
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
 }
@@ -59,6 +59,9 @@ test('spell three notes in a key: the signature changes some of them', async ({ 
     const items: Record<string, unknown> = {};
     for (const k of ['G', 'F', 'D', 'Bb', 'C', 'A', 'Eb', 'E', 'Ab']) items[`ks:treble:${k}`] = it;
     items['ks:treble:in:G'] = open;
+    // A treble reader's real choice (a lanes entry). With nothing chosen the switch is Both, the bass lane joins once treble is
+    // solid, and its extra questions can use up the 20 of the session before the spelling question comes up.
+    if (!localStorage.getItem('nrp:v1:settings')) localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], lanes: { keysig: ['treble'] }, muted: false }));
     if (!localStorage.getItem('nrp:v1:state:keysig')) {
       localStorage.setItem('nrp:v1:state:keysig', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
     }

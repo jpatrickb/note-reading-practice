@@ -37,6 +37,11 @@ export function isNewPlayer(profile: Profile): boolean {
   return Object.values(profile).reduce((n, s) => n + answered(s), 0) < SESSION_LENGTH;
 }
 
+/** Has the kid earned anything yet: at least one note at silver or better, in any game? */
+export function hasEarned(profile: Profile): boolean {
+  return Object.values(profile).some((s) => s && Object.values(s.items).some((it) => it.best > 0));
+}
+
 /** A stable pseudo-random number from the day and a game id, so ties break the same way all day. */
 function daily(day: number, id: string): number {
   let h = 2166136261 ^ day;

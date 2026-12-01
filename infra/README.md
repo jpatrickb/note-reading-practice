@@ -169,6 +169,68 @@ together can use up the day's quota; then sync (not the game) fails until 00:00 
 against the same quota as production. If that ever happens, the fixes are a lower WAF limit, a paid D1 plan, or
 a Cloudflare Turnstile/challenge in front of `/api/*`.
 
+## Caching of built files (#174)
+
+- **Real 404s.** `public/404.html` stops Pages' SPA fallback. Before, a missing `/assets/x.js` was `200 text/html`
+  with a one-year `immutable` rule, and the edge kept it (`cf-cache-status: HIT`). Now a missing file is a 404 with
+  `no-store`.
+- **New directory.** Vite's `build.assetsDir` is `app-assets` (both builds), so every built file has a name nobody
+  has requested before; no copy cached under an old name can be reused, and no purge is needed for this. The old
+  `/assets/*` URLs now answer 404 `no-store` (a page left open across the deploy keeps its old service worker and
+  files; without one, the load-recovery script in `index.html` shows "Try again").
+- **`/audio/piano/*` was not renamed.** Those names have existed since before the bug, so none was ever requested
+  while missing and none can hold a wrong copy; the worst case would have been one day. If one did hold HTML, the
+  sampler's decode fails, the synth plays instead, and the sampler retries after 30 s (`RETRY_MS`); the worker
+  refuses to store HTML for audio.
+- **Headers.** `/app-assets/*` and `/audio/*` are `no-cache`, `/sw.js` is `no-store`. Cloudflare may rewrite these:
+  staging sent `/sw.js` with `max-age=14400` although `_headers` said `no-cache`, which is **probably** the zone's
+  Browser Cache TTL (default 4 h = 14400 s; Cloudflare's docs say it replaces a lower origin `max-age`, and `/` and
+  the manifest, which Cloudflare does not cache, kept `no-cache`). Expect `.js`/`.css`/`.png`/`.mp3` to go out as
+  `max-age=14400` unless the step below is done. That is harmless for correctness (hashed names), but only a live
+  deploy shows what is sent.
+- **A copy already cached at the edge under a plain URL does not heal by itself** (the browser's recovery script
+  and a repeat visit ask for the same URL). Only the service worker's `?v=` fetch bypasses it. Renaming the
+  directory avoids the problem for built files; a purge is optional after that.
+
+### Owner steps
+
+1. **Recommended, with the first deploy:** Cloudflare dashboard, the zone, Caching, Configuration, Browser Cache TTL
+   -> **Respect Existing Headers**. This stops Cloudflare raising our `no-cache`/`no-store` to 4 h for `.js`, `.css`,
+   `.png`, `.mp3`; browsers then revalidate (one cheap 304 per file) as `_headers` says. It changes caching for every
+   hostname on the zone to "what each origin sends".
+2. **Optional, after the rename:** purge the staging hostname (Caching, Configuration, Purge Cache, Custom Purge,
+   Hostname). Production is not released, so it needs nothing. This needs no change to the API token (a Terraform
+   cache rule would need Zone, Cache Rules, Edit, which we have not granted).
+
+### What it costs
+
+Without the service worker (first visit, a Safari tab, a failed install) the browser revalidates built files on each
+load instead of never asking: staging answered a 145 KB script in 0.30 to 0.35 s and a conditional GET in 0.26 s
+(a 304, one round trip, in parallel for the four files). With the worker installed there is no request for
+precached files. Measured by the reviewer:
+https://github.com/jpatrickb/note-reading-practice/pull/177#pullrequestreview-6138919805
+
+### The deploy workflow's checks
+
+`scripts/wait-for-deploy.mjs` waits (5 min, prints the time taken) until the page, `sw.js`, and every file in the
+worker's precache list (icons and manifest included) and named by the HTML are served byte-identical, applying the
+worker's own accept rule (the `accept-rule` block in `src/pwa/sw.js`). `tests/precache-types.test.ts` runs the same
+rule over the precache list with the content types Pages serves. A failed worker install leaves
+`console.warn("...offline update could not install...")` (`src/pwa/client.ts`); there is no on-screen hint yet (the
+build line on Save is not in this branch).
+
+### After the first deploy (staging), check by hand
+
+1. `curl -sI https://<staging>/sw.js | grep -iE 'cache-control|cf-cache-status'` twice, 5 s apart: want `no-store`, not `max-age=14400`.
+2. `curl -sI https://<staging>/app-assets/<index js named in index.html>`: want `no-cache` (at worst `max-age=14400` if
+   Browser Cache TTL is not changed; never `immutable` or a year). Same for one `/audio/piano/...mp3` and `manifest.json`.
+3. `curl -si https://<staging>/app-assets/nope-$RANDOM.js | head -20`, twice: want 404, `cache-control: no-store`,
+   `cf-cache-status` not `HIT`. Same for `/assets/anything.js` (the old directory).
+4. `curl -sI https://<staging>/nope`, `/favicon.ico`, `/robots.txt`: 404 with `no-store`, `x-robots-tag: noindex`, `x-content-type-options: nosniff`.
+5. `/`, `/teacher`, `/sound-check`, `/manifest.webmanifest`: 200 and `no-cache`; `/audio/piano/<file>` with `Range: bytes=0-99`: 206.
+6. For every file in the `PRECACHE` list at the top of the served `sw.js`: status 200 and the expected content type, icons included (the wait step does this).
+7. In a clean browser profile: the service worker installs, and the offline copy works (reload offline).
+
 ## Running locally (optional)
 
 ```bash

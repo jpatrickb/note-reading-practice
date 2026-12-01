@@ -67,9 +67,14 @@ async function registerServiceWorker(screen: () => string | undefined): Promise<
   const reg = await sw.register('./sw.js', { scope: './', updateViaCache: 'none' });
   const track = (w: ServiceWorker | null) => {
     if (!w) return;
+    let installed = false;
     const check = () => {
+      if (w.state === 'installed') installed = true;
       // "installed" with an existing controller = an update (not the very first install).
       if (w.state === 'installed' && sw.controller) setWaiting(w, screen);
+      // "redundant" without ever installing = the install failed (a file was missing or the wrong type, see
+      // sw.js). The old version keeps working; this only leaves a trace for whoever looks at the console (#174).
+      if (w.state === 'redundant' && !installed) console.warn('Note Reader: the offline update could not install; the old version keeps working.');
     };
     w.addEventListener('statechange', check);
     check();

@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { gameTile, openGame } from './support/menu';
 
 // Note Catcher: a note on the staff, tap its exact key on the on-screen piano.
 
@@ -14,9 +15,7 @@ const key = (page: Page, note: string) => piano(page).locator(`[data-note="${not
 
 async function start(page: Page, clef?: 'Treble' | 'Bass') {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Note Catcher/ }).click();
-  if (clef) await page.getByRole('button', { name: clef, exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'catch', clef);
   await skipPlacement(page);
 }
 
@@ -30,7 +29,7 @@ async function shownNote(page: Page): Promise<string> {
 test('the home screen offers Note Catcher under Find keys', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Find keys' })).toBeVisible();
-  await expect(page.locator('.mode-card[data-mode="catch"]')).toContainText('See the note, tap the key');
+  await expect(gameTile(page, 'catch')).toHaveAttribute('aria-label', /See the note, tap the key/);
 });
 
 test('a perfect session: tap the key for each note shown', async ({ page }) => {

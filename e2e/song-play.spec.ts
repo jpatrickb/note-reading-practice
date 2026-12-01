@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
+import { openGame } from './support/menu';
 
 // Song play-along (#52): play an unlocked song on the on-screen piano. A reward screen: no medals, no engine.
 
@@ -34,7 +35,7 @@ const stateOf = (page: Page) => page.evaluate(() => localStorage.getItem('nrp:v1
 async function openSong(page: Page, id = 'au-clair', clef = 'treble') {
   await seed(page, clef === 'bass' ? ['C3', 'E3', 'D3'] : ['C4', 'E4', 'D4'], false, clef);
   await page.goto('/');
-  await page.getByRole('button', { name: /Songs/ }).click();
+  await openGame(page, 'songs');
   await page.locator(`.song-card[data-song="${id}"]`).click();
 }
 
@@ -182,7 +183,7 @@ test('leaving the screen stops all sound, even during the pause before the rewar
 test('with sound off it is still playable, silently, and says so', async ({ page }) => {
   await seed(page, ['C4', 'E4', 'D4'], true);
   await page.goto('/');
-  await page.getByRole('button', { name: /Songs/ }).click();
+  await openGame(page, 'songs');
   await page.locator('.song-card[data-song="au-clair"]').click();
   await page.getByTestId('song-playalong').click();
   await expect(page.getByTestId('play-tip')).toContainText('Sound is off');

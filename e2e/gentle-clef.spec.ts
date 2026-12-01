@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { openGame } from './support/menu';
 
 // Both with a gentle start (#137): a new profile defaults to Both and begins with treble alone; the bass clef
 // joins once treble is getting solid, with a kind message; a kid who picks Bass or Treble gets exactly that.
@@ -28,7 +29,7 @@ test('a new profile defaults to Both and the first session is treble only', asyn
   test.setTimeout(budget(90_000));
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Both', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   const clefs = new Set<string>();
   for (let i = 0; i < 14; i++) clefs.add(await answerNext(page));
@@ -38,8 +39,7 @@ test('a new profile defaults to Both and the first session is treble only', asyn
 
 test('Bass chosen on its own is bass at once', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Bass', exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name', 'Bass');
   await skipPlacement(page);
   expect(await answerNext(page)).toBe('bass');
 });
@@ -47,7 +47,7 @@ test('Bass chosen on its own is bass at once', async ({ page }) => {
 test('once treble is getting solid, bass is offered and joins with a kind message', async ({ page }) => {
   await seedTrebleSilver(page, ['C4', 'E4', 'D4', 'F4', 'G4']);
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   // Bass is a fresh lane now: the usual warm-up offer, then the message when it begins.
   await expect(page.getByTestId('placement-lane')).toContainText('Bass clef');
   await page.getByTestId('placement-skip').click();
@@ -59,7 +59,7 @@ test('once treble is getting solid, bass is offered and joins with a kind messag
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('nrp:v1:settings')!).clefsSeen)).toEqual(['name:bass']);
   await expect(page.locator('.toast')).toHaveCount(0, { timeout: 6000 });
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   await expect(page.locator('.toast', { hasText: 'joining in' })).toHaveCount(0);
@@ -70,7 +70,7 @@ test('once treble is getting solid, bass is offered and joins with a kind messag
 test('with fewer than five treble silvers, bass keeps waiting', async ({ page }) => {
   await seedTrebleSilver(page, ['C4', 'E4', 'D4']);
   await page.goto('/');
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await expect(page.getByTestId('placement-offer')).toHaveCount(0);
   expect(await answerNext(page)).toBe('treble');
   await expect(page.locator('.toast')).toHaveCount(0);

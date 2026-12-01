@@ -31,9 +31,25 @@ describe('_headers', () => {
   });
 
   it('never lets the page, service worker, or manifest go stale', () => {
-    for (const path of ['/', '/index.html', '/sw.js', '/manifest.webmanifest']) {
+    for (const path of ['/', '/index.html', '/manifest.webmanifest']) {
       expect(rules.get(path), path).toContain('Cache-Control: no-cache');
     }
+    expect(rules.get('/sw.js')).toEqual(['Cache-Control: no-store']); // a plain max-age=0/no-cache got max-age=14400 live (#174)
+  });
+
+  it('never lets a wrong answer for a built file be kept (#174)', () => {
+    // Content-hashed names are still revalidated: a bad response kept for a year under `immutable` could not be undone.
+    for (const path of ['/app-assets/*', '/audio/*']) expect(rules.get(path), path).toEqual(['Cache-Control: no-cache']);
+    expect([...rules.values()].flat().join('\n')).not.toMatch(/immutable|max-age=\d{3,}/);
+    expect(rules.get('/404.html')).toEqual(['Cache-Control: no-store']);
+  });
+
+  it('has a top-level 404.html, so Pages answers a missing file with a 404 instead of the app shell (#174)', () => {
+    const page = read('public/404.html');
+    expect(page).toMatch(/<h1>/);
+    expect(page).not.toMatch(/<script/); // nothing in it can load the app
+    // The app has no path routes (everything is ?query or #hash); the other pages are real files.
+    for (const f of ['index.html', 'teacher.html', 'sound-check.html']) expect(read(f)).toMatch(/<!doctype html>/i);
   });
 
   it('keeps the teacher page out of search engines, always fresh, and without a Referer', () => {

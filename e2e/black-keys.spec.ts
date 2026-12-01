@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame } from './support/menu';
 
 // Black keys in Note Catcher and Find All (issue #36): seeded saves with the naturals silver and one sharp or flat
 // open, so the question is known. A black key is then a real answer, with a hit area of 44px or more.
@@ -27,11 +28,9 @@ async function seed(page: Page, mode: 'catch' | 'find', silver: readonly string[
   );
 }
 
-async function openMode(page: Page, name: RegExp, clef?: 'Treble') {
+async function openMode(page: Page, mode: 'catch' | 'find', clef?: 'Treble') {
   await page.goto('/');
-  await page.getByRole('radio', { name }).click();
-  if (clef) await page.getByRole('button', { name: clef, exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, mode, clef);
   await skipPlacement(page);
   await expect(page.locator('.piano__key[aria-disabled="true"]')).toHaveCount(0);
 }
@@ -41,7 +40,7 @@ test.describe('Note Catcher', () => {
 
   test('B flat is answered on the A sharp key; every black key is at least 44px wide to tap; nothing gives it away', async ({ page }) => {
     await seed(page, 'catch', CATCH_NATURALS, 'catch:treble:Bb4', ALL);
-    await openMode(page, /Note Catcher/, 'Treble');
+    await openMode(page, 'catch', 'Treble');
     await expect(page.locator('.staff')).toHaveAttribute('data-note', 'Bb4');
     await expect(page.locator('.staff__label')).toHaveCount(0);
     const labels = await piano(page).locator('.piano__key').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''));
@@ -56,7 +55,7 @@ test.describe('Note Catcher', () => {
 
   test('the white key of a sharp is wrong, with the sign explained kindly', async ({ page }) => {
     await seed(page, 'catch', CATCH_NATURALS, 'catch:treble:F#4', ALL);
-    await openMode(page, /Note Catcher/, 'Treble');
+    await openMode(page, 'catch', 'Treble');
     // The wide black hit areas cover the top of the white keys beside them (black wins); the lower part is white.
     await key(page, 'F4').click({ position: { x: 6, y: (await key(page, 'F4').boundingBox())!.height - 8 } });
     await expect(page.locator('.hint')).toContainText('Look left of the note: the ♯ raises it to a black key.');
@@ -65,7 +64,7 @@ test.describe('Note Catcher', () => {
 
   test('a black key for a white-key question is only a tip until the naturals are silver', async ({ page }) => {
     await seed(page, 'catch', [], 'catch:treble:G4', ALL);
-    await openMode(page, /Note Catcher/, 'Treble');
+    await openMode(page, 'catch', 'Treble');
     await key(page, 'F#4').click();
     await expect(page.getByTestId('catcher-tip')).toContainText('black key');
     await expect(page.locator('.hint')).toHaveCount(0);
@@ -77,7 +76,7 @@ test.describe('Find All', () => {
 
   test('"Find all the F sharps!": both black keys in the zone, by touch or mouse', async ({ page }) => {
     await seed(page, 'find', FIND_NATURALS, 'find:2oct:F#', ALL);
-    await openMode(page, /Find All/);
+    await openMode(page, 'find');
     await expect(page.locator('.lm-prompt')).toHaveText('Find all the F♯s!');
     await expect(page.getByTestId('find-count')).toHaveText('0 of 2 found');
     for (const w of await piano(page).locator('.piano__key--black').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))) expect(w).toBeGreaterThanOrEqual(44);
@@ -91,7 +90,7 @@ test.describe('Find All', () => {
 
   test('another black key ends it kindly, naming both of its names', async ({ page }) => {
     await seed(page, 'find', FIND_NATURALS, 'find:2oct:Bb', ALL);
-    await openMode(page, /Find All/);
+    await openMode(page, 'find');
     await expect(page.locator('.lm-prompt')).toHaveText('Find all the B♭s!');
     await key(page, 'G#3').click();
     await expect(page.locator('.hint__lead')).toContainText('That key is G♯ (also called A♭). We were finding B♭s.');
