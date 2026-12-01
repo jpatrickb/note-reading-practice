@@ -31,10 +31,24 @@ describe('the hidden menu switch', () => {
     expect(menuFromQuery('?menus=new')).toBeNull();
   });
 
-  it('is off by default and when storage is blocked', () => {
-    expect(loadMenuOn(memoryStore())).toBe(false);
-    expect(loadMenuOn(brokenStore)).toBe(false);
-    expect(resolveMenuSwitch('', memoryStore())).toEqual({ on: false, cleaned: null });
+  it('is on by default (#146): nothing stored, a stored new, or blocked storage', () => {
+    expect(loadMenuOn(memoryStore())).toBe(true);
+    expect(loadMenuOn(brokenStore)).toBe(true);
+    const store = memoryStore();
+    saveMenuOn(store, true);
+    expect(loadMenuOn(store)).toBe(true);
+    expect(resolveMenuSwitch('', memoryStore())).toEqual({ on: true, cleaned: null });
+  });
+
+  it('a device that chose the old menu keeps it, and ?menu=new brings the new one back', () => {
+    const store = memoryStore();
+    store.setItem(MENU_KEY, 'old');
+    expect(resolveMenuSwitch('', store)).toEqual({ on: false, cleaned: null });
+    expect(resolveMenuSwitch('?menu=new', store)).toEqual({ on: true, cleaned: '' });
+    expect(resolveMenuSwitch('', store).on).toBe(true);
+    expect(resolveMenuSwitch('?menu=old', store).on).toBe(false);
+    store.setItem(MENU_KEY, 'something else');
+    expect(loadMenuOn(store)).toBe(true);
   });
 
   it('?menu=new turns it on and remembers it under its own key', () => {
@@ -61,13 +75,13 @@ describe('the hidden menu switch', () => {
 
   it('tidies a junk value without changing the setting', () => {
     const store = memoryStore();
-    saveMenuOn(store, true);
-    expect(resolveMenuSwitch('?menu=huh', store)).toEqual({ on: true, cleaned: '' });
+    saveMenuOn(store, false);
+    expect(resolveMenuSwitch('?menu=huh', store)).toEqual({ on: false, cleaned: '' });
   });
 
   it('never throws on blocked storage', () => {
     expect(() => saveMenuOn(brokenStore, true)).not.toThrow();
-    expect(resolveMenuSwitch('?menu=new', brokenStore).on).toBe(true); // lasts for this visit
+    expect(resolveMenuSwitch('?menu=old', brokenStore).on).toBe(false); // lasts for this visit
   });
 
   it('does not touch the Settings (the switch is not part of a save or a sync)', () => {

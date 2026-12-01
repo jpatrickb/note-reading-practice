@@ -25,7 +25,7 @@ import {
   setLanes,
 } from '../core/storage';
 import { parseShare } from '../core/compose';
-import { loadMenuClef, saveMenuClef } from '../core/menuClef';
+import { inferMenuClef, loadMenuClef, saveMenuClef } from '../core/menuClef';
 import { resolveMenuSwitch } from '../core/menuSwitch';
 import type { Tune } from '../core/tune';
 import { renderCompose } from './compose';
@@ -103,7 +103,7 @@ export class App {
   /** A placement round in progress (or just finished, for its result screen), and the lane it places. */
   private placing: { run: PlacementRun; lane: string; applied: boolean } | null = null;
   private readonly debug: boolean;
-  /** The new home menu (#136), behind the hidden `?menu=new` switch; off unless asked for. */
+  /** The new home menu (#136) is the default; `?menu=old` keeps the old one on this device (#146). */
   private readonly newMenu: boolean;
   /** A tune opened from a #tune= link (read-only player on the Compose screen). */
   private sharedTune: Tune | null = null;
@@ -642,9 +642,9 @@ export class App {
     });
   }
 
-  /** The one clef switch of the new menu; until it is touched, whatever clefs were last chosen anywhere. */
+  /** The one clef switch of the new menu; until it is touched, every clef this player has used (see inferMenuClef). */
   private menuClef(): ClefChoice {
-    return loadMenuClef(localStorage, choiceOf(this.settings.clefs));
+    return loadMenuClef(localStorage, inferMenuClef(this.settings, this.profile));
   }
 
   /** The clefs a game starts with: the new menu's one switch for a clef-based game, else the mode's own saved choice. */
