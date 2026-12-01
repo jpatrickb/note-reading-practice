@@ -21,17 +21,19 @@ if (!base) {
   process.exit(2);
 }
 
-const TYPES = { js: /javascript/, css: /^text\/css/, html: /^text\/html/, png: /^image\/png/, svg: /^image\/svg/, webmanifest: /json/, json: /json/ };
-const extOf = (p) => /\.([a-z0-9]+)$/i.exec(p)?.[1]?.toLowerCase();
+// The service worker's own accept rule (status 200 and the right content type), run on every response, so a
+// file the worker would refuse can't pass here and then fail every device's install silently.
+const swSource = readFileSync(join(DIST, 'sw.js'), 'utf8');
+const acceptRule = /\/\/ <accept-rule>[\s\S]*?\/\/ <\/accept-rule>/.exec(readFileSync(new URL('../src/pwa/sw.js', import.meta.url), 'utf8'))[0];
+const badResponse = new Function(`${acceptRule}\nreturn badResponse;`)();
 
-/** Files the page needs to start: its own script/stylesheet/preload references under assets/, plus sw.js and the manifest. */
+/** What must be served: the page, sw.js, every file in the worker's precache list, and everything the HTML names. */
 function wanted() {
-  const html = readFileSync(join(DIST, 'index.html'));
-  const refs = [...html.toString('utf8').matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
-  const files = refs.filter((r) => /^\/?(\.\/)?assets\//.test(r)).map((r) => r.replace(/^\/?(\.\/)?/, ''));
-  const list = [{ path: '', file: 'index.html' }, { path: 'sw.js', file: 'sw.js' }, { path: 'manifest.webmanifest', file: 'manifest.webmanifest' }];
-  for (const f of new Set(files)) list.push({ path: f, file: f });
-  return list.map((w) => ({ ...w, body: readFileSync(join(DIST, w.file)) }));
+  const html = readFileSync(join(DIST, 'index.html'), 'utf8');
+  const named = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((r) => /^\/?(\.\/)?app-assets\//.test(r)).map((r) => r.replace(/^\/?(\.\/)?/, ''));
+  const precached = JSON.parse(/const PRECACHE = (\[.*?\]);/s.exec(swSource)[1]);
+  const paths = new Set(['', 'sw.js', ...named, ...precached.map((p) => (p === './' ? '' : p))]);
+  return [...paths].map((path) => ({ path, file: path === '' ? 'index.html' : path, body: readFileSync(join(DIST, path === '' ? 'index.html' : path)) }));
 }
 
 const headerLog = [];
@@ -43,12 +45,10 @@ async function problem(w, stamp) {
   } catch (e) {
     return `${w.path || '/'}: request failed (${e.message})`;
   }
-  const type = (res.headers.get('content-type') ?? '').toLowerCase();
   const body = Buffer.from(await res.arrayBuffer());
   headerLog.push(`${new Date().toISOString()} GET ${url} -> ${res.status}\n${[...res.headers].map(([k, v]) => `  ${k}: ${v}`).join('\n')}\n`);
-  if (res.status !== 200) return `${w.path || '/'}: HTTP ${res.status}`;
-  const want = w.path === '' ? TYPES.html : TYPES[extOf(w.path)];
-  if (want && !want.test(type)) return `${w.path || '/'}: content type "${type}"`;
+  const bad = badResponse(w.path === '' ? './' : w.path, res);
+  if (bad) return `${w.path || '/'}: ${bad}`;
   if (!body.equals(w.body)) return `${w.path || '/'}: ${body.length} bytes served, ${w.body.length} expected (an older or different build)`;
   return null;
 }

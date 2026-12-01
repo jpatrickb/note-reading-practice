@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 test.use({ serviceWorkers: 'block' });
 
 const HTML = '<!doctype html><title>Note Reader</title>';
-const MAIN = '**/assets/index-*.js';
+const MAIN = '**/app-assets/index-*.js';
 
 test('a bad main script once: the page retries by itself and loads', async ({ page }) => {
   let served = 0;
@@ -38,7 +38,7 @@ test('a bad main script every time: one retry, then a kid-friendly message and a
 });
 
 test('a missing stylesheet also triggers the recovery message', async ({ page }) => {
-  await page.route('**/assets/index-*.css', (route) => route.fulfill({ status: 404, body: 'x' }));
+  await page.route('**/app-assets/index-*.css', (route) => route.fulfill({ status: 404, body: 'x' }));
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText(/didn't load/, { timeout: 20_000 });
 });

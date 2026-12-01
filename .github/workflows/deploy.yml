@@ -130,7 +130,7 @@ jobs:
         env:
           URL: ${{ steps.tf.outputs.url }}
         run: |
-          { for p in / /sw.js /manifest.webmanifest /assets/does-not-exist-$GITHUB_SHA.js; do echo "== GET $p"; curl -sS -D - -o /dev/null "$URL$p?diag=$GITHUB_SHA"; done; } > deploy-headers-after-failure.txt 2>&1 || true
+          { for p in / /sw.js /manifest.webmanifest /app-assets/does-not-exist-$GITHUB_SHA.js; do echo "== GET $p"; curl -sS -D - -o /dev/null "$URL$p?diag=$GITHUB_SHA"; done; } > deploy-headers-after-failure.txt 2>&1 || true
       - name: Upload failure evidence (traces, screenshots, response headers)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

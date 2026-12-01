@@ -39,7 +39,7 @@ describe('_headers', () => {
 
   it('never lets a wrong answer for a built file be kept (#174)', () => {
     // Content-hashed names are still revalidated: a bad response kept for a year under `immutable` could not be undone.
-    for (const path of ['/assets/*', '/audio/*']) expect(rules.get(path), path).toEqual(['Cache-Control: no-cache']);
+    for (const path of ['/app-assets/*', '/audio/*']) expect(rules.get(path), path).toEqual(['Cache-Control: no-cache']);
     expect([...rules.values()].flat().join('\n')).not.toMatch(/immutable|max-age=\d{3,}/);
     expect(rules.get('/404.html')).toEqual(['Cache-Control: no-store']);
   });

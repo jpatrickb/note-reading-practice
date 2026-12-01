@@ -16,7 +16,7 @@
 # sw.js is `no-store`, not `no-cache`: staging sent max-age=14400 (the zone's default Browser Cache TTL,
 # 4 h) for it although this file said no-cache; Cloudflare raises a max-age below that setting. Browsers
 # check sw.js without their HTTP cache anyway (src/pwa/client.ts uses updateViaCache: 'none'), so this is
-# for the edge and for anything between. Owner option: set Browser Cache TTL to "Respect Existing Headers" (#174).
+# for the edge and for anything between. Owner step (recommended, infra/README.md): set Browser Cache TTL to "Respect Existing Headers" (#174).
 /sw.js
   Cache-Control: no-store
 /manifest.webmanifest
@@ -29,9 +29,10 @@
 # Built files have content-hashed names, but they are revalidated too, not cached "forever" (#174). If a
 # request for a name arrives before the deploy has it (new HTML reaching an edge first), the edge or the
 # browser could keep that wrong answer for a year under an immutable rule, and a later deploy could never
-# fix it. With no-cache a kept copy is revalidated on every use, so it heals by itself. Cost: a 304 per
+# fix it. With no-cache a copy kept by a browser is revalidated on every use. (A copy already at the edge under a plain URL
+# is not healed by this; the directory was renamed from assets/ once for that reason, see vite.config.ts.) Cost: a 304 per
 # file on a repeat visit, and the service worker (src/pwa/sw.js) serves the precached copies anyway.
-/assets/*
+/app-assets/*
   Cache-Control: no-cache
 
 # What a missing file gets: never kept (see public/404.html).

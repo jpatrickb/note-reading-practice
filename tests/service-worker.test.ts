@@ -6,25 +6,25 @@ import { buildServiceWorker, precacheList } from '../src/pwa/precache';
 const ORIGIN = 'https://notes.test';
 const SCOPE = `${ORIGIN}/`;
 const TEMPLATE = readFileSync(new URL('../src/pwa/sw.js', import.meta.url), 'utf8');
-const DIST = ['index.html', 'assets/index-abc.js', 'assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest', '_headers', '_routes.json', 'sw.js', 'assets/index-abc.js.map', '404.html'];
+const DIST = ['index.html', 'app-assets/index-abc.js', 'app-assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest', '_headers', '_routes.json', 'sw.js', 'app-assets/index-abc.js.map', '404.html'];
 
 describe('precacheList', () => {
   it('lists the built files, minus host config, the worker itself, and source maps', () => {
-    expect(precacheList(DIST)).toEqual(['./', 'assets/index-abc.js', 'assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest']);
+    expect(precacheList(DIST)).toEqual(['./', 'app-assets/index-abc.js', 'app-assets/index-def.css', 'icons/icon-192.png', 'manifest.webmanifest']);
   });
 
   it('leaves the teacher page and its own files out, so the kids\' install does not grow (#42)', () => {
-    const files = [...DIST, 'teacher.html', 'assets/teacher-abc.js', 'assets/teacher-def.css', 'assets/modes-xyz.js'];
-    expect(precacheList(files)).toEqual(['./', 'assets/index-abc.js', 'assets/index-def.css', 'assets/modes-xyz.js', 'icons/icon-192.png', 'manifest.webmanifest']);
+    const files = [...DIST, 'teacher.html', 'app-assets/teacher-abc.js', 'app-assets/teacher-def.css', 'app-assets/modes-xyz.js'];
+    expect(precacheList(files)).toEqual(['./', 'app-assets/index-abc.js', 'app-assets/index-def.css', 'app-assets/modes-xyz.js', 'icons/icon-192.png', 'manifest.webmanifest']);
   });
 
   it('leaves the sound-check page and its own files out too', () => {
-    const files = [...DIST, 'sound-check.html', 'sound-check-build.json', 'assets/sound-check-abc.js', 'assets/sound-check-def.css'];
+    const files = [...DIST, 'sound-check.html', 'sound-check-build.json', 'app-assets/sound-check-abc.js', 'app-assets/sound-check-def.css'];
     expect(precacheList(files)).toEqual(precacheList(DIST));
   });
 
   it('normalizes Windows paths and skips dotfiles', () => {
-    expect(precacheList(['index.html', 'assets\\a.js', '.DS_Store', 'icons/.keep'])).toEqual(['./', 'assets/a.js']);
+    expect(precacheList(['index.html', 'app-assets\\a.js', '.DS_Store', 'icons/.keep'])).toEqual(['./', 'app-assets/a.js']);
   });
 });
 
@@ -32,12 +32,12 @@ describe('buildServiceWorker', () => {
   it('fills in the version and the file list', () => {
     const sw = buildServiceWorker(TEMPLATE, DIST, 'v1');
     expect(sw).toContain('const VERSION = "v1";');
-    expect(sw).toContain('"assets/index-abc.js"');
+    expect(sw).toContain('"app-assets/index-abc.js"');
     expect(sw).not.toContain('self.__SW_');
   });
 
   it('refuses a build without index.html', () => {
-    expect(() => buildServiceWorker(TEMPLATE, ['assets/a.js'], 'v1')).toThrow(/index.html/);
+    expect(() => buildServiceWorker(TEMPLATE, ['app-assets/a.js'], 'v1')).toThrow(/index.html/);
   });
 });
 
@@ -136,7 +136,7 @@ describe('service worker', () => {
     await w.fire('install').done;
     const requests = w.fetch.mock.calls.map(([r]) => r as Request);
     expect(requests.map((r) => r.url).sort()).toEqual(
-      [SCOPE, `${SCOPE}assets/index-abc.js`, `${SCOPE}assets/index-def.css`, `${SCOPE}icons/icon-192.png`, `${SCOPE}manifest.webmanifest`].map((u) => `${u}?v=v1`).sort(),
+      [SCOPE, `${SCOPE}app-assets/index-abc.js`, `${SCOPE}app-assets/index-def.css`, `${SCOPE}icons/icon-192.png`, `${SCOPE}manifest.webmanifest`].map((u) => `${u}?v=v1`).sort(),
     );
     expect(requests.every((r) => r.cache === 'reload')).toBe(true);
     expect([...w.caches.stores.get('nrp-precache-v1')!.keys()]).toHaveLength(5);
@@ -153,7 +153,7 @@ describe('service worker', () => {
 
     it('fails the install when a .js comes back as HTML (the SPA fallback), and caches no new version', async () => {
       w.fetch.mockImplementation(async (req: Request) => (req.url.includes('index-abc.js') ? html() : ok(req.url)));
-      await expect(w.fire('install').done).rejects.toThrow(/assets\/index-abc\.js: wrong content type/);
+      await expect(w.fire('install').done).rejects.toThrow(/app-assets\/index-abc\.js: wrong content type/);
     });
 
     it('fails the install when a .css or the manifest comes back as HTML', async () => {
@@ -188,7 +188,7 @@ describe('service worker', () => {
       next.fetch.mockImplementation(async (req: Request) => (req.url.includes('.js') ? html() : ok(req.url)));
       await expect(next.fire('install').done).rejects.toThrow();
       expect(next.caches.stores.get('nrp-precache-old')!.size).toBe(5);
-      expect(await (await old.fire('fetch', { request: get(`${SCOPE}assets/index-abc.js`) }).response!).text()).toBe('net:/assets/index-abc.js');
+      expect(await (await old.fire('fetch', { request: get(`${SCOPE}app-assets/index-abc.js`) }).response!).text()).toBe('net:/app-assets/index-abc.js');
     });
 
     it('does not remember an HTML answer for a sample or the sample manifest', async () => {
@@ -246,8 +246,8 @@ describe('service worker', () => {
 
   it('serves precached assets from the cache', async () => {
     await install();
-    const e = w.fire('fetch', { request: get(`${SCOPE}assets/index-abc.js`) });
-    expect(await (await e.response!).text()).toBe('net:/assets/index-abc.js');
+    const e = w.fire('fetch', { request: get(`${SCOPE}app-assets/index-abc.js`) });
+    expect(await (await e.response!).text()).toBe('net:/app-assets/index-abc.js');
     expect(w.fetch).not.toHaveBeenCalled();
   });
 
@@ -256,8 +256,8 @@ describe('service worker', () => {
     for (const request of [
       nav('/some/other/page'),
       get(`${SCOPE}sw.js`),
-      get(`${SCOPE}assets/index-abc.js`, 'POST'),
-      get('https://elsewhere.test/assets/index-abc.js'),
+      get(`${SCOPE}app-assets/index-abc.js`, 'POST'),
+      get('https://elsewhere.test/app-assets/index-abc.js'),
       // The sync API is never cached or answered by the worker: its clock and records must come from the network.
       get(`${SCOPE}api/sync`),
       get(`${SCOPE}api/health`),

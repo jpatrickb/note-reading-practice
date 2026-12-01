@@ -27,6 +27,7 @@ const SCOPE = toUrl('./'); // the page itself (precached as "./": Pages redirect
 const INDEX = toUrl('index.html');
 const PRECACHED = new Set(PRECACHE.map(toUrl));
 
+// <accept-rule> (scripts/wait-for-deploy.mjs and tests/precache-types.test.ts run exactly this block)
 /** The content type each kind of file must arrive with; anything else is a wrong response (e.g. the SPA fallback's HTML). */
 const TYPES = { js: /javascript/, mjs: /javascript/, css: /^text\/css/, html: /^text\/html/, png: /^image\/png/, svg: /^image\/svg/, webmanifest: /json/, json: /json/ };
 
@@ -39,6 +40,7 @@ function badResponse(path, res) {
   if (want ? !want.test(type) : /^text\/html/.test(type)) return `wrong content type "${type}"`;
   return null;
 }
+// </accept-rule>
 
 /** Fetch one file into the cache. Any failure fails the install, and the old version stays. */
 async function precache(cache, path) {

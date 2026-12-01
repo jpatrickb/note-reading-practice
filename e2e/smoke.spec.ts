@@ -36,13 +36,13 @@ test('@smoke our security headers are served', async ({ request }) => {
 test('@smoke a missing built file is a 404, never the page, and never kept (#174)', async ({ request }) => {
   test.skip(!process.env.E2E_BASE_URL, 'the SPA fallback is a Cloudflare Pages behavior, not the local preview');
   // A name no page asks for, so this cannot affect a real file.
-  const res = await request.get(`/assets/missing-${Date.now()}.js`);
+  const res = await request.get(`/app-assets/missing-${Date.now()}.js`);
   expect(res.status()).toBe(404);
   expect(res.headers()['content-type']).not.toMatch(/javascript/);
   expect(res.headers()['cache-control'] ?? '').not.toMatch(/immutable|max-age=[1-9]\d{3,}/);
   // The built files are revalidated, not kept for a year.
   const page = await request.get('/');
-  const main = /src="([^"]*\/assets\/index-[^"]+\.js)"/.exec(await page.text())![1]!;
+  const main = /src="([^"]*\/app-assets\/index-[^"]+\.js)"/.exec(await page.text())![1]!;
   const asset = await request.get(main);
   expect(asset.status()).toBe(200);
   expect(asset.headers()['content-type']).toMatch(/javascript/);
