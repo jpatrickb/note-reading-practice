@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { type BrowserContext, type Page, type Route, expect, test } from '@playwright/test';
-import { codeFor, fakeCode } from '../tests/teacherFixtures';
+import { fakeCode } from '../tests/teacherFixtures';
+import { NOON_ISH, codeForIn, freezeClock } from './support/fixedClock';
 
 // Teacher page: student detail and roster backup (#43), with /api/* mocked (never the real service).
 // Read-only server: GET /api/sync, POST /api/sync/batch, GET /api/health. Every request is recorded.
 
-test.use({ serviceWorkers: 'block' });
+test.use({ serviceWorkers: 'block', timezoneId: 'UTC' });
+// Every date is computed from one fixed instant (NOON_ISH, in UTC): the page, the mocked server and the fixtures.
+const NOW = NOON_ISH;
 
 interface Api {
   records: Map<string, { progress: string; version: number }>;
@@ -15,7 +18,7 @@ interface Api {
 }
 
 async function mockApi(api: Api, context: BrowserContext): Promise<void> {
-  const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, headers: { date: new Date().toUTCString() }, contentType: 'application/json', body: JSON.stringify(body) });
+  const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, headers: { date: new Date(NOW).toUTCString() }, contentType: 'application/json', body: JSON.stringify(body) });
   await context.route('**/api/**', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -23,24 +26,25 @@ async function mockApi(api: Api, context: BrowserContext): Promise<void> {
     if (url.pathname === '/api/health') return json(route, 200, { ok: true });
     if (url.pathname === '/api/sync/batch' && req.method() === 'POST') {
       const { codes } = JSON.parse(req.postData() ?? '{}') as { codes: string[] };
-      return json(route, 200, { records: codes.map((c) => (api.records.has(c) ? { ...api.records.get(c), updatedAt: Date.now() } : null)) });
+      return json(route, 200, { records: codes.map((c) => (api.records.has(c) ? { ...api.records.get(c), updatedAt: NOW } : null)) });
     }
     if (url.pathname === '/api/sync' && req.method() === 'GET') {
       await api.gate;
       const rec = api.records.get(req.headers()['x-sync-code'] ?? '');
-      return rec ? json(route, 200, { ...rec, updatedAt: Date.now() }) : json(route, 404, { error: 'not_found' });
+      return rec ? json(route, 200, { ...rec, updatedAt: NOW }) : json(route, 404, { error: 'not_found' });
     }
     return json(route, 405, { error: 'method_not_allowed' });
   });
 }
 
 const newApi = (): Api => ({ records: new Map(), requests: [] });
-const progress = (silver: number) => codeFor({ modes: { name: { silver, learning: 2 } }, lastAgoHours: 6, daysAgo: [0, 1, 3] }, Date.now());
-const moreProgress = () => codeFor({ modes: { name: { silver: 4, gold: 1, learning: 2, faded: 1 }, letters: { silver: 2 } }, lastAgoHours: 20, daysAgo: [0, 1, 4, 8, 9] }, Date.now());
+const progress = (silver: number) => codeForIn('UTC', { modes: { name: { silver, learning: 2 } }, lastAgoHours: 6, daysAgo: [0, 1, 3] }, NOW);
+const moreProgress = () => codeForIn('UTC', { modes: { name: { silver: 4, gold: 1, learning: 2, faded: 1 }, letters: { silver: 2 } }, lastAgoHours: 20, daysAgo: [0, 1, 4, 8, 9] }, NOW);
 const rows = (page: Page) => page.getByTestId('student-row');
 
 async function open(page: Page, api: Api, context: BrowserContext) {
   await mockApi(api, context);
+  await freezeClock(context, NOW);
   await page.goto('/teacher.html');
 }
 
@@ -168,7 +172,7 @@ test('export the roster, import it in a fresh context (merged by code, after a c
   expect(readFileSync(file, 'utf8')).toContain('Keep it private');
 
   // A fresh browser context (another device) with one of the two already in its list.
-  const ctx2 = await browser.newContext({ serviceWorkers: 'block' });
+  const ctx2 = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'UTC' });
   const page2 = await ctx2.newPage();
   const api2 = newApi();
   api2.records = api.records;
@@ -187,7 +191,7 @@ test('export the roster, import it in a fresh context (merged by code, after a c
   await page2.getByTestId('import-file').setInputFiles(file);
   await page2.getByTestId('import-yes').click();
   await expect(rows(page2)).toHaveCount(2);
-  await expect(rows(page2).filter({ hasText: 'Ava' })).toContainText(/Today|Yesterday/); // the last answer was 6 hours ago: after midnight that is yesterday
+  await expect(rows(page2).filter({ hasText: 'Ava' })).toContainText('Today'); // the last answer was 6 hours before the fixed clock, the same day
   await expect(rows(page2).filter({ hasText: 'Ben (renamed here)' })).toHaveCount(1); // a name already on the list is kept
   await expect(page2.getByTestId('student-name-text').filter({ hasText: /^Ben$/ })).toHaveCount(0);
 
