@@ -84,3 +84,65 @@
     flex-basis: 5.5em;
   }
 }
+
+/* By ear (#109): a replay bar, two rows of seven interval keys (up, down) and "?". */
+.ss-ear {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ss-ear__bar {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 6px;
+}
+.ss-ear__again {
+  min-height: 48px;
+  min-width: 44px;
+}
+.ss-ear__status {
+  margin: 0;
+  font-weight: 700;
+  color: var(--ink);
+}
+.ss-ear__status:empty {
+  display: none;
+}
+.ss-ear__status--nosound {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tip);
+}
+.ss-ear__row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.ss-ear__key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 2px 0;
+  font-size: 1.05rem;
+  line-height: 1.1;
+}
+.ss-ear__arrow {
+  font-size: 1.2rem;
+}
+.ss-ear__idk {
+  min-height: 48px;
+}
+/* One note on the staff is drawn very large (the card is wide): keep the by-ear question short so the pad fits without scrolling. */
+.ss-question[data-lane='hear'] .staff-seq-scroll svg {
+  max-height: min(24dvh, 190px);
+  width: auto;
+  max-width: 100%;
+}
+.ss-question[data-lane='hear'] {
+  padding-top: 14px;
+}
+.ss-question[data-lane='hear'] .ss-prompt {
+  font-size: clamp(1.15rem, 3.2vw, 1.7rem);
+}

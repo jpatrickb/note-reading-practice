@@ -92,12 +92,15 @@ const SNOWMAN_GOLDEN = [
 ];
 
 /** Key to Staff: index 0..23 (same 12 notes per clef as Place It; append new ones at the end). */
-/** Step or Skip: index 0..27 (14 treble, then 14 bass). */
+/** Step or Skip: index 0..27 (14 treble, then 14 bass), 28..41 the by-ear lane (#109). */
 const STEP_SKIP_GOLDEN = [
   'ss:treble:up2', 'ss:treble:up3', 'ss:treble:up4', 'ss:treble:down2', 'ss:treble:down3', 'ss:treble:down4', 'ss:treble:up5',
   'ss:treble:down5', 'ss:treble:up8', 'ss:treble:down8', 'ss:treble:up6', 'ss:treble:down6', 'ss:treble:up7', 'ss:treble:down7',
   'ss:bass:up2', 'ss:bass:up3', 'ss:bass:up4', 'ss:bass:down2', 'ss:bass:down3', 'ss:bass:down4', 'ss:bass:up5',
   'ss:bass:down5', 'ss:bass:up8', 'ss:bass:down8', 'ss:bass:up6', 'ss:bass:down6', 'ss:bass:up7', 'ss:bass:down7',
+  // #109: by ear, appended
+  'ss:hear:up2', 'ss:hear:up3', 'ss:hear:up5', 'ss:hear:up8', 'ss:hear:down2', 'ss:hear:down3', 'ss:hear:down5', 'ss:hear:down8',
+  'ss:hear:up4', 'ss:hear:down4', 'ss:hear:up6', 'ss:hear:down6', 'ss:hear:up7', 'ss:hear:down7',
 ];
 
 const KEY_TO_STAFF_GOLDEN = [

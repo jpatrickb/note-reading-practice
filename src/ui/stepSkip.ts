@@ -1,12 +1,32 @@
 // Step or Skip screens: two notes on a staff, a 2nd-to-8th pad, and the mastery map. A thin client of
-// the play shell. The notes sound only AFTER the answer: a kid with a good ear could otherwise hear
+// the play shell. In the READING lane the notes sound only AFTER the answer: a kid with a good ear could otherwise hear
 // "close together" or "far apart" and skip the reading (D3/D4 still hold: every answer sounds).
+// The BY-EAR lane (#109) is the opposite: a named, shown first note, then the pair plays with the question (and as often
+// as the kid asks), and the kid names the interval and its direction. Sound is the content: with sound off it cannot
+// be answered, and says so (like Echo). Nothing on screen names the second note before the answer.
 
 import type { SequenceHandle, Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
 import { coreMode } from '../core/modes';
 import { type Note, midi } from '../core/music';
-import { STEP_ANSWERS, STEP_SKIP, STEP_SKIP_MODE, drawNotes, ordinal, stepHint, stepItem, stepLabel, walkLine } from '../core/stepSkip';
+import {
+  SIZES,
+  STEP_ANSWERS,
+  STEP_SKIP,
+  STEP_SKIP_MODE,
+  drawEarFirst,
+  drawNotes,
+  earHint,
+  earPhrase,
+  earSecond,
+  earWalk,
+  ordinal,
+  stepGroups,
+  stepHint,
+  stepItem,
+  stepLabel,
+  walkLine,
+} from '../core/stepSkip';
 import { type MountedStaffSequence, mountStaffSequence } from '../render/staffSequence';
 import { clear, h } from './dom';
 import type { AnswerInput } from './letterPad';
@@ -51,15 +71,121 @@ function numberPad(onAnswer: (answer: string | null) => void, target: (id: strin
   };
 }
 
+/** What the kid reads when the sound is off. */
+export const NEEDS_SOUND = 'Step or Skip by ear needs sound! Tap the speaker button at the top to turn it on.';
+
+/** The by-ear pad: up and down rows of 2nd to 8th (all fourteen answers always on screen), "?" and a replay with no limit. */
+function earPad(synth: Synth, onAnswer: (answer: string | null) => void, replay: () => void, target: (id: string) => string) {
+  let open = false;
+  let sawMuted = false;
+  const status = h('p', { class: 'ss-ear__status', role: 'status', 'data-testid': 'ss-ear-status' });
+  const again = h('button', { class: 'secondary ss-ear__again', type: 'button', 'data-testid': 'ss-replay', onClick: () => replay() }, '🔊 Hear it again');
+  const keyFor = (dir: 'up' | 'down', size: number) =>
+    h(
+      'button',
+      {
+        class: 'pad__key ss-ear__key',
+        type: 'button',
+        'data-answer': `${dir}${size}`,
+        'aria-label': `${dir === 'up' ? 'Up' : 'Down'} a ${ordinal(size)}`,
+        onClick: () => give(`${dir}${size}`),
+      },
+      h('span', { class: 'ss-ear__arrow', 'aria-hidden': 'true' }, dir === 'up' ? '↑' : '↓'),
+      h('span', {}, ordinal(size)),
+    );
+  const row = (dir: 'up' | 'down') => h('div', { class: 'ss-ear__row', role: 'group', 'aria-label': dir === 'up' ? 'Going up' : 'Going down' }, ...SIZES.map((n) => keyFor(dir, n)));
+  const idk = h('button', { class: 'pad__key pad__idk ss-ear__idk', type: 'button', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => give(null) }, '?');
+  const el = h('div', { class: 'ss-ear', role: 'group', 'aria-label': 'Which interval, and which way?' }, status, row('up'), row('down'), h('div', { class: 'ss-ear__bar' }, again, idk));
+  const keys = () => el.querySelectorAll<HTMLButtonElement>('.pad__key');
+  const key = (answer: string) => el.querySelector<HTMLElement>(`[data-answer="${answer}"]`);
+
+  /** Keys and "?" answer only while a question is open AND sound is on: no blind guessing. */
+  const apply = () => {
+    const on = open && !synth.muted;
+    keys().forEach((b) => (b.disabled = !on));
+    if (open && synth.muted) {
+      status.textContent = NEEDS_SOUND;
+      status.classList.add('ss-ear__status--nosound');
+    } else if (status.classList.contains('ss-ear__status--nosound')) {
+      status.textContent = '';
+      status.classList.remove('ss-ear__status--nosound');
+    }
+    sawMuted = open && synth.muted;
+  };
+  function give(a: string | null) {
+    if (!open || synth.muted) return;
+    onAnswer(a);
+  }
+  // Turning the sound on (the top bar's button, anywhere on the page) wakes a question that was waiting.
+  const onClick = () => {
+    const wasMuted = sawMuted;
+    apply();
+    if (wasMuted && !synth.muted && open) replay();
+  };
+  document.addEventListener('click', onClick);
+  return {
+    el,
+    setEnabled(enabled: boolean) {
+      open = enabled;
+      if (enabled) {
+        keys().forEach((b) => b.classList.remove('pad__key--right', 'pad__key--wrong'));
+      }
+      apply();
+    },
+    markRight: (id: string) => {
+      const b = key(target(id));
+      b?.classList.add('pad__key--right');
+      return b;
+    },
+    markWrong: (_id: string, answer: string) => {
+      const b = key(answer);
+      b?.classList.add('pad__key--wrong');
+      return b;
+    },
+    fromKey(e: KeyboardEvent) {
+      if (e.key === 'r' || e.key === 'R') {
+        replay();
+        return 'handled' as const;
+      }
+      if (e.key !== '?' && e.key !== '/') return undefined;
+      // With the sound off "?" is no answer either: no blind guessing, however it is pressed.
+      return synth.muted ? ('handled' as const) : { answer: null };
+    },
+    dispose: () => document.removeEventListener('click', onClick),
+  };
+}
+
+/** One input for both lanes: the reading pad or the by-ear pad, whichever the question being asked needs. */
+function stepInput(synth: Synth, onAnswer: (answer: string | null) => void, replay: () => void, target: (id: string) => string): AnswerInput<string> {
+  const reading = numberPad(onAnswer, target);
+  const ear = earPad(synth, onAnswer, replay, target);
+  const el = h('div', { class: 'ss-input', 'data-testid': 'ss-input' }, reading.el);
+  let current: AnswerInput<string> = reading;
+  return {
+    el,
+    ask(id) {
+      current = stepItem(id).ear ? ear : reading;
+      // Only the pad in use is in the page (a hidden duplicate would match a `.pad [data-answer]` lookup).
+      el.replaceChildren(current.el);
+    },
+    setEnabled: (enabled) => current.setEnabled(enabled),
+    markRight: (id) => current.markRight(id),
+    markWrong: (id, answer) => current.markWrong(id, answer),
+    fromKey: (e) => current.fromKey(e),
+    dispose: () => ear.dispose(),
+  };
+}
+
 export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<string> {
   const promptEl = h('div', { class: 'ss-question', 'data-testid': 'ss-question' });
   let notes: [Note, Note] | null = null;
   let staff: MountedStaffSequence | null = null;
   let playing: SequenceHandle | null = null;
+  let item: ReturnType<typeof stepItem> | null = null;
 
   /** The two notes, one after the other, with the reading cursor following the sound. */
   const hear = () => {
-    if (!notes) return;
+    if (!notes || synth.muted) return;
     playing?.stop();
     const shown = staff; // the staff of THIS question, even if the next one is on screen when a note lands
     const events = notes.map((n, i) => ({ midi: midi(n), beat: i, beats: 1, voice: 'melody' as const, vel: 0.8 }));
@@ -75,33 +201,56 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
     screenClass: 'step-skip',
     cardClass: 'staff-card ss-card',
     promptEl,
-    input: (onAnswer) => numberPad(onAnswer, (id) => host.session.mode.engine.answerOf(id)),
+    input: (onAnswer) => stepInput(synth, onAnswer, hear, (id) => host.session.mode.engine.answerOf(id)),
     newBadge: '✨ New question! Know it? If not, tap ?',
+    // The flying key after a right answer: "5th ↓" for a by-ear answer ("down5"), the number as before when reading.
+    answerLabel: (a) => (/^(up|down)[2-8]$/.test(a) ? `${ordinal(Number(a.slice(-1)))} ${a.startsWith('up') ? '↑' : '↓'}` : a),
     correctMs: 1000, // the shell also waits for the pair's sound to finish
-    praiseTarget: true,
+    // The right answer is named next to the check when reading (the number); by ear the walk after a miss says it in words, and a right answer needs no label.
+    get praiseTarget() {
+      return !item?.ear;
+    },
     mastered: (state) => {
       const c = medalCounts(state);
       return c.gold + c.silver;
     },
     renderPrompt: (id) => {
-      const item = stepItem(id);
-      notes = drawNotes(item);
-      staff = mountStaffSequence(notes, item.clef, { maxWidth: 260 }, 'Two notes on the staff');
+      item = stepItem(id);
       clear(promptEl);
       promptEl.dataset.item = id;
+      promptEl.dataset.lane = item.ear ? 'hear' : item.clef;
+      if (item.ear) {
+        // The first note is shown AND named; the second exists only as sound until the answer.
+        const first = drawEarFirst();
+        notes = [first, earSecond(item, first)];
+        staff = mountStaffSequence([first], 'treble', { maxWidth: 260 }, `The first note is ${first.letter}`);
+        promptEl.append(h('p', { class: 'ss-prompt' }, 'This is ', h('strong', { class: 'lm-letter' }, first.letter), '. Listen: how far does the music go, and which way?'), staff.el);
+        return;
+      }
+      notes = drawNotes(item);
+      staff = mountStaffSequence(notes, item.clef, { maxWidth: 260 }, 'Two notes on the staff');
       promptEl.append(h('p', { class: 'ss-prompt' }, 'How far apart are these two notes?'), staff.el);
     },
     // Once answered the letters appear under the notes; before that nothing names them.
     reveal: (_id, outcome) => {
       if (!notes) return;
       const state = outcome === 'correct' ? 'right' : 'reveal';
+      if (item?.ear) {
+        // Now the second note joins the first on the staff.
+        const both = mountStaffSequence(notes, 'treble', { maxWidth: 260, states: [state, state], labels: notes.map((n) => n.letter) }, 'The two notes');
+        staff?.el.replaceWith(both.el);
+        staff = both;
+        return;
+      }
       staff?.update({ states: [state, state], labels: notes.map((n) => n.letter) });
     },
     play: (_id, when) => {
-      if (when === 'answer') hear();
+      // By ear the pair sounds with the question (the kid can ask again, as often as they like), and again with the answer.
+      if (when === 'answer' || item?.ear) hear();
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = stepItem(itemId);
+      if (item.ear) return earFeedback(item, notes, outcome, answer, isNew, hear);
       const line = notes ? walkLine(notes[0], notes[1]) : '';
       const lead = isNew
         ? `Here's a new one! ${outcome === 'wrong' ? `(Not a ${ordinal(Number(answer))}.) ` : ''}`
@@ -119,17 +268,40 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
   });
 }
 
+/** By ear: what the pair was, in letters, and what that interval sounds like. */
+function earFeedback(item: ReturnType<typeof stepItem>, notes: [Note, Note] | null, outcome: 'wrong' | 'idk', answer: string | null, isNew: boolean, hear: () => void): HTMLElement {
+  const said = answer === null ? null : earPhrase(answer);
+  const lead =
+    outcome === 'wrong' && said
+      ? `${isNew ? "Here's a new one! " : ''}That's not ${said}. `
+      : isNew
+        ? "Here's a new one! "
+        : 'Thanks for being honest! ';
+  const right = notes ? earWalk(item, notes[0], notes[1]) : '';
+  const wrongWay = outcome === 'wrong' && answer !== null && !answer.startsWith(item.dir);
+  return h(
+    'div',
+    { class: `hint hint--${outcome}` },
+    h('p', { class: 'hint__lead ss-walk', 'data-testid': 'ss-walk' }, lead, right),
+    h('p', {}, wrongWay ? `Listen to which way it went: this one went ${item.dir}. ` : '', earHint(item.size)),
+    h('button', { class: 'secondary ss-hear', 'data-testid': 'ss-hear', onClick: hear }, '🔊 Hear again'),
+  );
+}
+
 /** The mastery map: a row per interval size per clef, with an up and a down square. */
 export function renderStepMap(state: StudentState, now: number, opts: { lanes?: readonly string[] } = {}): HTMLElement {
   const clefs = (['treble', 'bass'] as const).filter((c) => !opts.lanes || opts.lanes.includes(c));
+  // The by-ear rows show once practiced (or asked for): they are not part of a kid's clef choice.
+  const played = STEP_SKIP.groups.hear!.some((i) => (state.items[i.id]?.n ?? 0) > 0);
+  const sections = [...clefs, ...((opts.lanes ? opts.lanes.includes('hear') : played) ? (['hear'] as const) : [])];
   return h(
     'div',
     { class: 'ss-map', 'data-testid': 'step-map' },
-    ...clefs.flatMap((clef) => {
+    ...sections.flatMap((clef) => {
       const items = STEP_SKIP.groups[clef]!;
       const sizes = [...new Set(items.map((i) => i.size))].sort((a, b) => a - b);
       return [
-        clefs.length > 1 && h('h3', { class: 'map-head' }, clef === 'treble' ? 'Treble clef' : 'Bass clef'),
+        sections.length > 1 && h('h3', { class: 'map-head' }, clef === 'treble' ? 'Treble clef' : clef === 'bass' ? 'Bass clef' : 'By ear'),
         ...sizes.map((size) =>
           h(
             'div',
@@ -178,6 +350,7 @@ export const stepSkipMode = defineMode<string>({
   core: coreMode('steps'),
   session: STEP_SKIP_MODE,
   lanes: 'clefs',
+  groups: (clefs, profile) => stepGroups(clefs, profile?.steps),
   words: {
     item: 'question',
     medal: '',
