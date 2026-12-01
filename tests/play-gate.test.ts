@@ -186,6 +186,16 @@ describe('the gate, case by case', () => {
     expect(events).toEqual(['leave', 'ask', 'leave']);
   });
 
+  it('a start that went ahead without the lock is not asked about again when its play screens change (offer, then play)', async () => {
+    const { g, events, calls } = gate('busy', 'grant', [3000, 0]);
+    g.enter();
+    await vi.advanceTimersByTimeAsync(GRACE_MS + 50); // no answer in time: play went on
+    g.enter(); // the next play screen of the same start
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(events).toEqual([]);
+    expect(calls.plain).toBe(1);
+  });
+
   it('a slow answer to the first request: play goes on after the grace time, and a late busy answer changes nothing', async () => {
     const { g, events } = gate('busy', 'grant', [3000, 0]);
     g.enter();

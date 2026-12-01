@@ -234,9 +234,13 @@ describe('a restore keeps unusable stored text aside (#154)', () => {
     const key = stateKey(CORE_MODES.find((m) => m.id === 'letters')!.engine);
     s.map.set(key, '{"version":2}');
     const before = dump(s);
-    s.full = true;
+    const set = s.setItem;
+    s.setItem = (k, v) => {
+      if (k.includes(':unreadable')) throw new DOMException('full', 'QuotaExceededError'); // the restore would fit, the copy does not
+      set(k, v);
+    };
     expect(restoreBackup(s, played, NOW, BUILD, { ...hooks(s), newId: () => 'r' }).kind).toBe('failed');
-    s.full = false;
+    s.setItem = set;
     expect(dump(s)).toBe(before);
   });
 });

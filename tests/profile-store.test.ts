@@ -17,13 +17,15 @@ class MemStore implements KeyValueStore {
   writes = 0;
   full = false;
   blocked = false;
+  /** Writes to these keys fail (the rest still work): e.g. no room for a copy kept aside, while the progress itself would fit. */
+  failKeys: ((k: string) => boolean) | null = null;
   getItem(k: string): string | null {
     if (this.blocked) throw new Error('blocked');
     this.reads++;
     return this.data.get(k) ?? null;
   }
   setItem(k: string, v: string): void {
-    if (this.full || this.blocked) throw new Error('quota');
+    if (this.full || this.blocked || this.failKeys?.(k)) throw new Error('quota');
     this.writes++;
     this.data.set(k, v);
   }
@@ -568,9 +570,9 @@ describe('newer or damaged stored text is never overwritten', () => {
     store.data.set(stateKey(NAME.engine), '{"damaged"');
     const a = openTab(store);
     play(a.profile.name!, NAME, seededRng(41), T0, 3);
-    store.full = true;
+    store.failKeys = (k) => k.includes(':unreadable'); // the progress would fit, the copy does not
     expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('failed');
-    store.full = false;
+    store.failKeys = null;
     expect(store.data.get(stateKey(NAME.engine))).toBe('{"damaged"');
     expect(a.ps.saveMode(a.profile.name!, NAME, false)).toBe('saved'); // room again: copied aside, then written
     expect(store.data.get(`${stateKey(NAME.engine)}:unreadable`)).toBe('{"damaged"');
@@ -580,11 +582,12 @@ describe('newer or damaged stored text is never overwritten', () => {
     const store = new MemStore();
     store.data.set(stateKey(NAME.engine), JSON.stringify({ version: 2 }));
     const a = openTab(store);
-    store.full = true;
+    store.failKeys = (k) => k.includes(':unreadable');
     expect(a.ps.replace({ name: NAME.engine.newStudent() }, ['name'])).toBe('failed');
     expect(a.ps.reset()).toBe('failed');
-    store.full = false;
+    store.failKeys = null;
     expect(store.data.get(stateKey(NAME.engine))).toBe(JSON.stringify({ version: 2 }));
+    expect(store.data.has(GEN_KEY)).toBe(false);
   });
 
   it('a replaced refresh does not mark unusable text as read: the next save still refuses', () => {
