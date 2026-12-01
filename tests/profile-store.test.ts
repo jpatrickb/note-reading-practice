@@ -54,7 +54,7 @@ function play(state: StudentState, mode: CoreMode, rng: () => number, now: numbe
     const t = now + i * 2000;
     const res = e.recordAnswer(state, id, right ? 'correct' : 'wrong', right ? e.answerOf(id) : wrong, 900 + rng() * 800, t);
     void res;
-    const group = e.set.items.find((x) => x.id === id)!.group;
+    const group = Object.entries(e.set.groups).find(([, items]) => items.some((x) => x.id === id))![0];
     e.maybeUnlock(state, group, t);
   }
 }
