@@ -80,6 +80,35 @@ const maxByKey = (a: Readonly<Record<string, number>>, b: Readonly<Record<string
   return out;
 };
 
+/**
+ * Runs of correct answers per lane. A miss ends a run, and clocks cannot be trusted to say who answered last, so the
+ * conservative rule: for a lane both sides know, the smaller run (a miss on either side wins); a lane only one side has
+ * stays as it was. Symmetric, idempotent, and it never lengthens a run.
+ */
+function mergeRuns(a: StudentState, b: StudentState): Record<string, number> | undefined {
+  if (!a.runs && !b.runs) return undefined;
+  const out: Record<string, number> = { ...b.runs, ...a.runs };
+  for (const lane of Object.keys(out)) {
+    const [x, y] = [a.runs?.[lane], b.runs?.[lane]];
+    if (x !== undefined && y !== undefined) out[lane] = Math.min(x, y);
+  }
+  return out;
+}
+
+const KNOWN = new Set(['version', 'items', 'rtBaseline', 'confusions', 'recentErrors', 'practiceDays', 'lessonsSeen', 'runs']);
+/** Fields a newer build added: kept through a merge, the same whichever side is `a` (the larger text wins when both have one). */
+function unknownFields(a: StudentState, b: StudentState): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const src of [a, b] as unknown as Record<string, unknown>[]) {
+    for (const k of Object.keys(src)) {
+      if (KNOWN.has(k)) continue;
+      const mine = JSON.stringify(src[k]);
+      if (!(k in out) || mine > JSON.stringify(out[k])) out[k] = src[k];
+    }
+  }
+  return out;
+}
+
 /** One mode's learner model on two devices (see the rules at the top of this file). */
 export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: StudentState): StudentState {
   const items: Record<string, ItemState> = {};
@@ -103,6 +132,7 @@ export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: Student
     .slice(-PARAMS.maxErrors)
     .map((e) => ({ ...e }));
   const out: StudentState = {
+    ...unknownFields(a, b),
     version: 1,
     items,
     rtBaseline,
@@ -111,7 +141,9 @@ export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: Student
     practiceDays: [...new Set([...a.practiceDays, ...b.practiceDays])].sort((x, y) => x - y).slice(-PARAMS.maxPracticeDays),
     lessonsSeen: maxByKey(a.lessonsSeen, b.lessonsSeen),
   };
-  if (a.runs || b.runs) out.runs = maxByKey(a.runs ?? {}, b.runs ?? {});
+  delete out.runs;
+  const runs = mergeRuns(a, b);
+  if (runs) out.runs = runs;
   return out;
 }
 

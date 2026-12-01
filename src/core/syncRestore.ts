@@ -5,6 +5,7 @@
 
 import { type DecodedCode, type Profile, decodeProfileSections, encodeProfile } from './codec';
 import { CORE_MODES } from './modes';
+import { GEN_KEY, randomId, setAsideUnusable } from './profileStore';
 import { type KeyValueStore, loadProfile, stateKey } from './storage';
 import { BACKUP_KEY, BUILD_SLACK_MS, SYNC_KEY, loadSync } from './syncClient';
 
@@ -80,6 +81,8 @@ export interface RestoreHooks {
   syncOff(): void;
   /** Sync's settings were put back in storage: re-read them. */
   syncReload(): void;
+  /** A new profile generation id (tests pass their own). */
+  newId?(): string;
   /** The restored progress is saved and read back: use it. */
   commit(p: Profile): void;
 }
@@ -97,7 +100,7 @@ export function restoreBackup(store: KeyValueStore, current: Profile, now: numbe
   const after = restoredProfile(current, b);
   if (same(after, current, now)) return { kind: 'same' };
 
-  const keys = [BACKUP_KEY, SYNC_KEY, ...CORE_MODES.map((m) => stateKey(m.engine))];
+  const keys = [BACKUP_KEY, SYNC_KEY, GEN_KEY, ...CORE_MODES.map((m) => stateKey(m.engine))];
   let snapshot: [string, string | null][];
   try {
     snapshot = keys.map((k) => [k, store.getItem(k)]);
@@ -105,6 +108,8 @@ export function restoreBackup(store: KeyValueStore, current: Profile, now: numbe
     return { kind: 'unreadable' };
   }
   const syncWasOn = loadSync(store, now) !== null;
+  const gen = (hooks.newId ?? randomId)();
+  if (!setAsideUnusable(store, CORE_MODES)) return { kind: 'failed' }; // progress this build cannot read is kept aside before it is replaced; no room for a copy = nothing is replaced
   const newBackup = JSON.stringify({ at: now, progress: encodeProfile(current, now) });
 
   const rollback = (): boolean => {
@@ -127,9 +132,12 @@ export function restoreBackup(store: KeyValueStore, current: Profile, now: numbe
       const st = after[m.id];
       if (st) store.setItem(stateKey(m.engine), JSON.stringify(st));
     }
+    // A restore replaces on purpose (#154): a new generation makes every other tab drop what it holds, so none can merge the progress it replaced back in.
+    store.setItem(GEN_KEY, gen);
     const ok =
       store.getItem(BACKUP_KEY) === newBackup &&
       store.getItem(SYNC_KEY) === null &&
+      store.getItem(GEN_KEY) === gen &&
       encodeProfile(loadProfile(store), now) === encodeProfile(after, now);
     if (!ok) throw new Error('read back differs');
   } catch {

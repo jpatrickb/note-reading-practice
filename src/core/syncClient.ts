@@ -90,6 +90,8 @@ export interface SyncDeps {
   applyProfile(profile: Profile): void;
   /** False while a game is being played: progress is never swapped under a session. Default true. */
   canApply?(): boolean;
+  /** False once this device's progress was replaced in another tab (a load, a restore, a reset): a round then neither applies nor sends anything, so the old progress cannot come back through it. Default true. */
+  isCurrent?(): boolean;
   /** Most pull-merge-push rounds before giving up for now (default 4). */
   maxRounds?: number;
   /** Give up on a request that takes this long (default 15 s). */
@@ -257,6 +259,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
   for (let round = 0; round < maxRounds; round++) {
     if (!record) {
       if (join) return { kind: 'not_found' };
+      if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
       if (localCode.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed }; // don't send what the server will refuse
       const created = await call(code, deps, { method: 'PUT', body: { progress: localCode, baseVersion: 0 } });
       if (created !== 'offline' && (created.status === 201 || created.status === 200) && isPut(created.body)) return { kind: 'synced', changed };
@@ -284,6 +287,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     const merged = mergeProfiles(local, remote, at, at);
     const mergedCode = encodeProfile(merged, at);
     if (mergedCode !== localCode) {
+      if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
       // Never swap progress under a game, or over progress that changed while we were talking to the server.
       if (deps.canApply && !deps.canApply()) return { kind: 'deferred' };
       if (encodeProfile(deps.getProfile(), at) !== localCode) return { kind: 'deferred' };
@@ -293,6 +297,9 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
       localCode = mergedCode;
       changed = true;
     }
+
+    // Progress replaced in another tab during the round: what this round holds is old and must not be sent.
+    if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
 
     // Already what the server holds (compared as this build would write it, so a record from another day matches): no write.
     const theirs = encodeProfile(Object.fromEntries(remote.present.map((id) => [id, remote.profile[id]])), at);
@@ -324,7 +331,7 @@ const isPut = (v: unknown): v is PutResponse => typeof v === 'object' && v !== n
 /** Join a code someone gave us (typed or scanned): it must already exist. */
 export const joinSync = (code: string, deps: SyncDeps): Promise<SyncOutcome> => syncRound(code, deps, true);
 
-export type StartOutcome = { kind: 'started'; code: string } | Exclude<SyncOutcome, { kind: 'synced' | 'not_found' | 'deferred' | 'busy' }>;
+export type StartOutcome = { kind: 'started'; code: string } | Exclude<SyncOutcome, { kind: 'synced' | 'not_found' | 'busy' }>;
 
 /**
  * Turn sync on with a new code: make one, and store this device's progress under it. A code that is
@@ -338,6 +345,8 @@ export async function startSync(deps: SyncDeps, random?: RandomBytes): Promise<S
   const at = await trustedServerTime(probe, undefined, deps);
   if (at === null) return { kind: 'clock' };
   for (let attempt = 0; attempt < 3; attempt++) {
+    // Progress replaced in another tab: this device's copy is old and must not get a code.
+    if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
     const code = generateSyncCode(random);
     const progress = encodeProfile(deps.getProfile(), at);
     if (progress.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed: false };

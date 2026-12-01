@@ -42,6 +42,9 @@ export interface Settings {
 /** New players choose Both, which starts gently: one clef first (see gentleClef.ts). */
 export const DEFAULT_SETTINGS: Settings = { clefs: ['treble', 'bass'], muted: false };
 
+/** What each loaded `Settings` object looked like when it was last read from or written to storage: the base of its three-way merge (`saveSettings`). */
+const settingsBase = new WeakMap<Settings, Settings>();
+
 /** The default before Both (#137): kept for a player who has progress but never saved a clef choice. */
 const LEGACY_CLEFS: readonly Clef[] = ['treble'];
 
@@ -65,17 +68,39 @@ function readJson<T>(store: KeyValueStore, key: string): T | null {
   }
 }
 
+/** What a stored learner model text is: usable (repaired so it can never crash the game, see `Engine.normalize`), absent, written by a newer game, or damaged. */
+export type StoredState = { kind: 'ok'; state: StudentState } | { kind: 'none' } | { kind: 'newer' } | { kind: 'bad' };
+
+export function parseState(raw: string | null, engine: Engine): StoredState {
+  if (!raw) return { kind: 'none' };
+  let saved: StudentState;
+  try {
+    saved = JSON.parse(raw) as StudentState;
+  } catch {
+    return { kind: 'bad' };
+  }
+  if (typeof saved !== 'object' || saved === null) return { kind: 'bad' };
+  if (typeof saved.version === 'number' && saved.version > 1) return { kind: 'newer' };
+  // Version 1 (a save with no version but real items is a partial write of version 1).
+  const usable = saved.version === 1 || (saved.version === undefined && typeof saved.items === 'object' && saved.items !== null);
+  if (!usable) return { kind: 'bad' };
+  try {
+    return { kind: 'ok', state: engine.normalize(saved) };
+  } catch {
+    return { kind: 'bad' };
+  }
+}
+
 /** A saved learner model, repaired so it can never crash the game (see `Engine.normalize`); fresh if there is none or it is unusable. */
 export function loadState(store: KeyValueStore, engine: Engine = nameEngine): StudentState {
-  const saved = readJson<StudentState>(store, stateKey(engine));
-  // Version 1 (a save with no version but real items is a partial write of version 1).
-  const usable = typeof saved === 'object' && saved !== null && (saved.version === 1 || (saved.version === undefined && typeof saved.items === 'object' && saved.items !== null));
-  if (!usable) return engine.newStudent();
+  let raw: string | null = null;
   try {
-    return engine.normalize(saved);
+    raw = store.getItem(stateKey(engine));
   } catch {
-    return engine.newStudent();
+    // Blocked storage: a fresh learner.
   }
+  const parsed = parseState(raw, engine);
+  return parsed.kind === 'ok' ? parsed.state : engine.newStudent();
 }
 
 export function saveState(store: KeyValueStore, state: StudentState, engine: Engine = nameEngine): void {
@@ -156,15 +181,81 @@ export function loadSettings(store: KeyValueStore, modes: readonly CoreMode[] = 
   }
   if (Object.keys(lanes).length > 0) settings.lanes = lanes;
   else delete settings.lanes;
+  settingsBase.set(settings, structuredClone(settings));
   return settings;
 }
 
+const SET_FIELDS = ['songsSeen', 'clefsSeen', 'songsClean'] as const;
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Settings from two tabs. `base` is what this tab last saw in storage, `mine` is this tab's now, `stored` is in storage
+ * now. A field this tab changed is this tab's; any other field is whatever is stored (so another tab's change survives).
+ * "Seen" lists only grow (union), and lane choices merge per game mode.
+ */
+export function mergeSettings(base: Settings, mine: Settings, stored: Settings): Settings {
+  const out: Record<string, unknown> = { ...stored };
+  const b = base as unknown as Record<string, unknown>;
+  const m = mine as unknown as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(m), ...Object.keys(b)])) {
+    if ((SET_FIELDS as readonly string[]).includes(k) || k === 'lanes' || same(m[k], b[k])) continue;
+    if (m[k] === undefined) delete out[k];
+    else out[k] = m[k];
+  }
+  for (const k of SET_FIELDS) {
+    const union = [...new Set([...(stored[k] ?? []), ...(mine[k] ?? [])])];
+    if (union.length > 0) out[k] = union;
+    else delete out[k];
+  }
+  const lanes: Record<ModeId, Clef[]> = { ...stored.lanes };
+  for (const id of Object.keys(mine.lanes ?? {})) if (!same(mine.lanes?.[id], base.lanes?.[id])) lanes[id] = mine.lanes![id]!;
+  if (Object.keys(lanes).length > 0) out.lanes = lanes;
+  else delete out.lanes;
+  return out as unknown as Settings;
+}
+
+/** What is stored now; a stored file with no clef choice (an older player's) keeps this tab's rather than taking the new-player default. */
+function storedSettings(store: KeyValueStore, mine: Settings): Settings {
+  const saved = readJson<unknown>(store, SETTINGS_KEY);
+  // Nothing readable stored (missing or damaged): this tab's settings are the settings, as they were before tabs were merged.
+  if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) return structuredClone(mine);
+  const stored = loadSettings(store);
+  if (!cleanClefs((saved as { clefs?: unknown }).clefs)) stored.clefs = mine.clefs;
+  return stored;
+}
+
+/** Make `target` hold exactly `source`'s fields (the same object stays, so the app keeps its reference). */
+function assignInPlace(target: Settings, source: Settings): void {
+  for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
+  Object.assign(target, source);
+}
+
+/**
+ * Save settings without undoing another tab's change: what is stored now is read first, and only the fields this
+ * tab changed since it last read or saved them go over it. `settings` is updated to the merged result.
+ * (A settings object that did not come from `loadSettings` counts as all changed, so it is written as it is.)
+ */
 export function saveSettings(store: KeyValueStore, settings: Settings): void {
   try {
-    store.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    const base = settingsBase.get(settings) ?? ({} as Settings);
+    const merged = mergeSettings(base, settings, storedSettings(store, settings));
+    const text = JSON.stringify(merged);
+    if (store.getItem(SETTINGS_KEY) !== text) store.setItem(SETTINGS_KEY, text);
+    assignInPlace(settings, merged);
+    settingsBase.set(settings, structuredClone(merged));
   } catch {
     // Ignore; see saveState.
   }
+}
+
+/** Take up what another tab saved: this tab's settings become the stored ones. Returns whether anything changed. */
+export function refreshSettings(store: KeyValueStore, settings: Settings): boolean {
+  const stored = storedSettings(store, settings);
+  const merged = mergeSettings(settingsBase.get(settings) ?? ({} as Settings), settings, stored);
+  const changed = !same(merged, settings);
+  if (changed) assignInPlace(settings, merged);
+  settingsBase.set(settings, structuredClone(stored));
+  return changed;
 }
 
 /** The clefs chosen for a mode: its own choice, else the clefs last chosen anywhere. */

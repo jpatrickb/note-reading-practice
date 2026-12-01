@@ -198,3 +198,49 @@ describe('restoring the pre-sync backup', () => {
     expect(describeBackupTime(NOW - 2 * 86_400_000, NOW, ago)).toContain('2 days ago');
   });
 });
+
+describe('a restore replaces on purpose (#154)', () => {
+  it('writes a new profile generation, so a tab holding the replaced progress cannot merge it back', () => {
+    const s = device(played, empty, false);
+    const out = restoreBackup(s, played, NOW, BUILD, { ...hooks(s), newId: () => 'restored-1' });
+    expect(out.kind).toBe('restored');
+    expect(s.map.get('nrp:v1:gen')).toBe('restored-1');
+  });
+
+  it('a failed restore puts the old generation (or none) back', () => {
+    const s = device(played, empty, false);
+    s.map.set('nrp:v1:gen', 'before');
+    const set = s.setItem;
+    s.setItem = (k, v) => {
+      if (k === 'nrp:v1:gen') throw new DOMException('full', 'QuotaExceededError');
+      set(k, v);
+    };
+    expect(restoreBackup(s, played, NOW, BUILD, { ...hooks(s), newId: () => 'x' }).kind).toBe('failed');
+    expect(s.map.get('nrp:v1:gen')).toBe('before');
+  });
+});
+
+describe('a restore keeps unusable stored text aside (#154)', () => {
+  it('newer-version text in a progress key is copied aside before the restore writes over it', () => {
+    const s = device(played, empty, false);
+    const key = stateKey(CORE_MODES.find((m) => m.id === 'letters')!.engine);
+    s.map.set(key, '{"version":2,"from":"tomorrow"}');
+    expect(restoreBackup(s, played, NOW, BUILD, { ...hooks(s), newId: () => 'r' }).kind).toBe('restored');
+    expect(s.map.get(`${key}:unreadable`)).toBe('{"version":2,"from":"tomorrow"}');
+  });
+
+  it('with no room for that copy nothing is restored', () => {
+    const s = device(played, empty, false);
+    const key = stateKey(CORE_MODES.find((m) => m.id === 'letters')!.engine);
+    s.map.set(key, '{"version":2}');
+    const before = dump(s);
+    const set = s.setItem;
+    s.setItem = (k, v) => {
+      if (k.includes(':unreadable')) throw new DOMException('full', 'QuotaExceededError'); // the restore would fit, the copy does not
+      set(k, v);
+    };
+    expect(restoreBackup(s, played, NOW, BUILD, { ...hooks(s), newId: () => 'r' }).kind).toBe('failed');
+    s.setItem = set;
+    expect(dump(s)).toBe(before);
+  });
+});

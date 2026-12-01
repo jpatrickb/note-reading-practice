@@ -391,6 +391,20 @@ h3 {
   background: var(--lesson);
 }
 
+/* "You're playing in another window" (#154): a calm choice over the home screen */
+.lock-ask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.4);
+}
+.lock-ask .card {
+  max-width: 420px;
+}
+
 /* Toasts */
 .toasts {
   position: fixed;
@@ -422,6 +436,18 @@ h3 {
 .toast--silver {
   background: linear-gradient(135deg, var(--silver-1), var(--silver-2));
   color: var(--medal-ink);
+}
+.toast--notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  pointer-events: auto;
+}
+.toast__ok {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
 }
 .toast--out {
   opacity: 0;
