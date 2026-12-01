@@ -109,6 +109,45 @@ describe('by ear', () => {
     expect(s.session.results[0]!.outcome).toBe('correct');
   });
 
+  it('only one replay button after a miss: the feedback has "Hear again", the pad\'s own is hidden', async () => {
+    const s = setupEar();
+    await Promise.resolve();
+    expect(q('[data-testid="ss-replay"]').style.visibility).toBe('visible');
+    const it = item();
+    q(`[data-answer="${it.dir === 'up' ? 'down' : 'up'}${it.size}"]`).click();
+    expect(s.session.results[0]!.outcome).toBe('wrong');
+    expect(q('[data-testid="ss-replay"]').style.visibility).toBe('hidden');
+    expect(q('[data-testid="ss-hear"]')).toBeTruthy();
+  });
+
+  it('sound off mid-session: "Skip listening for now" leaves the ear question, unscored, and the rest of the session has none', async () => {
+    const synthOn = { playSequence: vi.fn(() => ({ stop: vi.fn(), done: new Promise<void>(() => {}) })), note: vi.fn(), muted: false } as unknown as Synth & { muted: boolean };
+    const session = startSession(['treble', 'hear'], 30, STEP_SKIP_MODE);
+    const state = STEP_SKIP_MODE.engine.newStudent();
+    const host = { session, state, now: () => T0, save: vi.fn(), announce: vi.fn(), muteButton: () => h('button', {}, 'mute'), quit: vi.fn(), finish: vi.fn(), stopSound: vi.fn(), isMuted: () => synthOn.muted };
+    document.body.append(stepSkipPlay(host, synthOn).render());
+    await Promise.resolve();
+    const isEar = () => STEP_SKIP.get(session.current!.itemId).ear === true;
+    for (let i = 0; i < 40 && !isEar(); i++) {
+      q('.pad [data-answer="?"]').click();
+      q('[data-testid=continue]').click();
+    }
+    expect(isEar()).toBe(true);
+    const done = session.results.length;
+    synthOn.muted = true;
+    document.body.click();
+    expect(q('[data-testid="ss-skip-ear"]').hidden).toBe(false);
+    q('[data-testid="ss-skip-ear"]').click();
+    expect(isEar()).toBe(false);
+    expect(session.results).toHaveLength(done);
+    synthOn.muted = false;
+    for (let i = 0; i < 12; i++) {
+      expect(isEar()).toBe(false);
+      q('.pad [data-answer="?"]').click();
+      q('[data-testid=continue]').click();
+    }
+  });
+
   it('the reading lane is unchanged: nothing sounds before the answer and the pad is the 2nd-to-8th pad', async () => {
     const synth = { playSequence: vi.fn(() => ({ stop: vi.fn(), done: new Promise<void>(() => {}) })), note: vi.fn(), muted: false } as unknown as Synth;
     const session = startSession(['treble'], 5, STEP_SKIP_MODE);

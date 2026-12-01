@@ -154,8 +154,8 @@ const CASES: Case[] = [
   { name: 'Melody Boss (visible window, iPad)', mode: MELODY_MODE, groups: ['treble', 'bass'], space: melodySpace(CATCHER_IPAD_VIEW.whites), luckySilver: 0 },
   { name: 'Melody Boss (scrolled keyboard)', mode: MELODY_MODE, groups: ['treble', 'bass'], space: melodySpace(CATCHER_WHITE_KEYS), luckySilver: 0 },
   { name: 'Step or Skip', mode: STEP_SKIP_MODE, groups: ['treble', 'bass'], space: STEP_ANSWERS, luckySilver: 0 },
-  // By ear (#109): 14 answers (direction and size); the lane opens once reading has silver on 2nd, 3rd, 5th and 8th, so the realistic session is reading plus ear (the lane alone and the listeners are in tests/step-skip-ear.test.ts).
-  { name: 'Step or Skip (reading + by ear)', mode: STEP_SKIP_MODE, groups: ['treble', 'bass', 'hear'], space: [...STEP_ANSWERS, ...EAR_ANSWERS], luckySilver: 0, itemAnswers: 7, informedToo: true },
+  // By ear (#109; ten ear items open dilute the honest learner's mean recall to about 0.65, so the floor is 0.64): 14 answers (direction and size); the lane opens once reading has silver on 2nd, 3rd, 5th and 8th, so the realistic session is reading plus ear (the lane alone and the listeners are in tests/step-skip-ear.test.ts).
+  { name: 'Step or Skip (reading + by ear)', mode: STEP_SKIP_MODE, groups: ['treble', 'bass', 'hear'], space: [...STEP_ANSWERS, ...EAR_ANSWERS], luckySilver: 0, itemAnswers: 7, recallFloor: 0.64, informedToo: true },
   // Echo's answer is the exact target key (C2-C6 white keys; a kid who never scrolls sees only the keys around the reference).
   { name: 'Echo (C3-A5, where every answer lies)', mode: ECHO_MODE, groups: ['echo'], space: ECHO_KEYS.slice(ECHO_KEYS.indexOf('C3'), ECHO_KEYS.indexOf('A5') + 1), luckySilver: 0 },
   { name: 'Echo (visible window, phone)', mode: ECHO_MODE, groups: ['echo'], space: echoWindow(7), luckySilver: 0 },

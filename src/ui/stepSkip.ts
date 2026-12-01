@@ -75,10 +75,11 @@ function numberPad(onAnswer: (answer: string | null) => void, target: (id: strin
 export const NEEDS_SOUND = 'Step or Skip by ear needs sound! Tap the speaker button at the top to turn it on.';
 
 /** The by-ear pad: up and down rows of 2nd to 8th (all fourteen answers always on screen), "?" and a replay with no limit. */
-function earPad(synth: Synth, onAnswer: (answer: string | null) => void, replay: () => void, target: (id: string) => string) {
+function earPad(synth: Synth, onAnswer: (answer: string | null) => void, replay: () => void, target: (id: string) => string, skipListening: () => void) {
   let open = false;
   let sawMuted = false;
   const status = h('p', { class: 'ss-ear__status', role: 'status', 'data-testid': 'ss-ear-status' });
+  const skip = h('button', { class: 'secondary ss-ear__skip', type: 'button', 'data-testid': 'ss-skip-ear', hidden: true, onClick: () => skipListening() }, 'Skip listening for now');
   const again = h('button', { class: 'secondary ss-ear__again', type: 'button', 'data-testid': 'ss-replay', onClick: () => replay() }, '🔊 Hear it again');
   const keyFor = (dir: 'up' | 'down', size: number) =>
     h(
@@ -95,7 +96,7 @@ function earPad(synth: Synth, onAnswer: (answer: string | null) => void, replay:
     );
   const row = (dir: 'up' | 'down') => h('div', { class: 'ss-ear__row', role: 'group', 'aria-label': dir === 'up' ? 'Going up' : 'Going down' }, ...SIZES.map((n) => keyFor(dir, n)));
   const idk = h('button', { class: 'pad__key pad__idk ss-ear__idk', type: 'button', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => give(null) }, '?');
-  const el = h('div', { class: 'ss-ear', role: 'group', 'aria-label': 'Which interval, and which way?' }, status, row('up'), row('down'), h('div', { class: 'ss-ear__bar' }, again, idk));
+  const el = h('div', { class: 'ss-ear', role: 'group', 'aria-label': 'Which interval, and which way?' }, status, skip, row('up'), row('down'), h('div', { class: 'ss-ear__bar' }, again, idk));
   const keys = () => el.querySelectorAll<HTMLButtonElement>('.pad__key');
   const key = (answer: string) => el.querySelector<HTMLElement>(`[data-answer="${answer}"]`);
 
@@ -103,6 +104,7 @@ function earPad(synth: Synth, onAnswer: (answer: string | null) => void, replay:
   const apply = () => {
     const on = open && !synth.muted;
     keys().forEach((b) => (b.disabled = !on));
+    skip.hidden = !(open && synth.muted);
     if (open && synth.muted) {
       status.textContent = NEEDS_SOUND;
       status.classList.add('ss-ear__status--nosound');
@@ -130,6 +132,8 @@ function earPad(synth: Synth, onAnswer: (answer: string | null) => void, replay:
       if (enabled) {
         keys().forEach((b) => b.classList.remove('pad__key--right', 'pad__key--wrong'));
       }
+      // After the answer the feedback has its own "Hear again": one replay button on screen at a time.
+      again.style.visibility = enabled ? 'visible' : 'hidden';
       apply();
     },
     markRight: (id: string) => {
@@ -156,9 +160,9 @@ function earPad(synth: Synth, onAnswer: (answer: string | null) => void, replay:
 }
 
 /** One input for both lanes: the reading pad or the by-ear pad, whichever the question being asked needs. */
-function stepInput(synth: Synth, onAnswer: (answer: string | null) => void, replay: () => void, target: (id: string) => string): AnswerInput<string> {
+function stepInput(synth: Synth, onAnswer: (answer: string | null) => void, replay: () => void, target: (id: string) => string, skipListening: () => void): AnswerInput<string> {
   const reading = numberPad(onAnswer, target);
-  const ear = earPad(synth, onAnswer, replay, target);
+  const ear = earPad(synth, onAnswer, replay, target, skipListening);
   const el = h('div', { class: 'ss-input', 'data-testid': 'ss-input' }, reading.el);
   let current: AnswerInput<string> = reading;
   return {
@@ -182,6 +186,7 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
   let staff: MountedStaffSequence | null = null;
   let playing: SequenceHandle | null = null;
   let item: ReturnType<typeof stepItem> | null = null;
+  let shell: PlayShell<string> | null = null;
 
   /** The two notes, one after the other, with the reading cursor following the sound. */
   const hear = () => {
@@ -196,12 +201,13 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
     });
   };
 
-  return new PlayShell<string>(host, {
+  shell = new PlayShell<string>(host, {
     unit: 'skills',
+    earGroups: ['hear'],
     screenClass: 'step-skip',
     cardClass: 'staff-card ss-card',
     promptEl,
-    input: (onAnswer) => stepInput(synth, onAnswer, hear, (id) => host.session.mode.engine.answerOf(id)),
+    input: (onAnswer) => stepInput(synth, onAnswer, hear, (id) => host.session.mode.engine.answerOf(id), () => shell?.skipEar()),
     newBadge: '✨ New question! Know it? If not, tap ?',
     // The flying key after a right answer: "5th ↓" for a by-ear answer ("down5"), the number as before when reading.
     answerLabel: (a) => (/^(up|down)[2-8]$/.test(a) ? `${ordinal(Number(a.slice(-1)))} ${a.startsWith('up') ? '↑' : '↓'}` : a),
@@ -266,6 +272,7 @@ export function stepSkipPlay(host: PlayHost<string>, synth: Synth): PlayShell<st
       );
     },
   });
+  return shell;
 }
 
 /** By ear: what the pair was, in letters, and what that interval sounds like. */
@@ -351,6 +358,7 @@ export const stepSkipMode = defineMode<string>({
   session: STEP_SKIP_MODE,
   lanes: 'clefs',
   groups: (clefs, profile) => stepGroups(clefs, profile?.steps),
+  earGroups: ['hear'],
   words: {
     item: 'question',
     medal: '',

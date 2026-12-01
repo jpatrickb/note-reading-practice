@@ -146,3 +146,9 @@
 .ss-question[data-lane='hear'] .ss-prompt {
   font-size: clamp(1.15rem, 3.2vw, 1.7rem);
 }
+.ss-ear__skip[hidden] {
+  display: none;
+}
+.ss-ear__skip {
+  min-height: 48px;
+}

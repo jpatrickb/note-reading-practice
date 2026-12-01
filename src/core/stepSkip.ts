@@ -42,8 +42,8 @@ const EAR_TEACHING: readonly (readonly [Direction, IntervalSize])[] = [
   ['up', 2], ['up', 3], ['up', 5], ['up', 8], ['down', 2], ['down', 3], ['down', 5], ['down', 8],
   ['up', 4], ['down', 4], ['up', 6], ['down', 6], ['up', 7], ['down', 7],
 ];
-/** The by-ear lane opens with these eight; the other six come as the engine unlocks them. */
-export const EAR_OPEN = 8;
+/** The by-ear lane opens with these ten (all five sizes both ways: a guesser who hears the way still has five sizes to choose among); the last four come as the engine unlocks them. */
+export const EAR_OPEN = 10;
 export const earAnswer = (dir: Direction, size: number): string => `${dir}${size}`;
 /** Every answer the by-ear pad offers: up and down, 2nd to 8th. */
 export const EAR_ANSWERS: readonly string[] = (['up', 'down'] as const).flatMap((d) => SIZES.map((n) => earAnswer(d, n)));
@@ -87,16 +87,36 @@ export const STEP_SKIP = defineItemSet<StepItem, string>({
 
 /** The sizes the by-ear lane needs named well in reading first. */
 export const EAR_GATE_SIZES: readonly IntervalSize[] = [2, 3, 5, 8];
-/** True once the reading lane (either clef, either direction) has a silver item for each of the gate sizes. */
+/** ... and at least this many reading items silver in all (about a clef's worth: the ear joins once reading is well along, so it never slows it). */
+export const EAR_GATE_SILVER = 12;
+/** True once the reading lane (either clef, either direction) has a silver item for each of the gate sizes and 12 silver items in all. */
 export function earReady(state: StudentState): boolean {
   const reading = STEP_SKIP.items.filter((i) => !i.ear);
-  return EAR_GATE_SIZES.every((size) => reading.some((i) => i.size === size && (state.items[i.id]?.best ?? 0) >= 1));
+  const silver = (i: { id: string }) => (state.items[i.id]?.best ?? 0) >= 1;
+  return EAR_GATE_SIZES.every((size) => reading.some((i) => i.size === size && silver(i))) && reading.filter(silver).length >= EAR_GATE_SILVER;
 }
 
 /** The lanes a session practices: the chosen clefs, plus the by-ear lane once the reading lane is solid. */
 export const stepGroups = (clefs: readonly Clef[], state?: StudentState): string[] => [...clefs, ...(state && earReady(state) ? ['hear'] : [])];
 
-export const stepSkipEngine = createEngine(STEP_SKIP);
+const baseEngine = createEngine(STEP_SKIP);
+
+/** At most about a third of a session's questions come from the by-ear lane when reading lanes are practiced too. */
+export const EAR_SHARE = 1 / 3;
+const isEarId = (id: string): boolean => id.startsWith('ss:hear:');
+/**
+ * The engine with the by-ear share capped: ear work is a treat among the reading practice, not the whole session (a kid who
+ * listens well should still be reading well). Everything else is the base engine.
+ */
+export const stepSkipEngine: typeof baseEngine = {
+  ...baseEngine,
+  selectItem(state, groups, now, rng, recent = [], mode) {
+    const ear = recent.filter((r) => isEarId(r.itemId)).length;
+    const mixed = groups.includes('hear') && groups.some((g) => g !== 'hear');
+    const capped = mixed && ear + 1 > Math.ceil((recent.length + 1) * EAR_SHARE);
+    return baseEngine.selectItem(state, capped ? groups.filter((g) => g !== 'hear') : groups, now, rng, recent, mode);
+  },
+};
 export const STEP_SKIP_MODE: SessionMode<string> = { engine: stepSkipEngine };
 export const stepItem = (id: string): StepItem => STEP_SKIP.get(id);
 

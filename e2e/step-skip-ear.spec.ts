@@ -9,7 +9,8 @@ const READING = ['treble', 'bass'].flatMap((clef) =>
   ['up2', 'up3', 'up4', 'down2', 'down3', 'down4', 'up5', 'down5', 'up8', 'down8', 'up6', 'down6', 'up7', 'down7'].map((k) => `ss:${clef}:${k}`),
 );
 const HEAR = ['up2', 'up3', 'up5', 'up8', 'down2', 'down3', 'down5', 'down8', 'up4', 'down4', 'up6', 'down6', 'up7', 'down7'].map((k) => `ss:hear:${k}`);
-const GATE_SILVER = ['ss:treble:up2', 'ss:treble:up3', 'ss:treble:up5', 'ss:treble:up8'];
+// The gate: reading well along (12 silver, among them 2nd, 3rd, 5th and 8th).
+const GATE_SILVER = READING.slice(0, 12);
 
 async function seed(page: Page, open: string, muted = false) {
   await page.addInitScript(
@@ -82,14 +83,74 @@ test('by ear: a wrong direction explains itself and waits; replay is always ther
   expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
 });
 
-test('by ear: with the sound off a kind message shows and nothing can be answered; no scroll at 390x844', async ({ page }) => {
+test('by ear: sound goes off during the question: a kind message, nothing can be answered, a way out; no scroll at 390x844', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await seed(page, 'ss:hear:up5', true);
+  await seed(page, 'ss:hear:up5');
   await start(page);
   await earQuestion(page);
+  await page.getByRole('button', { name: 'Turn sound off' }).click();
   await expect(page.getByTestId('ss-ear-status')).toContainText('needs sound');
   await expect(page.locator('.ss-ear .pad__key').first()).toBeDisabled();
   await expect(page.locator('.ss-ear .pad__key:not([disabled])')).toHaveCount(0);
+  await expect(page.getByTestId('ss-skip-ear')).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ear-nosound-390x844.png` });
   expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+});
+
+test('by ear: sound goes off mid-session: a way out with no score, and no more ear questions', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  // One hear item and one reading item open: the question is one or the other.
+  await seed(page, 'ss:hear:up5');
+  await page.addInitScript(() => {
+    const raw = localStorage.getItem('nrp:v1:state:steps');
+    if (raw && !localStorage.getItem('e2e-seeded')) {
+      const st = JSON.parse(raw);
+      st.items['ss:treble:up7'].unlocked = true;
+      st.items['ss:treble:up7'].best = 0;
+      localStorage.setItem('nrp:v1:state:steps', JSON.stringify(st));
+      localStorage.setItem('e2e-seeded', '1');
+    }
+  });
+  await start(page);
+  const lane = async () => (await page.getByTestId('ss-question').getAttribute('data-lane'))!;
+  await expect(page.getByTestId('ss-question')).toBeVisible();
+  for (let i = 0; i < 40 && (await lane()) !== 'hear'; i++) {
+    await page.locator('[data-answer="?"]:not([disabled])').first().click();
+    await page.getByTestId('continue').click();
+    await expect(page.getByTestId('ss-question')).toBeVisible();
+  }
+  expect(await lane()).toBe('hear');
+  await page.getByRole('button', { name: 'Turn sound off' }).click();
+  await expect(page.getByTestId('ss-ear-status')).toContainText('needs sound');
+  await expect(page.locator('.ss-ear .pad__key:not([disabled])')).toHaveCount(0);
+  await page.getByTestId('ss-skip-ear').click();
+  await expect(page.getByTestId('ss-question')).toBeVisible();
+  expect(await lane()).not.toBe('hear');
+  await page.getByRole('button', { name: 'Turn sound on' }).click();
+  for (let i = 0; i < 8; i++) {
+    expect(await lane()).not.toBe('hear');
+    await page.locator('[data-answer="?"]:not([disabled])').first().click();
+    await page.getByTestId('continue').click();
+    await expect(page.getByTestId('ss-question')).toBeVisible();
+  }
+});
+
+test('by ear: a session started with the sound off has no ear questions', async ({ page }) => {
+  await seed(page, 'ss:hear:up5', true);
+  await page.addInitScript(() => {
+    const raw = localStorage.getItem('nrp:v1:state:steps');
+    if (raw && !localStorage.getItem('e2e-seeded')) {
+      const st = JSON.parse(raw);
+      st.items['ss:treble:up7'].unlocked = true;
+      localStorage.setItem('nrp:v1:state:steps', JSON.stringify(st));
+      localStorage.setItem('e2e-seeded', '1');
+    }
+  });
+  await start(page);
+  for (let i = 0; i < 10; i++) {
+    await expect(page.getByTestId('ss-question')).toBeVisible();
+    expect(await page.getByTestId('ss-question').getAttribute('data-lane')).not.toBe('hear');
+    await page.locator('[data-answer="?"]:not([disabled])').first().click();
+    await page.getByTestId('continue').click();
+  }
 });
