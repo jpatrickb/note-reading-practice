@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { gameTile, openGame } from './support/menu';
 
 // Snowman Chords: spell a triad on the pad, build one on the staff by touch, and a wrong build reveals the answer.
 
@@ -11,9 +12,7 @@ const treblePos = (root: string) => LETTERS.indexOf(root) - 2;
 
 async function start(page: Page, clef: 'Treble' | 'Bass' = 'Treble') {
   await page.goto('/');
-  await page.locator('.mode-card[data-mode="snow"]').click();
-  await page.getByRole('button', { name: clef, exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'snow', clef);
   await skipPlacement(page);
 }
 
@@ -25,9 +24,10 @@ async function question(page: Page): Promise<{ id: string; lane: string; root: s
   return { id, lane, root };
 }
 
-test('Snowman Chords is under Alphabet & theory', async ({ page }) => {
+test('Snowman Chords is under Letters and chords', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.mode-card[data-mode="snow"]')).toContainText('Snowman Chords');
+  await expect(page.getByRole('heading', { name: 'Letters and chords' })).toBeVisible();
+  await expect(gameTile(page, 'snow')).toContainText('Snowman Chords');
 });
 
 test('spell a snowman: two letters, then the chord and a drawn snowman (no sound-check needed)', async ({ page }) => {

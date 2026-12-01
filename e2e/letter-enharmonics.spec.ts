@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame } from './support/menu';
 
 // Letter Math "another name for C♯?": the A–G pad with ♯/♭, the same name is gently wrong.
 
@@ -16,8 +17,7 @@ test('another name for a black key: the pad takes sharp/flat, the same name is g
     }
   });
   await page.goto('/');
-  await page.getByRole('radio', { name: /Letter Math/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'letters');
   await skipPlacement(page);
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   // The engine also opens the first few ordinary questions; skip past them with "?" to reach an enharmonic one.

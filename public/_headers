@@ -13,18 +13,31 @@
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
+# sw.js is `no-store`, not `no-cache`: staging sent max-age=14400 (the zone's default Browser Cache TTL,
+# 4 h) for it although this file said no-cache; Cloudflare raises a max-age below that setting. Browsers
+# check sw.js without their HTTP cache anyway (src/pwa/client.ts uses updateViaCache: 'none'), so this is
+# for the edge and for anything between. Owner step (recommended, infra/README.md): set Browser Cache TTL to "Respect Existing Headers" (#174).
 /sw.js
-  Cache-Control: no-cache
+  Cache-Control: no-store
 /manifest.webmanifest
   Cache-Control: no-cache
 
-# Piano samples: stable names, so revalidate daily rather than cache forever (the service worker skips audio/ when precaching, see src/pwa/precache.ts, so this HTTP cache is what serves them).
+# Piano samples: stable names, so always revalidate (ETag, cheap). The service worker keeps them after first use.
 /audio/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: no-cache
 
-# Content-hashed file names: cache forever.
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# Built files have content-hashed names, but they are revalidated too, not cached "forever" (#174). If a
+# request for a name arrives before the deploy has it (new HTML reaching an edge first), the edge or the
+# browser could keep that wrong answer for a year under an immutable rule, and a later deploy could never
+# fix it. With no-cache a copy kept by a browser is revalidated on every use. (A copy already at the edge under a plain URL
+# is not healed by this; the directory was renamed from assets/ once for that reason, see vite.config.ts.) Cost: a 304 per
+# file on a repeat visit, and the service worker (src/pwa/sw.js) serves the precached copies anyway.
+/app-assets/*
+  Cache-Control: no-cache
+
+# What a missing file gets: never kept (see public/404.html).
+/404.html
+  Cache-Control: no-store
 
 # The teacher page (#42): never indexed (also a <meta> in teacher.html), never cached stale, and it
 # sends no Referer. Pages serves it at /teacher and /teacher.html. These add to the /* block above.

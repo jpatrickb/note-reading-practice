@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
+import { gameTile, openGame } from './support/menu';
 
 // Songs (#51): a reward screen. Needs Name It progress, so these tests seed a made-up Name It model.
 
@@ -20,8 +21,8 @@ const song = (page: Page, id: string) => page.locator(`.song-card[data-song="${i
 
 test('a new profile sees every song locked, with the notes each one needs', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByTestId('new-song')).toHaveCount(0);
-  await page.getByRole('button', { name: /Songs/ }).click();
+  await expect(gameTile(page, 'songs')).not.toContainText('new song');
+  await openGame(page, 'songs');
   await expect(page.getByTestId('songs-count')).toContainText('0 of');
   await expect(song(page, 'hot-cross-buns')).toHaveAttribute('data-locked', 'true');
   await expect(song(page, 'hot-cross-buns')).toContainText('Learn C, E and D in Name It to unlock');
@@ -31,12 +32,13 @@ test('a new profile sees every song locked, with the notes each one needs', asyn
 test('mastering notes unlocks a song once; it opens and its cursor follows the music', async ({ page }) => {
   await seed(page, ['C4', 'E4', 'D4']);
   await page.goto('/');
-  await expect(page.getByTestId('new-song')).toContainText('2 new songs unlocked');
+  // The new menu says it on the Songs tile: a badge and "2 new songs!" (the old menu had a banner).
+  await expect(gameTile(page, 'songs')).toContainText('2 new songs!');
   await page.reload(); // told once: not again
-  await expect(page.getByTestId('new-song')).toHaveCount(0);
-  await expect(page.getByTestId('songs-pill')).not.toHaveText('0/18');
+  await expect(gameTile(page, 'songs')).not.toContainText('new song');
+  await expect(gameTile(page, 'songs')).toContainText('2 of 18 open');
 
-  await page.getByRole('button', { name: /Songs/ }).click();
+  await openGame(page, 'songs');
   await expect(song(page, 'hot-cross-buns')).toHaveClass(/song-card--open/);
   await expect(song(page, 'twinkle')).toHaveAttribute('data-locked', 'true');
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/library.png` });
@@ -56,7 +58,7 @@ test('mastering notes unlocks a song once; it opens and its cursor follows the m
 test('tempo and accompaniment are choices on the listening screen', async ({ page }) => {
   await seed(page, ['C4', 'E4', 'D4']);
   await page.goto('/');
-  await page.getByRole('button', { name: /Songs/ }).click();
+  await openGame(page, 'songs');
   await song(page, 'hot-cross-buns').click();
   await expect(page.getByTestId('song-accompaniment')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('song-accompaniment').click();
@@ -69,7 +71,7 @@ test('tempo and accompaniment are choices on the listening screen', async ({ pag
 test('with sound off the listening screen says so', async ({ page }) => {
   await seed(page, ['C4', 'E4', 'D4'], true);
   await page.goto('/');
-  await page.getByRole('button', { name: /Songs/ }).click();
+  await openGame(page, 'songs');
   await song(page, 'hot-cross-buns').click();
   await page.getByTestId('song-play').click();
   await expect(page.getByTestId('song-status')).toContainText('Sound is off');

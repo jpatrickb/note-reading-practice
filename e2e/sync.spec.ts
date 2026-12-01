@@ -5,6 +5,7 @@ import { type StudentState, level } from '../src/core/engine';
 import { syncCodeFromHash } from '../src/core/progress-qr';
 import { isSyncCode } from '../src/core/syncProtocol';
 import { GOLDEN_CODES } from '../tests/fixtures/codes';
+import { expectMenu, openTool } from './support/menu';
 
 // Sync with /api/* mocked by Playwright (never the real service). The mock is a small in-memory
 // compare-and-set store with the same rules as the real server, shared by both "devices".
@@ -77,7 +78,7 @@ async function device(browser: import('@playwright/test').Browser, api: Api, pro
 }
 
 const openSave = async (page: Page) => {
-  await page.getByRole('button', { name: /Save/ }).click();
+  await openTool(page, /Save/);
   await expect(page.getByTestId('sync-card')).toBeVisible();
 };
 
@@ -147,7 +148,7 @@ test.describe('optional sync', () => {
     await b.page.getByTestId('sync-code-input').fill(`  ${code.toUpperCase().replace(/-/g, ' ')} `);
     if (process.env.SYNC_SHOTS) await b.page.screenshot({ path: `${process.env.SYNC_SHOTS}/join.png`, fullPage: true });
     await b.page.getByTestId('sync-join').click();
-    await expect(b.page.getByRole('button', { name: /Start/ })).toBeVisible(); // back on the home screen
+    await expectMenu(b.page); // back on the home screen
 
     // B has A's Name It progress and kept its own Letter Math; the server holds both.
     expect(silverOrBetter((await stored(b.page, 'nrp:v1:state'))!)).toBe(silverOrBetter(played.name));
@@ -176,7 +177,7 @@ test.describe('optional sync', () => {
     await a.page.waitForTimeout(2500);
     expect(api.requests.length).toBe(requestsBefore); // nothing more is sent
     // B is still syncing.
-    await b.page.getByRole('button', { name: /Save/ }).click();
+    await openTool(b.page, /Save/);
     await expect(b.page.getByTestId('sync-code')).toHaveText(code);
 
     await a.context.close();
@@ -202,7 +203,7 @@ test.describe('optional sync', () => {
     expect(b.page.url()).not.toContain('sync='); // the secret is out of the address bar
     expect(api.requests.filter((r) => r.code === code && r.method === 'GET')).toHaveLength(0); // nothing happens before the family agrees
     await b.page.getByTestId('join-confirm').click();
-    await expect(b.page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(b.page);
     expect(silverOrBetter((await stored(b.page, 'nrp:v1:state'))!)).toBe(silverOrBetter(played.name));
     await a.context.close();
     await b.context.close();
@@ -244,7 +245,7 @@ test.describe('optional sync', () => {
     await expect(page.getByTestId('sync-status')).toContainText('safe on this device');
     // Play is unaffected.
     await page.getByRole('button', { name: 'Back' }).click();
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
     await context.close();
   });
 
@@ -332,7 +333,7 @@ test.describe('optional sync', () => {
     await b.page.getByTestId('sync-have').click();
     await b.page.getByTestId('sync-code-input').fill(code);
     await b.page.getByTestId('sync-join').click();
-    await expect(b.page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(b.page);
     await a.page.getByTestId('sync-now').click();
     await expect(a.page.getByTestId('sync-status')).toContainText('Synced');
     expect(await snapshot()).toEqual(before);

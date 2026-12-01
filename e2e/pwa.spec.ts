@@ -5,6 +5,7 @@ import { type AddressInfo } from 'node:net';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { type Page, expect, test } from '@playwright/test';
+import { expectMenu, openGame, openTool } from './support/menu';
 
 const IPAD_SAFARI_UA =
   'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
@@ -20,7 +21,7 @@ function pngSize(buf: Buffer): string {
  * auto-advances after 700ms, which a slow run can lose a race against.
  */
 async function answerOneQuestion(page: Page, { wrong = false } = {}) {
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   const right = (await page.locator('svg.staff').getAttribute('data-note'))![0]!;
@@ -115,7 +116,7 @@ test.describe('service worker (Chromium only)', () => {
     await answerOneQuestion(page);
     // Deep links keep working too.
     await page.goto('/?from=homescreen');
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
   });
 
   test('a new version waits for the home screen and never interrupts a session', async ({ page }) => {
@@ -140,7 +141,7 @@ test.describe('service worker (Chromium only)', () => {
     await expect(page.getByTestId('update-ready')).toBeVisible();
     await page.getByRole('button', { name: 'Tap to refresh' }).click();
     await expect.poll(() => hasWaitingWorker(page)).toBe(false); // the new version took over
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
     await expect(page.getByTestId('update-ready')).toHaveCount(0);
     await site.close();
   });
@@ -158,7 +159,7 @@ test.describe('service worker (Chromium only)', () => {
     const loads = () => page.evaluate(() => sessionStorage.getItem('loads')).catch(() => null);
     await expect.poll(loads).toBe('3');
     await expect.poll(() => hasWaitingWorker(page)).toBe(false);
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
     await expect(page.getByTestId('update-ready')).toHaveCount(0);
     await site.close();
   });
@@ -175,14 +176,14 @@ test.describe('install tip on iPad Safari', () => {
     await tip.getByRole('button', { name: 'Not now' }).click();
     await expect(tip).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
     await expect(page.getByTestId('install-tip')).toHaveCount(0);
   });
 
   test('is hidden when already installed (standalone)', async ({ page }) => {
     await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
     await page.goto('/');
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
     await expect(page.getByTestId('install-tip')).toHaveCount(0);
     // A fresh Home Screen app has its own storage: offer to bring progress over from Safari.
     await expect(page.getByTestId('transfer-tip')).toBeVisible();
@@ -192,7 +193,7 @@ test.describe('install tip on iPad Safari', () => {
 
   test('the Save screen warns that Safari may erase progress', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: /Save/ }).click();
+    await openTool(page, /Save/);
     await expect(page.getByTestId('durability')).toHaveAttribute('data-level', /risk|safe/);
     await expect(page.getByTestId('durability')).toContainText(/progress/);
   });
@@ -201,7 +202,7 @@ test.describe('install tip on iPad Safari', () => {
 test('Chromium gets an "Install app" button from beforeinstallprompt', async ({ page, isMobile }) => {
   test.skip(!!isMobile, 'iPad gets the Share → Add to Home Screen tip instead');
   await page.goto('/');
-  await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+  await expectMenu(page);
   await expect(page.getByTestId('install-tip')).toHaveCount(0);
   await page.evaluate(() => {
     const e = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
@@ -224,13 +225,13 @@ test('the install tip is hidden in display-mode: standalone', async ({ page }) =
   });
   await page.goto('/');
   await page.evaluate(() => window.dispatchEvent(Object.assign(new Event('beforeinstallprompt'), { prompt: async () => {}, userChoice: Promise.resolve({ outcome: 'dismissed' }) })));
-  await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+  await expectMenu(page);
   await expect(page.getByTestId('install-tip')).toHaveCount(0);
 });
 
 test('the Save screen says how safe progress is on this device', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /Save/ }).click();
+  await openTool(page, /Save/);
   await expect(page.getByTestId('durability')).toHaveAttribute('data-level', /safe|unknown|risk/);
   await expect(page.getByTestId('durability')).not.toContainText('…');
 });

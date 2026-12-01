@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame } from './support/menu';
 
 // Step or Skip by ear (#109): a named first note, the pair sounds, name the interval and its direction. Seeded saves have
 // reading silver on 2nd, 3rd, 5th and 8th (the gate open) and ONE by-ear item open, so the question is known.
@@ -30,8 +31,7 @@ async function seed(page: Page, open: string, muted = false) {
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Step or Skip/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'steps');
   await skipPlacement(page);
 }
 

@@ -1,8 +1,9 @@
 // The new home menu (#136): every game on one screen, in five labelled categories drawn as scenery, and
-// ONE TAP on an open game starts it (no start panel). Behind a hidden switch (src/core/menuSwitch.ts).
+// ONE TAP on an open game starts it (no start panel). It is the default home screen; `?menu=old` brings the
+// old one back for now (src/core/menuSwitch.ts).
 //
 // What it decides: the tiles, their notes (why a game is locked, a suggestion, "Start here"), the clef
-// switch, the "Almost yours" strip. What it does NOT decide: how a game starts. The app does that
+// switch, the "Coming up" / "Almost yours" strip. What it does NOT decide: how a game starts. The app does that
 // (`onPlay`), so placement offers, sessions and saving behave exactly as they do from the old menu.
 //
 // Safety rules:
@@ -15,7 +16,7 @@ import type { Profile } from '../core/codec';
 import { MODE_GROUPS, type UiMode, modeIcon } from './mode';
 import { type ClefChoice, CLEF_CHOICES, clefBlockedReason, clefsOfChoice } from '../core/menuClef';
 import { closestUnlocks } from '../core/menuUnlocks';
-import { isNewPlayer, suggest } from '../core/menuSuggest';
+import { hasEarned, isNewPlayer, suggest } from '../core/menuSuggest';
 import { SONGS, songUnlocked } from '../core/songs';
 import type { Clef } from '../core/music';
 import { h } from './dom';
@@ -76,8 +77,11 @@ function swallowTaps(ms = BLOCK_MS): void {
     if (e.cancelable) e.preventDefault();
   };
   for (const k of kinds) document.addEventListener(k, stop, true);
+  // Tests wait for this to go (e2e/support/menu.ts), so they never tap into the swallowed moment.
+  document.documentElement.dataset.tapsHeld = 'true';
   window.setTimeout(() => {
     for (const k of kinds) document.removeEventListener(k, stop, true);
+    delete document.documentElement.dataset.tapsHeld;
   }, ms + 30);
 }
 
@@ -197,13 +201,15 @@ export function renderNewMenu(opts: NewMenuOptions): HTMLElement {
     );
   });
 
-  // ── the "Almost yours" strip ──
+  // ── the "Coming up" / "Almost yours" strip ──
+  // "Almost yours" is only true once the kid has earned something; before that these are just what is ahead.
   const unlocks = closestUnlocks(profile);
+  const stripTitle = hasEarned(profile) ? 'Almost yours' : 'Coming up';
   const hint = h('p', { class: 'nm-hint', role: 'status' });
   const strip = h(
     'section',
     { class: 'nm-strip', 'aria-labelledby': 'nm-strip-title' },
-    h('h2', { class: 'nm-strip__title', id: 'nm-strip-title' }, 'Almost yours'),
+    h('h2', { class: 'nm-strip__title', id: 'nm-strip-title' }, stripTitle),
     unlocks.length > 0
       ? h(
           'ul',
