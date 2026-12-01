@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
+import { budget } from './support/budget';
 
 // Compose sandbox: write a tune with the notes you have mastered, play it, keep it, share it.
 
@@ -38,7 +39,7 @@ test('only mastered notes can be placed; the others say what to learn', async ({
 });
 
 test('compose, edit, play, save, reload, share and open the link', async ({ page, browser }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(budget(60_000));
   await seed(page, ['C4', 'D4', 'E4', 'F4', 'G4']);
   await open(page);
   for (const n of ['C4', 'E4', 'G4']) await tapNote(page, n);
@@ -105,10 +106,15 @@ test('targets are big enough and the page needs no scrolling', async ({ page }) 
   await seed(page, ['C4', 'D4', 'E4', 'F4', 'G4']);
   await open(page);
   for (const n of ['C4', 'D4', 'E4', 'F4']) await tapNote(page, n);
-  for (const b of await page.locator('.compose button:visible').all()) {
-    const box = (await b.boundingBox())!;
-    expect(box.height, await b.innerText()).toBeGreaterThanOrEqual(44);
-  }
+  // One atomic read in the page: a locator per button is a round trip each, and any re-render between
+  // them left a handle waiting on a detached node (a 30 s timeout on a loaded iPad WebKit runner).
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('.compose button')]
+      .filter((b) => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== 'hidden')
+      .map((b) => ({ text: b.innerText, h: b.getBoundingClientRect().height }))
+      .filter((b) => b.h < 44),
+  );
+  expect(small, 'buttons under 44px tall').toEqual([]);
   const size = page.viewportSize()!;
   if (size.width >= 800) expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
 });

@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { GOLDEN_CODES } from '../tests/fixtures/codes';
+import { budget } from './support/budget';
 
 // The home mode chooser, the per-mode profile, and the mode-by-mode save/load of progress.
 
@@ -134,7 +135,7 @@ test('mode cards and the Start button are touch-sized, and the page never scroll
 });
 
 test('progress from two modes exports to a code and imports with both restored', async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(budget(60_000));
   await page.goto('/');
   await playSome(page, 'name');
   await playSome(page, 'letters');
@@ -203,7 +204,7 @@ test('a minimal saved state { version: 1, items: {} } still plays Name It and Le
 // Issue #77: a code only replaces the modes it contains. This v1 code (Name It only) must not
 // touch the Letter Math progress already on the device.
 test('importing a code without a mode keeps that mode’s progress', async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(budget(60_000));
   await page.goto('/');
   await playSome(page, 'letters', 2);
   const lettersBefore = await page.evaluate(() => localStorage.getItem('nrp:v1:state:letters'));
