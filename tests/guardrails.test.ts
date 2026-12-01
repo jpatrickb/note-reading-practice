@@ -303,7 +303,7 @@ const LONG_MARGIN = 0.05;
 let nameItLong: number | undefined;
 /**
  * Silver per run at 60 sessions. 25 seeds is too few for a rate near 0.05: its standard error is ~0.04 (Find All's "0.12" in #115
- * was 3 silvers in 25 runs; over 800 seeds it is 0.059 +- 0.009 against Name It's 0.037, inside the margin). The reference and
+ * was 3 silvers in 25 runs; over 800 seeds it is 0.059 +- 0.009 against Name It's 0.037: measurably easier, difference about 0.02 to 0.04, but inside the margin). The reference and
  * Find All therefore use REFERENCE_SEEDS (about 2s each).
  */
 const REFERENCE_SEEDS = 120;
@@ -363,8 +363,8 @@ describe('guardrails: an informed guesser (answers of the open items only) gains
       expect(rate, 'silvers per run').toBeLessThanOrEqual(letterMath ? 0.25 : (informedCeiling ?? MAX_SILVER_PER_RUN));
       expect(unlocked / INFORMED_SEEDS, 'unlocks per run').toBeLessThanOrEqual(letterMath ? 0.06 : 0.03);
     });
-    // #115: Find All's 60-session rate is 0.059 +- 0.009 over 800 seeds (Name It 0.037), inside the margin: the old 0.12
-    // was 3 silvers in 25 runs. It is held with REFERENCE_SEEDS runs so the noise cannot fail or pass it by luck.
+    // #115: Find All is measurably easier than Name It (0.059 +- 0.009 against 0.037 +- 0.007 over 800 seeds, a difference of about
+    // 0.02 to 0.04 at 60 sessions) but inside the +0.05 margin; the old 0.12 was 3 silvers in 25 runs. It is held with REFERENCE_SEEDS runs so the noise cannot fail or pass it by luck.
     const seeds = name.startsWith('Find All') ? REFERENCE_SEEDS : LONG_SEEDS;
     it(`${name}: over ${LONG_SESSIONS} sessions silver per run is ${letterMath ? 'under its measured ceiling (owner exception, #25)' : `no more than Name It's plus ${LONG_MARGIN}`}`, { timeout: 60000 }, () => {
       const rate = longRate(mode, groups, seeds);

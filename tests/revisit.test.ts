@@ -7,7 +7,8 @@ import { NAME_IT_MODE, type SessionMode, isFinished, nextQuestion, startSession,
 import { T0, seededRng } from './helpers';
 
 /** Play a session, recording the pick mode the engine was asked for on each question. */
-function play(mode: SessionMode<string>, groups: string[], right: (n: number) => boolean, silverAt?: number) {
+/** `noSilver` drops silver events as they happen, so the trigger is tested on its own conditions (accuracy and length). */
+function play(mode: SessionMode<string>, groups: string[], right: (n: number) => boolean, silverAt?: number, noSilver = false) {
   const modes: (string | undefined)[] = [];
   const { engine } = mode;
   const spy: SessionMode<string> = {
@@ -23,6 +24,7 @@ function play(mode: SessionMode<string>, groups: string[], right: (n: number) =>
     const q = nextQuestion(session, state, now, rng);
     now += 800;
     submit(session, state, right(n) ? engine.answerOf(q.itemId) : null, now);
+    if (noSilver) session.events = session.events.filter((e) => e.kind !== 'silver');
     if (silverAt === n) session.events.push({ kind: 'silver', itemId: q.itemId });
     now += 800;
   }
@@ -30,12 +32,16 @@ function play(mode: SessionMode<string>, groups: string[], right: (n: number) =>
 }
 
 describe('end-of-session revisit', () => {
-  it('a perfect session with no silver asks to revisit in its last questions only', () => {
-    // Fake silver never happens here: answer right but with a rtMs the item cannot silver on (the pick modes are what is tested).
-    const { modes } = play(NAME_IT_MODE, ['treble'], () => true);
+  it('a perfect session with no silver yet asks to revisit in exactly its last three questions', () => {
+    const { modes } = play(NAME_IT_MODE, ['treble'], () => true, undefined, true);
     expect(modes.slice(0, 17).every((m) => m === 'normal')).toBe(true);
-    // Silver may be earned along the way (then the rest is plain 'finish'); never 'revisit' before the last three.
-    expect(modes.slice(17).every((m) => m === 'revisit' || m === 'finish')).toBe(true);
+    expect(modes.slice(17)).toEqual(['revisit', 'revisit', 'revisit']);
+  });
+
+  it('a perfect session that earns silver on its own stops revisiting once it has', () => {
+    const { modes, session } = play(NAME_IT_MODE, ['treble'], () => true);
+    expect(session.events.some((e) => e.kind === 'silver')).toBe(true);
+    expect(modes.slice(17).every((m) => m === 'finish')).toBe(true);
   });
 
   it('a session that already earned silver, or has too many misses, finishes plainly', () => {
