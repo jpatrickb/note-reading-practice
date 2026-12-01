@@ -82,15 +82,31 @@ export class SyncManager {
 
   constructor(private readonly o: SyncManagerOptions) {
     this.timers = o.timers ?? realTimers;
-    const saved = loadSync(o.store, o.deps.now());
-    const wait = saved ? this.waitMs(saved) : 0;
-    this.status_ = !saved
-      ? { state: 'off' }
-      : wait > 0
-        ? { state: 'waiting', why: 'busy', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt }
-        : saved.lastSyncedAt
-          ? { state: 'synced', at: saved.lastSyncedAt }
-          : { state: 'idle' };
+    this.status_ = this.statusOf(loadSync(o.store, o.deps.now()));
+  }
+
+  private statusOf(saved: SyncSettings | null): SyncStatus {
+    if (!saved) return { state: 'off' };
+    return this.waitMs(saved) > 0
+      ? { state: 'waiting', why: 'busy', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt }
+      : saved.lastSyncedAt
+        ? { state: 'synced', at: saved.lastSyncedAt }
+        : { state: 'idle' };
+  }
+
+  /**
+   * The sync settings changed in storage behind this manager's back (another tab turned sync off, or a restore
+   * put them back): follow them. Off stops everything waiting here, so this tab can never run a round for a
+   * code the family has turned off elsewhere. (A round already on the wire is checked when it ends and
+   * before it applies anything, see `run` and the app's `canApply`.)
+   */
+  reload(): void {
+    const saved = loadSync(this.o.store, this.o.deps.now());
+    if (!saved) {
+      this.cancel();
+      this.pending = false;
+      if (this.status_.state !== 'off') this.set({ state: 'off' });
+    } else if (this.status_.state === 'off') this.set(this.statusOf(saved));
   }
 
   get status(): SyncStatus {

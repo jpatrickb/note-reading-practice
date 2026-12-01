@@ -12,6 +12,8 @@ export interface RestoreCardOptions {
   now(): number;
   /** Do it. Resolves to a message for the family, and whether it worked. */
   restore(): { ok: boolean; message: string };
+  /** What a restore just did (kept on screen after it). */
+  notice?: string;
   /** After a restore: the screen shows the new state. */
   done(message: string): void;
 }
@@ -46,6 +48,7 @@ export function renderRestoreCard(o: RestoreCardOptions): HTMLElement | null {
     const when = describeBackupTime(offer.backup.at, now, ago);
     card.replaceChildren(
       h('h2', {}, 'Restore from before the last sync'),
+      ...(o.notice ? [h('p', { class: 'warn', role: 'status', 'data-testid': 'restore-done' }, o.notice)] : []),
       h('p', { class: 'muted', 'data-testid': 'restore-text' }, `Syncing keeps a copy of this device’s progress from just before it last combined progress. ${when} You can put that copy back.`),
       !confirming
         ? h('button', { class: 'secondary', 'data-testid': 'restore-start', onClick: () => ((confirming = true), (message = ''), paint()) }, 'Restore from before the last sync…')
@@ -61,8 +64,13 @@ export function renderRestoreCard(o: RestoreCardOptions): HTMLElement | null {
               h(
                 'p',
                 { class: 'warn', 'data-testid': 'restore-sync-note' },
-                'Sync is on, and it would just combine the older copy with the online one again. So sync will be turned off on this device first. Turn it on again later if you want it.',
+                'Sync is on, and it would just combine the older copy with the online one again. So sync will be turned off on this device first.',
               ),
+            h(
+              'p',
+              { class: 'muted', 'data-testid': 'restore-sync-later' },
+              'If you turn sync on again later, it merges the online progress back in. That largely undoes this restore, and replaces the copy you could switch back to.',
+            ),
             h(
               'div',
               { class: 'row' },

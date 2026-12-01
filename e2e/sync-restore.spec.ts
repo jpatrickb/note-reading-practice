@@ -91,6 +91,7 @@ for (const menu of ['old', 'new'] as const) {
       // Two steps: nothing happens until confirmed, and it says that sync goes off.
       await b.page.getByTestId('restore-start').click();
       await expect(b.page.getByTestId('restore-sync-note')).toContainText('sync will be turned off on this device first');
+      await expect(b.page.getByTestId('restore-sync-later')).toContainText('largely undoes this restore');
       await b.page.getByTestId('restore-cancel').click();
       expect(medals(await stored(b.page, 'nrp:v1:state'))).toBe(medals(played.name));
       await b.page.getByTestId('restore-start').click();
@@ -98,6 +99,7 @@ for (const menu of ['old', 'new'] as const) {
       const sent = api.requests;
       await b.page.getByTestId('restore-confirm').click();
 
+      await expect(b.page.getByTestId('restore-done')).toContainText('merges the online progress back in');
       // Restored: Name It is gone from this device, Letter Math is back; sync is off; nothing was sent.
       await expect(b.page.getByTestId('sync-on')).toBeVisible();
       expect(await b.page.evaluate(() => localStorage.getItem('nrp:v1:sync'))).toBeNull();
@@ -122,6 +124,41 @@ for (const menu of ['old', 'new'] as const) {
       expect(await b.page.evaluate(() => localStorage.getItem('nrp:v1:sync'))).toBeNull();
       await b.page.waitForTimeout(1500);
       expect(api.requests).toBe(sent);
+      await a.context.close();
+      await b.context.close();
+    });
+
+    test('a second open tab follows a restore: its sync is off and it sends nothing', async ({ browser }) => {
+      const api: Api = { records: new Map(), requests: 0 };
+      const a = await device(browser, api, menu, { name: true });
+      await openSave(a.page);
+      await a.page.getByTestId('sync-on').click();
+      const code = (await a.page.getByTestId('sync-code').textContent())!;
+      const b = await device(browser, api, menu, { letters: true });
+      await openSave(b.page);
+      await b.page.getByTestId('sync-have').click();
+      await b.page.getByTestId('sync-code-input').fill(code);
+      await b.page.getByTestId('sync-join').click();
+      await expect.poll(async () => medals(await stored(b.page, 'nrp:v1:state'))).toBe(medals(played.name));
+      // A second tab of the same browser profile, also on Save / load with sync on.
+      const tab2 = await b.context.newPage();
+      await tab2.goto('/');
+      await openSave(tab2);
+      await expect(tab2.getByTestId('sync-code')).toHaveText(code);
+
+      await openSave(b.page);
+      await b.page.getByTestId('restore-start').click();
+      await b.page.getByTestId('restore-confirm').click();
+      await expect(b.page.getByTestId('sync-on')).toBeVisible();
+      const sent = api.requests;
+      // The other tab sees sync turned off (storage event) and cannot sync the restore away.
+      await expect(tab2.getByTestId('sync-on')).toBeVisible();
+      await expect(tab2.getByTestId('sync-code')).toHaveCount(0);
+      await tab2.evaluate(() => window.dispatchEvent(new Event('online')));
+      await b.page.waitForTimeout(3000);
+      expect(api.requests).toBe(sent);
+      expect(medals(await stored(b.page, 'nrp:v1:state'))).toBe(0);
+      expect(await b.page.evaluate(() => localStorage.getItem('nrp:v1:sync'))).toBeNull();
       await a.context.close();
       await b.context.close();
     });

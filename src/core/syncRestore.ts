@@ -4,8 +4,9 @@
 // itself be undone. A backup that can't be read is left alone, not deleted, and nothing is changed.
 
 import { type DecodedCode, type Profile, decodeProfileSections, encodeProfile } from './codec';
-import { BACKUP_KEY, BUILD_SLACK_MS } from './syncClient';
-import type { KeyValueStore } from './storage';
+import { CORE_MODES } from './modes';
+import { type KeyValueStore, loadProfile, stateKey } from './storage';
+import { BACKUP_KEY, BUILD_SLACK_MS, SYNC_KEY, loadSync } from './syncClient';
 
 /** A backup bigger than this (characters of stored text) is not read: no real progress code is near it. */
 export const MAX_BACKUP_CHARS = 200_000;
@@ -65,42 +66,79 @@ export function restoreOffer(store: KeyValueStore, current: Profile, now: number
   return same(restoredProfile(current, b), current, now) ? null : { kind: 'offer', backup: b };
 }
 
-export type RestoreOutcome = { kind: 'restored'; profile: Profile } | { kind: 'unreadable' } | { kind: 'nospace' } | { kind: 'same' };
+export type RestoreOutcome =
+  | { kind: 'restored'; profile: Profile; syncWasOn: boolean }
+  | { kind: 'unreadable' }
+  /** A write failed or did not read back: everything was put back as it was. */
+  | { kind: 'failed' }
+  /** A write failed and putting things back failed too: the progress in memory is the old one; free space and try again. */
+  | { kind: 'stuck' }
+  | { kind: 'same' };
+
+export interface RestoreHooks {
+  /** Turn sync off on this device (the code is forgotten). */
+  syncOff(): void;
+  /** Sync's settings were put back in storage: re-read them. */
+  syncReload(): void;
+  /** The restored progress is saved and read back: use it. */
+  commit(p: Profile): void;
+}
 
 /**
- * Put the backup back. Order matters: the current progress is written as the new backup first (if that
- * can't be stored, nothing changes: a restore that couldn't be undone is not done); then sync is turned
- * off (`beforeApply`) and `apply` saves the restored progress.
+ * Put the backup back, all or nothing. Every key this touches is snapshotted first. The steps: the current
+ * progress becomes the new backup, sync goes off, the restored progress is written (strictly: a failed write
+ * is seen, unlike saveProfile), then everything is read back and compared. On any failure or mismatch all of
+ * it is rolled back (progress, backup, sync's on/off state). If the rollback itself can't write, `stuck`: the
+ * caller keeps its in-memory progress and asks for space.
  */
-export function restoreBackup(
-  store: KeyValueStore,
-  current: Profile,
-  now: number,
-  buildTime: number,
-  hooks: { beforeApply(): void; apply(p: Profile): void },
-): RestoreOutcome {
+export function restoreBackup(store: KeyValueStore, current: Profile, now: number, buildTime: number, hooks: RestoreHooks): RestoreOutcome {
   const b = readBackup(store, now, buildTime);
   if (!b.ok) return { kind: 'unreadable' };
   const after = restoredProfile(current, b);
   if (same(after, current, now)) return { kind: 'same' };
-  const previous = store.getItem(BACKUP_KEY);
+
+  const keys = [BACKUP_KEY, SYNC_KEY, ...CORE_MODES.map((m) => stateKey(m.engine))];
+  let snapshot: [string, string | null][];
   try {
-    store.setItem(BACKUP_KEY, JSON.stringify({ at: now, progress: encodeProfile(current, now) }));
+    snapshot = keys.map((k) => [k, store.getItem(k)]);
   } catch {
-    return { kind: 'nospace' };
-  }
-  try {
-    hooks.beforeApply();
-    hooks.apply(after);
-  } catch {
-    try {
-      if (previous !== null) store.setItem(BACKUP_KEY, previous);
-    } catch {
-      /* keep what we have */
-    }
     return { kind: 'unreadable' };
   }
-  return { kind: 'restored', profile: after };
+  const syncWasOn = loadSync(store, now) !== null;
+  const newBackup = JSON.stringify({ at: now, progress: encodeProfile(current, now) });
+
+  const rollback = (): boolean => {
+    try {
+      for (const [k, v] of snapshot) {
+        if (store.getItem(k) === v) continue;
+        if (v === null) store.removeItem(k);
+        else store.setItem(k, v);
+      }
+      return snapshot.every(([k, v]) => store.getItem(k) === v);
+    } catch {
+      return false;
+    }
+  };
+
+  try {
+    store.setItem(BACKUP_KEY, newBackup);
+    hooks.syncOff();
+    for (const m of CORE_MODES) {
+      const st = after[m.id];
+      if (st) store.setItem(stateKey(m.engine), JSON.stringify(st));
+    }
+    const ok =
+      store.getItem(BACKUP_KEY) === newBackup &&
+      store.getItem(SYNC_KEY) === null &&
+      encodeProfile(loadProfile(store), now) === encodeProfile(after, now);
+    if (!ok) throw new Error('read back differs');
+  } catch {
+    const back = rollback();
+    hooks.syncReload();
+    return { kind: back ? 'failed' : 'stuck' };
+  }
+  hooks.commit(after);
+  return { kind: 'restored', profile: after, syncWasOn };
 }
 
 /** Say when the backup was made, carefully: a date we can't trust is not shown as fact. */
