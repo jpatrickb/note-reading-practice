@@ -2,7 +2,7 @@
 // assumption: the sync server's limit, the PUT body cap, the client's handling of a refusal, the
 // QR code, and mixed app versions. All data is made up.
 import { appendFileSync } from 'node:fs';
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { batchRecords, putRecord } from '../functions/_lib/handlers';
 import type { Ctx, Deps, Env } from '../functions/_lib/env';
 import { type Profile, decodeProfileSections, encodeProfile } from '../src/core/codec';
@@ -16,6 +16,17 @@ import { type TestDb, sqliteDb } from './d1';
 import { DAY, T0, seededRng } from './helpers';
 import { BUILD_TIME, fakeServer } from './syncFake';
 import type { KeyValueStore } from '../src/core/storage';
+
+// Counts the codec calls the server handler makes (a deterministic guard on its CPU cost).
+const calls = { decode: 0, encode: 0 };
+vi.mock('../src/core/codec', async (orig) => {
+  const real = await orig<typeof import('../src/core/codec')>();
+  return {
+    ...real,
+    decodeProfileSections: (...a: Parameters<typeof real.decodeProfileSections>) => (calls.decode++, real.decodeProfileSections(...a)),
+    encodeProfile: (...a: Parameters<typeof real.encodeProfile>) => (calls.encode++, real.encodeProfile(...a)),
+  };
+});
 
 const NOW = T0 + 50 * DAY;
 const CODE = 'plum-tiger-river-kite-42';
@@ -128,36 +139,13 @@ describe('the real sync handlers take the worst case', () => {
     expect(big.status).toBe(413);
   });
 
-  it('decode and re-encode of the largest record costs about a millisecond of CPU, far under the 10 ms Workers free limit', async () => {
+  it('a PUT decodes and re-encodes the code exactly once (the CPU cost is one pass; timing lives in tests/measure/sync-cpu.measure.ts)', async () => {
     const worst = encodeProfile(worstProfile(0), NOW);
-    const run = async (n: number): Promise<number[]> => {
-      const times: number[] = [];
-      for (let i = 0; i < n; i++) {
-        const c = ctx('/api/sync', 'PUT', { progress: worst, baseVersion: 0 }, `cpu-tiger-river-${String(10 + (i % 80))}`, `192.0.2.${i % 250}`);
-        const a = performance.now();
-        await putRecord(c, deps); // creates, or is a conflict: the progress check runs first either way
-        times.push(performance.now() - a);
-      }
-      return times;
-    };
-    await run(10); // warm up the JIT, as a running Worker is
-    const times = (await run(40)).sort((x, y) => x - y);
-    const median = times[20]!;
-    const p95 = times[38]!;
-    if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `handler PUT worst case, node, in-memory sqlite: median ${median.toFixed(2)} ms, p95 ${p95.toFixed(2)} ms\n`);
-    // The part that is pure CPU on a Worker: decode and re-encode (the stuffing check).
-    const parts: number[] = [];
-    for (let i = 0; i < 60; i++) {
-      const a = performance.now();
-      const d = decodeProfileSections(worst, NOW);
-      encodeProfile(Object.fromEntries(d.present.map((id) => [id, d.profile[id]])), NOW);
-      parts.push(performance.now() - a);
-    }
-    parts.sort((x, y) => x - y);
-    if (process.env.SIZE_REPORT) appendFileSync(process.env.SIZE_REPORT, `decode + re-encode only: median ${parts[30]!.toFixed(2)} ms, p95 ${parts[57]!.toFixed(2)} ms\n`);
-    expect(parts[6]!).toBeLessThan(5); // a low quantile: a busy CI box slows the median, not the best runs
-    // Whole handler (including the sqlite writes and HMAC): the CPU limit is for CPU alone, so this over-counts.
-    expect(times[4]!).toBeLessThan(10);
+    calls.decode = 0;
+    calls.encode = 0;
+    const res = await putRecord(ctx('/api/sync', 'PUT', { progress: worst, baseVersion: 0 }, 'cpu-tiger-river-10', '192.0.2.9'), deps);
+    expect(res.status).toBe(201);
+    expect(calls).toEqual({ decode: 1, encode: 1 });
   });
 });
 
