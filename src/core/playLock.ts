@@ -56,8 +56,11 @@ export class PlayLock {
   /** Take the lock if nobody holds it (or, with `steal`, even if someone does). */
   acquire(steal = false): Promise<LockResult> {
     if (this.held) return Promise.resolve('got');
+    // One request in flight per window: asking again (a double tap) joins it, and a takeover waits for it to finish first,
+    // so a window can never take the lock from itself.
     if (this.inflight && !steal) return this.inflight;
-    const p = this.env.locks ? this.acquireWeb(this.env.locks, steal) : Promise.resolve(this.acquireHeartbeat(steal));
+    const before: Promise<unknown> = this.inflight ?? Promise.resolve();
+    const p: Promise<LockResult> = before.then(() => (this.held ? 'got' : this.env.locks ? this.acquireWeb(this.env.locks, steal) : this.acquireHeartbeat(steal)));
     this.inflight = p;
     void p.then(() => {
       if (this.inflight === p) this.inflight = null;
@@ -82,12 +85,17 @@ export class PlayLock {
         // Nothing to clean up if storage is blocked.
       }
     }
+    this.held = false;
   }
 
   /** Tell the lock a storage event about its key arrived (heartbeat mechanism): did someone take over? */
   check(): void {
-    const k = this.readKey();
-    if (this.beat !== null && k && k.id !== this.id) this.lose();
+    if (this.beat !== null && this.takenBy(this.readKey())) this.lose();
+  }
+
+  /** Another window wrote the key and is alive (a key nobody has refreshed for a while is a dead window's, not a takeover). */
+  private takenBy(k: { id: string; at: number } | null): boolean {
+    return k !== null && k.id !== this.id && this.env.now() - k.at < EXPIRY_MS;
   }
 
   private lose(): void {
@@ -162,11 +170,11 @@ export class PlayLock {
   private acquireHeartbeat(steal: boolean): LockResult {
     const other = this.readKey();
     if (!steal && other && other.id !== this.id && this.env.now() - other.at < EXPIRY_MS) return 'busy';
-    this.write(); // if storage is blocked we still play: nothing else can be told either
     this.held = true;
+    // A key that cannot be written holds nobody out and tells nobody: play on with no lock (the merge is the safety net).
+    if (!this.write()) return 'got';
     this.beat = this.env.setInterval(() => {
-      const k = this.readKey();
-      if (k && k.id !== this.id) return this.lose();
+      if (this.takenBy(this.readKey())) return this.lose();
       this.write();
     }, HEARTBEAT_MS);
     return 'got';

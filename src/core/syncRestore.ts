@@ -109,7 +109,7 @@ export function restoreBackup(store: KeyValueStore, current: Profile, now: numbe
   }
   const syncWasOn = loadSync(store, now) !== null;
   const gen = (hooks.newId ?? randomId)();
-  setAsideUnusable(store, CORE_MODES); // progress this build cannot read is kept aside before it is replaced
+  if (!setAsideUnusable(store, CORE_MODES)) return { kind: 'failed' }; // progress this build cannot read is kept aside before it is replaced; no room for a copy = nothing is replaced
   const newBackup = JSON.stringify({ at: now, progress: encodeProfile(current, now) });
 
   const rollback = (): boolean => {

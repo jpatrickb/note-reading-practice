@@ -81,15 +81,32 @@ const maxByKey = (a: Readonly<Record<string, number>>, b: Readonly<Record<string
 };
 
 /**
- * Runs of correct answers per lane. A miss ends a run, so the side that answered last decides: its run for a lane is
- * kept (a lane only the other side has stays as it was). With no difference in who answered last, the larger run.
+ * Runs of correct answers per lane. A miss ends a run, and clocks cannot be trusted to say who answered last, so the
+ * conservative rule: for a lane both sides know, the smaller run (a miss on either side wins); a lane only one side has
+ * stays as it was. Symmetric, idempotent, and it never lengthens a run.
  */
 function mergeRuns(a: StudentState, b: StudentState): Record<string, number> | undefined {
   if (!a.runs && !b.runs) return undefined;
-  const [la, lb] = [latest(a), latest(b)];
-  if (la === lb) return maxByKey(a.runs ?? {}, b.runs ?? {});
-  const [later, earlier] = la > lb ? [a, b] : [b, a];
-  return { ...earlier.runs, ...later.runs };
+  const out: Record<string, number> = { ...b.runs, ...a.runs };
+  for (const lane of Object.keys(out)) {
+    const [x, y] = [a.runs?.[lane], b.runs?.[lane]];
+    if (x !== undefined && y !== undefined) out[lane] = Math.min(x, y);
+  }
+  return out;
+}
+
+const KNOWN = new Set(['version', 'items', 'rtBaseline', 'confusions', 'recentErrors', 'practiceDays', 'lessonsSeen', 'runs']);
+/** Fields a newer build added: kept through a merge, the same whichever side is `a` (the larger text wins when both have one). */
+function unknownFields(a: StudentState, b: StudentState): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const src of [a, b] as unknown as Record<string, unknown>[]) {
+    for (const k of Object.keys(src)) {
+      if (KNOWN.has(k)) continue;
+      const mine = JSON.stringify(src[k]);
+      if (!(k in out) || mine > JSON.stringify(out[k])) out[k] = src[k];
+    }
+  }
+  return out;
 }
 
 /** One mode's learner model on two devices (see the rules at the top of this file). */
@@ -115,8 +132,7 @@ export function mergeStates(a: StudentState, b: StudentState, aAsCoded?: Student
     .slice(-PARAMS.maxErrors)
     .map((e) => ({ ...e }));
   const out: StudentState = {
-    ...b,
-    ...a,
+    ...unknownFields(a, b),
     version: 1,
     items,
     rtBaseline,

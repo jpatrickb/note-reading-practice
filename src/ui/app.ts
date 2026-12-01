@@ -10,6 +10,7 @@ import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
 import { SYNC_KEY, type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
 import { SyncManager } from '../core/syncManager';
+import { PlayGate } from '../core/playGate';
 import { PLAY_KEY, PlayLock } from '../core/playLock';
 import { ProfileStore, progressKeys } from '../core/profileStore';
 import { restoreBackup, restoreOffer } from '../core/syncRestore';
@@ -84,7 +85,11 @@ export class App {
   private viewStale = false;
   /** One window plays at a time (see playLock.ts). */
   private readonly lock: PlayLock;
-  private lockAsk = false;
+  private readonly gate: PlayGate;
+  /** Closes the "Play here instead?" choice, when it is showing. */
+  private closeAsk: (() => void) | null = null;
+  /** What the family has been told about saving (once each, until it works again). */
+  private notes = new Set<string>();
   /** How to start again, for "Play here instead". */
   private lastStart: (() => void) | null = null;
   private importCode = '';
@@ -150,7 +155,19 @@ export class App {
         setInterval: (fn, ms) => window.setInterval(fn, ms),
         clearInterval: (hd) => window.clearInterval(hd as number),
       },
-      () => this.playTakenOver(),
+      () => this.playTakenOver('You started playing in another window, so this practice ended here.'),
+    );
+    this.gate = new PlayGate(
+      this.lock,
+      { setTimeout: (fn, ms) => window.setTimeout(fn, ms), clearTimeout: (hd) => window.clearTimeout(hd as number) },
+      {
+        ask: (takeOver, decline) => this.askPlayHere(takeOver, decline),
+        start: () => {
+          this.closeAsk?.();
+          this.lastStart?.();
+        },
+        leave: () => this.go('home'),
+      },
     );
     const watched = [...progressKeys(), 'nrp:v1:settings'];
     window.addEventListener('storage', (e) => {
@@ -175,7 +192,11 @@ export class App {
     window.addEventListener('pagehide', () => this.lock.release());
     window.addEventListener('pageshow', (e) => {
       if (!e.persisted || !PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) return;
-      void this.lock.acquire().then((r) => r === 'busy' && this.playTakenOver());
+      // Back from the cache: if another window played meanwhile (or has the lock now), this window's session is old: end it calmly.
+      void this.lock.acquire().then((r) => {
+        if (r === 'busy') this.playTakenOver('You started playing in another window, so this practice ended here.');
+        else if (this.ps.behind()) this.playTakenOver('Your progress was updated in another window, so this practice ended here.');
+      });
     });
     this.sync.request('start');
 
@@ -288,63 +309,75 @@ export class App {
       this.noted = true;
       this.toast('Your progress was replaced in another window, so this practice isn’t being kept. Let’s start again from there.', 'unlock');
     }
+    // Progress that cannot be saved is said once, kindly (it stays in memory and is never written over a newer game's).
+    if (outcome === 'newer') this.noteOnce('newer', 'This device has progress from a newer version of the game, so playing here isn’t being saved. Please update the game, or ask a grown-up.');
+    else if (outcome === 'failed') this.noteOnce('failed', 'Your progress couldn’t be saved on this device just now. It may be full: please ask a grown-up to free up some space.');
+    else if (outcome === 'saved') this.notes.delete('failed');
   }
 
-  /** Another window took the play lock (the family chose to play there): this session ends calmly, with what it saved. */
-  private playTakenOver(): void {
+  private noteOnce(key: string, text: string): void {
+    if (this.notes.has(key)) return;
+    this.notes.add(key);
+    this.toast(text, 'unlock');
+  }
+
+  /** Another window took the play lock (the family chose to play there), or progress moved on while this page was away: this session ends calmly, with what it saved. */
+  private playTakenOver(note: string): void {
     if (!PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) return;
     const answered = this.session && !this.placing ? summarize(this.session).total > 0 : false;
-    this.toast('You started playing in another window, so this practice ended here.', 'unlock');
+    this.toast(note, 'unlock');
     this.go(answered ? 'summary' : 'home');
   }
 
-  /** Hold the play lock while a session runs. Busy = another window is playing: ask before taking over. */
-  private holdPlayLock(): void {
-    if (this.lock.held) return;
-    void this.lock.acquire().then((r) => {
-      if (!PLAY_SCREENS.includes(this.root.dataset.screen ?? '')) return this.lock.release();
-      if (r === 'busy') this.askPlayHere();
-    });
-  }
-
-  private askPlayHere(): void {
-    if (this.lockAsk) return;
-    const start = this.lastStart;
-    this.go('home');
-    this.lockAsk = true;
-    const close = () => {
-      this.lockAsk = false;
-      box.remove();
-    };
+  /**
+   * "You're playing in another window. Play here instead?" A real modal: the page behind is inert (and hidden from
+   * screen readers), Tab stays on the two buttons, Escape is "Not now".
+   */
+  private askPlayHere(takeOver: () => void, decline: () => void): void {
+    this.closeAsk?.();
+    const before = document.activeElement as HTMLElement | null;
+    this.root.setAttribute('inert', '');
+    this.root.setAttribute('aria-hidden', 'true');
+    const yes = h('button', { class: 'primary', 'data-testid': 'play-here' }, 'Play here instead') as HTMLButtonElement;
+    const no = h('button', { class: 'secondary', 'data-testid': 'play-not-now' }, 'Not now') as HTMLButtonElement;
     const box = h(
       'div',
       { class: 'lock-ask', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Playing in another window', 'data-testid': 'play-elsewhere' },
-      h(
-        'section',
-        { class: 'card' },
-        h('p', {}, 'You’re playing in another window. Play here instead?'),
-        h(
-          'div',
-          { class: 'row' },
-          h(
-            'button',
-            {
-              class: 'primary',
-              'data-testid': 'play-here',
-              onClick: () =>
-                void this.lock.acquire(true).then(() => {
-                  close();
-                  start?.();
-                }),
-            },
-            'Play here instead',
-          ),
-          h('button', { class: 'secondary', 'data-testid': 'play-not-now', onClick: close }, 'Not now'),
-        ),
-      ),
+      h('section', { class: 'card' }, h('p', {}, 'You’re playing in another window. Play here instead?'), h('div', { class: 'row' }, yes, no)),
     );
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        no.click();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const order = [yes, no].filter((b) => !b.disabled);
+        const at = order.indexOf(document.activeElement as HTMLButtonElement);
+        order[(at + (e.shiftKey ? order.length - 1 : 1)) % order.length]?.focus();
+      }
+    };
+    const close = (): void => {
+      document.removeEventListener('keydown', onKey, true);
+      this.root.removeAttribute('inert');
+      this.root.removeAttribute('aria-hidden');
+      box.remove();
+      this.closeAsk = null;
+      if (before?.isConnected) before.focus();
+    };
+    this.closeAsk = close;
+    document.addEventListener('keydown', onKey, true);
+    yes.addEventListener('click', () => {
+      yes.disabled = true;
+      no.disabled = true;
+      yes.textContent = 'One moment…';
+      takeOver(); // the session starts here within a second, whatever the browser answers; start() closes this
+    });
+    no.addEventListener('click', () => {
+      close();
+      decline();
+    });
     document.body.append(box);
-    box.querySelector<HTMLElement>('[data-testid=play-here]')?.focus();
+    yes.focus();
   }
 
   /** The mode the home screen has chosen: the saved one if it is known and open, else Name It. */
@@ -380,8 +413,8 @@ export class App {
     this.root.dataset.screen = screen;
     delete this.root.dataset.layout;
     if ((this.pendingRefresh || this.ps.isStale()) && this.canRefresh()) this.takeUpStorage();
-    if (PLAY_SCREENS.includes(screen)) this.holdPlayLock();
-    else this.lock.release();
+    if (PLAY_SCREENS.includes(screen)) this.gate.enter();
+    else this.gate.exit();
     setWorldMode(screen);
     // A finished session is the moment to sync (debounced; never during a game). Leaving a game runs what waited.
     if (screen === 'summary' || screen === 'placed') this.sync.request('session-end');

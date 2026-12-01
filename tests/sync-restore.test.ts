@@ -219,3 +219,24 @@ describe('a restore replaces on purpose (#154)', () => {
     expect(s.map.get('nrp:v1:gen')).toBe('before');
   });
 });
+
+describe('a restore keeps unusable stored text aside (#154)', () => {
+  it('newer-version text in a progress key is copied aside before the restore writes over it', () => {
+    const s = device(played, empty, false);
+    const key = stateKey(CORE_MODES.find((m) => m.id === 'letters')!.engine);
+    s.map.set(key, '{"version":2,"from":"tomorrow"}');
+    expect(restoreBackup(s, played, NOW, BUILD, { ...hooks(s), newId: () => 'r' }).kind).toBe('restored');
+    expect(s.map.get(`${key}:unreadable`)).toBe('{"version":2,"from":"tomorrow"}');
+  });
+
+  it('with no room for that copy nothing is restored', () => {
+    const s = device(played, empty, false);
+    const key = stateKey(CORE_MODES.find((m) => m.id === 'letters')!.engine);
+    s.map.set(key, '{"version":2}');
+    const before = dump(s);
+    s.full = true;
+    expect(restoreBackup(s, played, NOW, BUILD, { ...hooks(s), newId: () => 'r' }).kind).toBe('failed');
+    s.full = false;
+    expect(dump(s)).toBe(before);
+  });
+});

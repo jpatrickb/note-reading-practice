@@ -1,29 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { FakeLocks } from './fakeLocks';
 import { EXPIRY_MS, HEARTBEAT_MS, type LockManagerLike, PLAY_KEY, PlayLock, type PlayLockEnv } from '../src/core/playLock';
 import type { KeyValueStore } from '../src/core/storage';
-
-/** A tiny Web Locks: one lock name, ifAvailable and steal, a stolen holder's request rejects like the real thing. */
-class FakeLocks implements LockManagerLike {
-  private holder: { abort: () => void } | null = null;
-  request(_name: string, options: { ifAvailable?: boolean; steal?: boolean }, callback: (lock: unknown) => Promise<void> | void): Promise<unknown> {
-    // Like the browser, the callback runs a moment after the request, not inside it.
-    return new Promise((resolve, reject) => {
-      queueMicrotask(() => {
-        if (this.holder && !options.steal) {
-          if (options.ifAvailable) void Promise.resolve(callback(null)).then(resolve);
-          return;
-        }
-        this.holder?.abort();
-        const me = { abort: () => reject(new DOMException('stolen', 'AbortError')) };
-        this.holder = me;
-        void Promise.resolve(callback({})).then(() => {
-          if (this.holder === me) this.holder = null;
-          resolve(undefined);
-        });
-      });
-    });
-  }
-}
 
 class Mem implements KeyValueStore {
   data = new Map<string, string>();
@@ -180,5 +158,94 @@ describe('heartbeat key (where there is no Web Locks)', () => {
     const l = new PlayLock({ store: blocked, ...c }, () => undefined);
     expect(await l.acquire()).toBe('got');
     expect(() => l.release()).not.toThrow();
+  });
+});
+
+describe('fail open and never against itself', () => {
+  it('asking again while held does not ask the browser again', async () => {
+    const calls = { n: 0 };
+    const inner = new FakeLocks();
+    const counting: LockManagerLike = { request: (n, o, cb) => (calls.n++, inner.request(n, o, cb)) };
+    const c = clock();
+    const l = new PlayLock({ locks: counting, store: new Mem(), ...c }, () => undefined);
+    await l.acquire();
+    await l.acquire();
+    await l.acquire(true);
+    expect(calls.n).toBe(1);
+  });
+
+  it('a takeover asked for while our own first request is still on its way waits for it: the window never loses to itself', async () => {
+    let holder: { abort: () => void } | null = null;
+    const slow: LockManagerLike = {
+      request: (_n, options, cb) =>
+        new Promise((resolve, reject) => {
+          setTimeout(() => {
+            if (holder && !options.steal) return void Promise.resolve(cb(null)).then(resolve);
+            holder?.abort();
+            const me = { abort: () => reject(new DOMException('stolen', 'AbortError')) };
+            holder = me;
+            void Promise.resolve(cb({})).then(() => resolve(undefined));
+          }, 30);
+        }),
+    };
+    const lost: string[] = [];
+    const l = new PlayLock({ locks: slow, store: new Mem(), now: () => Date.now(), setInterval: (f, m) => setInterval(f, m), clearInterval: (h) => clearInterval(h as never) }, () => void lost.push('lost'));
+    const first = l.acquire();
+    const second = l.acquire(true);
+    const third = l.acquire(true);
+    expect(await Promise.all([first, second, third])).toEqual(['got', 'got', 'got']);
+    await tick();
+    expect(lost).toEqual([]);
+    expect(l.held).toBe(true);
+  });
+
+  it('a takeover is noticed once; later beats and events do not tell the window again, and a lost holder stops beating', async () => {
+    const store = new Mem();
+    const c = clock();
+    const lost: string[] = [];
+    const a = new PlayLock({ store, ...c, makeId: () => 'A' } as PlayLockEnv, () => void lost.push('a'));
+    const b = new PlayLock({ store, ...c, makeId: () => 'B' } as PlayLockEnv, () => undefined);
+    await a.acquire();
+    await b.acquire(true);
+    a.check();
+    a.check();
+    c.advance(HEARTBEAT_MS * 4);
+    expect(lost).toEqual(['a']);
+    expect(c.timers.size).toBe(1); // only B's beat is left
+    expect(JSON.parse(store.data.get(PLAY_KEY)!).id).toBe('B'); // A wrote nothing after losing
+  });
+
+  it('a dead window\u2019s old key does not end a session; a live one does', async () => {
+    const store = new Mem();
+    const c = clock();
+    const lost: string[] = [];
+    const a = new PlayLock({ store, ...c, makeId: () => 'A' } as PlayLockEnv, () => void lost.push('a'));
+    store.setItem(PLAY_KEY, JSON.stringify({ id: 'GONE', at: c.now() - 10 * EXPIRY_MS }));
+    expect(await a.acquire()).toBe('got');
+    c.advance(HEARTBEAT_MS * 5);
+    expect(lost).toEqual([]);
+    store.setItem(PLAY_KEY, JSON.stringify({ id: 'GONE', at: c.now() - 10 * EXPIRY_MS })); // a stale key reappearing (a late write)
+    c.advance(HEARTBEAT_MS * 2);
+    expect(lost).toEqual([]);
+    store.setItem(PLAY_KEY, JSON.stringify({ id: 'LIVE', at: c.now() }));
+    c.advance(HEARTBEAT_MS + 1);
+    expect(lost).toEqual(['a']);
+  });
+
+  it('a play key that cannot be written holds nobody out and ends nothing: the session plays on, with no lock', async () => {
+    const store = new Mem();
+    store.setItem(PLAY_KEY, JSON.stringify({ id: 'OLD', at: 0 }));
+    store.setItem = () => {
+      throw new Error('full');
+    };
+    const c = clock();
+    const lost: string[] = [];
+    const a = new PlayLock({ store, ...c, makeId: () => 'A' } as PlayLockEnv, () => void lost.push('a'));
+    expect(await a.acquire()).toBe('got');
+    c.advance(HEARTBEAT_MS * 10);
+    expect(lost).toEqual([]);
+    expect(c.timers.size).toBe(0);
+    a.release();
+    expect(a.held).toBe(false);
   });
 });

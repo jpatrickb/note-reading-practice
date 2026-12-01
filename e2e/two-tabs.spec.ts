@@ -326,7 +326,8 @@ test.describe('two tabs, one browser', () => {
     await b.getByRole('button', { name: /Start/ }).click();
     await expect(b.getByTestId('play-elsewhere')).toBeVisible();
     await b.getByTestId('play-here').click();
-    await expect(a.getByTestId('score')).toBeVisible(); // told at once by the storage event
+    // Told by the storage event, not by the next beat (3 s later).
+    await expect(a.getByTestId('score')).toBeVisible({ timeout: 1500 });
     await expect(a.getByText(/started playing in another window/i)).toBeVisible();
   });
 
@@ -354,6 +355,130 @@ test.describe('two tabs, one browser', () => {
     await expect(a.getByTestId('play-elsewhere')).toHaveCount(0);
     await answer(a, 1);
     expect(sumN(await read(a, LM))).toBeGreaterThan(n - 1);
+  });
+
+  test('the question is a real modal: Tab stays inside it, Escape is "Not now", and nothing behind it can start a game', async ({ context }) => {
+    const { a, b } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 1);
+    await b.getByRole('radio', { name: /Letter Math/ }).click();
+    await b.getByRole('button', { name: /Start/ }).click();
+    await expect(b.getByTestId('play-elsewhere')).toBeVisible();
+    for (let i = 0; i < 4; i++) {
+      await b.keyboard.press('Tab');
+      expect(await b.evaluate(() => !!document.activeElement?.closest('[data-testid=play-elsewhere]'))).toBe(true);
+    }
+    // A second Start from behind (a script, or a screen reader) does not stack a second question or start a second game.
+    await b.evaluate(() => (document.querySelector('.primary') as HTMLElement | null)?.click());
+    await expect(b.getByTestId('play-elsewhere')).toHaveCount(1);
+    await b.keyboard.press('Escape');
+    await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
+    await expect(b.getByTestId('lm-question')).toHaveCount(0); // B is not playing
+    await expect(a.getByTestId('lm-question')).toBeVisible(); // and A was not ended
+  });
+
+  test('a takeover the browser never answers still starts the session here within a second, and A is left alone', async ({ context }) => {
+    await context.addInitScript(() => {
+      const real = navigator.locks.request.bind(navigator.locks) as (...args: unknown[]) => Promise<unknown>;
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: { request: (n: string, o: { steal?: boolean }, cb: unknown) => (o.steal ? new Promise(() => undefined) : real(n, o, cb)) },
+      });
+    });
+    const { a, b } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 1);
+    await b.getByRole('radio', { name: /Letter Math/ }).click();
+    await b.getByRole('button', { name: /Start/ }).click();
+    await b.getByTestId('play-here').dblclick(); // two quick taps: still one yes
+    const skip = b.getByTestId('placement-skip');
+    await expect(skip.or(b.getByTestId('lm-question'))).toBeVisible({ timeout: 2500 });
+    if (await skip.isVisible()) await skip.click();
+    await question(b);
+    await b.waitForTimeout(1200);
+    await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
+    await expect(b.getByText(/started playing in another window/i)).toHaveCount(0); // B did not end itself
+    await expect(b.getByTestId('lm-question')).toBeVisible();
+    await expect(a.getByTestId('lm-question')).toBeVisible(); // the steal never happened, so A was not told
+  });
+
+  test('letting go of the placement offer lets the other window start with no question; the offer itself holds the lock', async ({ context }) => {
+    const { a, b } = await twoTabs(context);
+    await a.getByRole('radio', { name: /Letter Math/ }).click();
+    await a.getByRole('button', { name: /Start/ }).click();
+    await expect(a.getByTestId('placement-offer')).toBeVisible();
+    await b.getByRole('radio', { name: /Letter Math/ }).click();
+    await b.getByRole('button', { name: /Start/ }).click();
+    await expect(b.getByTestId('play-elsewhere')).toBeVisible();
+    await b.getByTestId('play-not-now').click();
+    await a.getByRole('button', { name: 'Back' }).click();
+    await expect(a.getByRole('button', { name: /Start/ })).toBeVisible();
+    await b.getByRole('button', { name: /Start/ }).click();
+    await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
+    await expect(b.getByTestId('placement-offer')).toBeVisible();
+  });
+
+  test('a window that gains focus with nothing new is not rebuilt', async ({ context }) => {
+    const { b } = await twoTabs(context);
+    await b.evaluate(() => {
+      const el = document.querySelector('button.primary') as HTMLElement;
+      el.setAttribute('data-mark', 'kept');
+      el.focus();
+    });
+    await b.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await b.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await b.evaluate(() => document.activeElement?.getAttribute('data-mark'))).toBe('kept');
+  });
+
+  test('a window that never heard about the other one still starts from the newest progress (no placement offer for a lane another window played)', async ({ context }) => {
+    const { a, b } = await twoTabs(context, {}, { deafB: true });
+    await a.evaluate((json) => localStorage.setItem('nrp:v1:state:letters', json), JSON.stringify(played.letters!));
+    await b.getByRole('radio', { name: /Letter Math/ }).click();
+    await b.getByRole('button', { name: /Start/ }).click();
+    // B's own copy of the lane is empty (it would offer the placement round); the stored progress says otherwise.
+    await expect(b.getByTestId('lm-question')).toBeVisible();
+    await expect(b.getByTestId('placement-offer')).toHaveCount(0);
+  });
+
+  test('back from the cache after the other window played: the old session ends calmly instead of going on from old numbers', async ({ context }) => {
+    const { a, b } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 2);
+    await a.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    await startLetters(b);
+    await answer(b, 2);
+    await stop(b); // B finished and let go: the lock is free again
+    await a.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await expect(a.getByText(/updated in another window/i)).toBeVisible();
+    await expect(a.getByTestId('lm-question')).toHaveCount(0);
+  });
+
+  test('progress from a newer version of the game is not overwritten, and the family is told once that playing here is not saved', async ({ context }) => {
+    await context.addInitScript(() => {
+      if (!localStorage.getItem('nrp:test:future')) {
+        localStorage.setItem('nrp:test:future', '1');
+        localStorage.setItem('nrp:v1:state:letters', JSON.stringify({ version: 2, items: {}, from: 'tomorrow' }));
+      }
+    });
+    const { a } = await twoTabs(context);
+    await startLetters(a);
+    await answer(a, 2);
+    await expect(a.getByText(/newer version of the game/i)).toHaveCount(1);
+    expect(await a.evaluate(() => localStorage.getItem('nrp:v1:state:letters'))).toBe(JSON.stringify({ version: 2, items: {}, from: 'tomorrow' }));
+  });
+
+  test('a full device says once, kindly, that progress is not being saved', async ({ context }) => {
+    const { a } = await twoTabs(context);
+    await startLetters(a);
+    await a.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k: string, v: string) {
+        if (k.startsWith('nrp:v1:state')) throw new DOMException('full', 'QuotaExceededError');
+        return set.call(this, k, v);
+      };
+    });
+    await answer(a, 2);
+    await expect(a.getByText(/couldn’t be saved on this device/i)).toHaveCount(1);
   });
 
   test('a load while the other tab sits on the placement offer: the offer carries on from the replacement', async ({ context }) => {
