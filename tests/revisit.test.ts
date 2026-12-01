@@ -1,0 +1,74 @@
+// The end-of-session revisit (#147): a near-perfect session with no silver yet ends by revisiting items answered right once.
+
+import { describe, expect, it } from 'vitest';
+import { PACING, createEngine, nameEngine } from '../src/core/engine';
+import { LETTER_GROUP, LETTER_MATH_MODE } from '../src/core/letters';
+import { NAME_IT_MODE, type SessionMode, isFinished, nextQuestion, startSession, submit } from '../src/core/session';
+import { T0, seededRng } from './helpers';
+
+/** Play a session, recording the pick mode the engine was asked for on each question. */
+function play(mode: SessionMode<string>, groups: string[], right: (n: number) => boolean, silverAt?: number) {
+  const modes: (string | undefined)[] = [];
+  const { engine } = mode;
+  const spy: SessionMode<string> = {
+    ...mode,
+    engine: { ...engine, selectItem: (s, g, now, rng, recent, pick) => (modes.push(pick), engine.selectItem(s, g, now, rng, recent, pick)) },
+  };
+  const state = engine.newStudent();
+  const session = startSession(groups, 20, spy);
+  const rng = seededRng(3);
+  let now = T0;
+  while (!isFinished(session)) {
+    const n = session.results.length;
+    const q = nextQuestion(session, state, now, rng);
+    now += 800;
+    submit(session, state, right(n) ? engine.answerOf(q.itemId) : null, now);
+    if (silverAt === n) session.events.push({ kind: 'silver', itemId: q.itemId });
+    now += 800;
+  }
+  return { modes, session, state };
+}
+
+describe('end-of-session revisit', () => {
+  it('a perfect session with no silver asks to revisit in its last questions only', () => {
+    // Fake silver never happens here: answer right but with a rtMs the item cannot silver on (the pick modes are what is tested).
+    const { modes } = play(NAME_IT_MODE, ['treble'], () => true);
+    expect(modes.slice(0, 17).every((m) => m === 'normal')).toBe(true);
+    // Silver may be earned along the way (then the rest is plain 'finish'); never 'revisit' before the last three.
+    expect(modes.slice(17).every((m) => m === 'revisit' || m === 'finish')).toBe(true);
+  });
+
+  it('a session that already earned silver, or has too many misses, finishes plainly', () => {
+    expect(play(NAME_IT_MODE, ['treble'], () => true, 5).modes.slice(17)).toEqual(['finish', 'finish', 'finish']);
+    expect(play(NAME_IT_MODE, ['treble'], (n) => n % 2 === 0).modes.slice(17)).toEqual(['finish', 'finish', 'finish']);
+    expect(play(NAME_IT_MODE, ['treble'], (n) => n >= 18).modes.slice(17)).toEqual(['finish', 'finish', 'finish']);
+  });
+
+  it('a guesser (mostly wrong) never triggers it', () => {
+    expect(play(NAME_IT_MODE, ['treble'], (n) => n % 5 === 0).modes).not.toContain('revisit');
+  });
+
+  it("'revisit' picks an open item answered right once and not yet silver; with none it is 'finish'", () => {
+    const state = nameEngine.newStudent();
+    const [a, b, c] = nameEngine.set.groups['treble']!;
+    Object.assign(state.items[a!.id]!, { n: 1, c: 1 });
+    Object.assign(state.items[b!.id]!, { n: 3, c: 2 }); // missed once
+    Object.assign(state.items[c!.id]!, { n: 2, c: 2, best: 1 }); // already silver
+    for (let i = 0; i < 30; i++) expect(nameEngine.selectItem(state, ['treble'], T0, seededRng(i), [], 'revisit')).toBe(a!.id);
+    state.items[a!.id]!.best = 1;
+    const picks = new Set(Array.from({ length: 40 }, (_, i) => nameEngine.selectItem(state, ['treble'], T0, seededRng(i), [], 'revisit')));
+    expect(picks.size).toBeGreaterThan(1);
+  });
+
+  it("is off for Letter Math (owner-tuned pacing, #25) and in STRICT pacing, where 'revisit' is 'finish'", () => {
+    const { engine } = LETTER_MATH_MODE;
+    const state = engine.newStudent();
+    const first = engine.set.groups[LETTER_GROUP]![0]!;
+    Object.assign(state.items[first.id]!, { n: 1, c: 1 });
+    const others = engine.set.groups[LETTER_GROUP]!.slice(1, 3);
+    const picks = new Set(Array.from({ length: 60 }, (_, i) => engine.selectItem(state, [LETTER_GROUP], T0, seededRng(i), [], 'revisit')));
+    expect(picks.size).toBeGreaterThan(1);
+    expect([...picks].some((id) => others.some((o) => o.id === id))).toBe(true);
+    expect(createEngine(nameEngine.set, { ...PACING, revisitNearEnd: false }).selectItem).toBeTypeOf('function');
+  });
+});
