@@ -3,7 +3,7 @@
 // page about 150 ms after sw.js was fetched (seen on iPad WebKit). Fakes only; the browser parts are in
 // e2e/pwa.spec.ts.
 import { describe, expect, it, vi } from 'vitest';
-import { markApplied, mayApplyUpdate, mayAutoApply, watchRegistration } from '../src/pwa/client';
+import { markApplied, mayApplyUpdate, mayAutoApply, resetAppliedMark, watchRegistration } from '../src/pwa/client';
 
 type State = 'parsed' | 'installing' | 'installed' | 'activating' | 'activated' | 'redundant';
 
@@ -352,6 +352,83 @@ describe('the automatic apply never loops (mayAutoApply / markApplied)', () => {
     const st = memory();
     expect(simulate(st, true)).toBe(3);
     expect(mayAutoApply(st, true)).toBe(false);
+  });
+});
+
+describe('once per waiting worker, over a tab session that lives for weeks', () => {
+  const memory = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+  };
+
+  /**
+   * One page load against a registration whose waiting worker is `waiting` (a version name or null) and which
+   * has `installing`. Returns whether the page reloaded by itself. `takesOver`: does skip-waiting work?
+   */
+  function load(st: ReturnType<typeof memory>, state: { waiting: string | null; installing?: string | null }) {
+    resetAppliedMark(st, { waiting: state.waiting as never, installing: (state.installing ?? null) as never });
+    if (!state.waiting) return false;
+    if (!mayAutoApply(st, true)) return false;
+    markApplied(st);
+    return true;
+  }
+
+  it('three successive real updates at an untouched home all apply by themselves in one tab', () => {
+    const st = memory();
+    let autoReloads = 0;
+    for (const v of ['v2', 'v3', 'v4']) {
+      // A load that finds the new version waiting applies it; skip-waiting works, so the reload ends with nothing waiting.
+      if (load(st, { waiting: v })) autoReloads++;
+      expect(load(st, { waiting: null })).toBe(false); // the reloaded page: v is now active
+    }
+    expect(autoReloads).toBe(3);
+  });
+
+  it('a worker that ignores skip-waiting gets one automatic reload, however many loads follow', () => {
+    const st = memory();
+    let autoReloads = 0;
+    for (let i = 0; i < 10; i++) if (load(st, { waiting: 'stuck' })) autoReloads++;
+    expect(autoReloads).toBe(1);
+  });
+
+  it('a third version arriving while one is stuck gets no further automatic reload (and none after reloads)', () => {
+    const st = memory();
+    expect(load(st, { waiting: 'v2' })).toBe(true);
+    expect(load(st, { waiting: 'v2' })).toBe(false); // stuck
+    expect(load(st, { waiting: 'v3' })).toBe(false); // v3 replaced it in `waiting`
+    expect(load(st, { waiting: 'v3' })).toBe(false);
+  });
+
+  it('a waiting worker that shows up late (still installing at startup) does not clear the mark too early', () => {
+    const st = memory();
+    expect(load(st, { waiting: 'v2' })).toBe(true);
+    expect(load(st, { waiting: null, installing: 'v3' })).toBe(false); // update in flight: mark kept
+    expect(load(st, { waiting: 'v3' })).toBe(false); // so v3 gets the banner, not a reload
+  });
+
+  it('after a success and a quiet start, the next version applies again; a stuck one afterwards still only once', () => {
+    const st = memory();
+    expect(load(st, { waiting: 'v2' })).toBe(true);
+    expect(load(st, { waiting: null })).toBe(false);
+    expect(load(st, { waiting: 'v3' })).toBe(true);
+    expect(load(st, { waiting: 'v3' })).toBe(false);
+  });
+
+  it('blocked storage never applies by itself, and resetting does not throw', () => {
+    const blocked = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('blocked');
+      },
+      removeItem: () => {
+        throw new Error('blocked');
+      },
+    };
+    expect(mayAutoApply(blocked, true)).toBe(false);
+    expect(() => resetAppliedMark(blocked, { waiting: null, installing: null })).not.toThrow();
+    expect(() => resetAppliedMark(null, { waiting: null, installing: null })).not.toThrow();
   });
 });
 

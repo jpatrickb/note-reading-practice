@@ -66,7 +66,8 @@ export const pwa = {
 const APPLIED_KEY = 'nrp-update-applied';
 
 /**
- * Loop guard: a page may apply an update by itself at most once per tab session (sessionStorage). A waiting
+ * Loop guard: a page may apply an update by itself once per waiting worker (the mark lives in sessionStorage and
+ * is cleared when an apply evidently worked, see resetAppliedMark). A waiting
  * worker that never takes over would otherwise reload an untouched home page every ~3 s, forever. Blocked or
  * missing storage counts as "already applied": the banner is offered instead.
  */
@@ -85,6 +86,22 @@ export function markApplied(storage: Pick<Storage, 'setItem'> | null | undefined
     storage?.setItem(APPLIED_KEY, '1');
   } catch {
     // Blocked storage: then mayAutoApply never allows an automatic apply anyway.
+  }
+}
+
+/**
+ * At startup, after registration: when no update is waiting or installing, the last automatic apply worked (or
+ * there was none), so the next update may apply by itself again. While a worker still waits (one that ignores
+ * skip-waiting stays `waiting` across reloads) the mark stays, so it gets at most one automatic reload, also when a
+ * newer version replaces it. Tab sessions on iPad last weeks, so "once per session" would stop automatic updates
+ * after the first.
+ */
+export function resetAppliedMark(storage: Pick<Storage, 'removeItem'> | null | undefined, reg: Pick<SwRegistrationLike, 'waiting' | 'installing'>): void {
+  if (reg.waiting || reg.installing) return;
+  try {
+    storage?.removeItem(APPLIED_KEY);
+  } catch {
+    // Blocked storage: nothing was ever marked, and automatic applies are off anyway.
   }
 }
 
@@ -180,6 +197,7 @@ async function registerServiceWorker(screen: () => string | undefined): Promise<
   // updateViaCache 'none': the browser always revalidates sw.js itself (belt and braces with _headers).
   const reg = await sw.register('./sw.js', { scope: './', updateViaCache: 'none' });
   registration = reg;
+  resetAppliedMark(tabStorage(), reg);
   watchRegistration(
     reg,
     sw,
