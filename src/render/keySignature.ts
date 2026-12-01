@@ -76,7 +76,16 @@ export function renderKeyStaff(count: number, clef: Clef, opts: KeyStaffOptions 
     }
   } else if (opts.label) {
     // A signature alone: the key's name where a note would be, in the free half of the staff.
-    const t = el('text', { x: 232, y: yOf(4) + 9, 'text-anchor': 'middle', class: 'staff__label' });
+    // Normally centred in the free half of the staff; with six or seven accidentals the signature reaches into it, so the
+    // label moves right and (for a long one such as "A♭ minor") is squeezed to fit between the signature and the staff's end.
+    const left = KEY_SIG_X + keySignatureWidth(count) + 12;
+    const wide = [...opts.label].length * 14;
+    const fits = 232 - wide / 2 >= left;
+    const t = el('text', { x: fits ? 232 : (left + WIDTH - 12) / 2, y: yOf(4) + 9, 'text-anchor': 'middle', class: 'staff__label' });
+    if (!fits && wide > WIDTH - 12 - left) {
+      t.setAttribute('textLength', String(Math.floor(WIDTH - 12 - left)));
+      t.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    }
     t.textContent = opts.label;
     svg.append(t);
   }
