@@ -1,9 +1,10 @@
 # Roadmap
 
-Status as of 2026-12-01, from `develop` at 8b2e1ce (after PR #156). "Done" means merged to `develop`; it does not
-mean released. Every item with an issue or a decision to build it is built on `develop`. What remains is the list of human-only issues
-below (owner, teacher or device checks, and the first release), plus #161, a small guesser fix that is not
-human-only. Items with no open issue are listed under "Not built and not scheduled".
+Status as of 2026-12-01, from `develop` at c117621 (after PR #179). "Done" means merged to `develop`; it does not
+mean released. Every item with an issue or a decision to build it is built on `develop`, except the Echo later rungs
+(#168), which are approved and not merged at the time of writing. What remains is the list of human-only issues below
+(owner, teacher or device checks, and the first release), plus small open issues that are not human-only (#161, #171,
+#172, #173, #178). Items with no open issue are listed under "Not built and not scheduled".
 
 ## Phase 0: Prototype v0 (built 2026-11-24, awaiting play-testing)
 
@@ -23,16 +24,17 @@ import; fast pacing (#55); ledger lines (#71); Find All (#92); Key to Staff (#94
 progress codes (#104); informed-guesser guardrail for every core mode (#114); feedback sound fix (#130);
 sound on iPad (#129); real piano samples (#131); the e2e flake fixes (#144).
 
-Done 2026-11-30 to 2026-12-01: end-of-session revisit for near-perfect sessions (#149, D215; Letter Math
-excluded pending the owner); Find All's 60-session gap closed as inside the margin (#115, D217).
+Done 2026-11-30 to 2026-12-01: end-of-session revisit for near-perfect sessions (#149, D215), now on for Letter Math
+too (#165, D230); Find All's 60-session gap closed as inside the margin (#115, D217); a fresh single-clef lane opens 5
+notes (#165, D229); the owner's decision to leave Letter Math 2nds and 3rds as they are (#25, D231); the sound check
+page (#164, D228); audio self-repair and the build line on Save / load (#169, D239); a real 404, `app-assets`, and a
+deploy that waits (#177, D242); five iPad shards and kept reports (#170, #179, D240).
 
 Remaining (human-only):
 
 - First production release, `release/0.1.0` (#37)
-- Letter Math: the duplicated 2nd and 3rd rungs (#25; D210 records the open transfer conflict)
-- Letter Math: whether the end-of-session revisit is switched on for it (#147; D215)
-- Single-clef opening of 5 notes (#141; D216, pending owner, not decided)
-- Confirm the owner's iPad checks for sound in silent mode (#132)
+- Confirm the owner's iPad checks for sound in silent mode, and read the build line on Save / load (#132; the cause of
+  the silent Safari tab is not confirmed, D239)
 
 ## Phase 2: Sync & teacher page (done on `develop`; checks pending)
 
@@ -41,11 +43,12 @@ Done: sync infrastructure (#105, #113): one D1 database per environment, migrati
 (#124): the sync code on the Save screen, merge, and QR join. Teacher page: roster and class overview (#143),
 then student detail, lesson summary and roster backup (#145). Weekly goals count practice in any mode (D59).
 Restore from before the last sync (#138, D214). Sync size limit 8,000 with a CI gate and `too_large` handling
-(#158, D218, D219). Two tabs no longer overwrite each other's progress (#154, D224, D225).
+(#158, D218, D219). Two tabs no longer overwrite each other's progress (#154, D224, D225). A sync round that was
+already waiting no longer sends progress replaced in its own window (#176, D241). The owner's 2026-12-01 results: sync
+works, two windows ask, switching apps works.
 
 Remaining (human-only):
 
-- Two-device sync check on staging (#142)
 - The `/api/*` WAF rate-limit status: confirm it is live (#112)
 - Teacher check of the song arrangements and hint wording (#100, #127)
 
@@ -54,28 +57,33 @@ Remaining (human-only):
 Done: Step or Skip, including the by-ear lane (#108, #109; D221); Snowman Chords, spelling and building (#110),
 major vs minor (#123), and the quality ladder with chord pairs (#122; D222, D223); Echo (relative pitch, #111);
 Melody Boss core (#116), mode (#120) and playback fix (#133); key signatures with the `name` and `inKey` rungs
-(#118); the songs library (#125) and play-along (#135); the compose sandbox (#126), with eighths and the staff
+(#118), now to seven accidentals and minor keys (#166, D232 to D234); the songs library (#125) and play-along (#135); the compose sandbox (#126), with eighths and the staff
 engraving rules (#128, #148; D211) and nearest-ghost taps with paging (#134, #153; D212, D213); the new home menu
-behind `?menu=new` (#136, PR #140) and Both with a gentle start (#137, PR #139); the by-ear sound-off rule
-(#159, D220).
+as the default (#136, #167, D237; the owner approved it on 2026-12-01) and Both with a gentle start (#137, PR
+#139, D238); the by-ear sound-off rule (#159, D220); Echo's later rungs and two-tap black keys (#168, D235, D236;
+approved, not merged at the time of writing).
 
 Remaining (human-only):
 
-- Owner's iPad trial of the new menu, then decide when it replaces the old one (#146; #103 records the owner's
-  design decisions and is still open for that trial)
 - Teacher check of the song arrangements (#127), including the proposed Frère Jacques eighths (D211)
 
 ## Other open work (not human-only)
 
 - Reloading an old progress code can erase bad sessions, a small guesser gain (#161). Options are in the issue;
   honest restore and device moves must not get worse.
+- The app crashes when the browser blocks storage (#172).
+- Echo: 80 to 85% listeners take very long to finish the original 40 questions (#171).
+- Intermittent iPad WebKit failure in `menu-new.spec` (#173), and tests that pass only on retry (#178).
+- Remove the old menu (`?menu=old`) after v0.1.0. Nothing is filed yet.
+- The owner's Cloudflare step: Browser Cache TTL "Respect Existing Headers" (D242, `infra/README.md`).
 
 ## Not built and not scheduled
 
 These were named in earlier versions of this roadmap. No open issue covers them, and no decision schedules them.
 
-- Echo: black keys and 4ths and 6ths as appended rungs (the code says black keys "come later")
-- Key signatures beyond six accidentals, and minor keys (D197: "no more than six for now")
+- Echo: 7ths (left out on purpose, D235)
+- Key signatures: a three-note `inKey` rung for the seven-accidental and minor keys, and a fix for the minor-key
+  accidental coin guesser (D233, D234; the owner may veto the exception)
 
 ## Ship it
 

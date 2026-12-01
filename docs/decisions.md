@@ -1064,3 +1064,194 @@ the exact label. Fixed dates in 2029 are valid for builds from mid-2024 to mid-2
 least 100 seeds: 25 seeds gave a standard error of 0.04 and a false alarm (#115). Other e2e specs use `Date.now()` only
 relatively; the scan found no day-name or week assertions.
 *Why:* CI machines are loaded unevenly; a fixed clock and enough seeds make the same test mean the same thing every run.
+
+**D228. A sound check page, built separately from the kids' app (lead, #164).** `/sound-check.html` is an owner-only
+page for "no sound on the iPad": noindex, unlinked, not precached, nothing sent anywhere. It runs 10 numbered tests, each
+about 1 s and then "Did you hear it? Yes/No" (an `<audio>` beep, Web Audio direct, `audioSession` set before and after the
+context, the limiter, a decoded sample, the real `Synth` with and without the sampler, after the idle release, and after
+leaving and returning). It has a live readout (Safari tab or home-screen app, `audioSession`, context state, whether the
+clock moves, the page's build commit against the newest deployed commit, the app's offline copy version), a watch mode, and
+a copy-results and compare view for Safari against the home-screen app. It is a second build
+(`vite.sound-check.config.ts`), so the kids' build stays byte-identical (verified file by file). Unit and e2e tests run in
+CI (chromium and iPad WebKit); nothing is audible there.
+*Why:* it lets the owner tell a stuck context from an old cached build without guessing, and without touching what
+children load.
+
+**D229. A fresh single-clef lane opens 5 notes, in every lane mode (owner, #141; built in #165; settles D216).** The owner
+chose "yes" on 2026-12-01, on the lead's recommendation. `openGentleStart` now runs for every one-clef start; it touches
+only a lane where every item is unanswered and only the first notes are open, so no existing player's open items change,
+and nothing new is stored. Informed guesser, one clef, 10 sessions: Name It, Place It, Note Catcher and Key to Staff go from
+0.18 to 0.02 (60 sessions: 0.61 to 0.02); Word Decoder, with five silver Name It notes, 0.13 to 0.02 (review found its gate
+needed the Name It source set around the call). Honest learners: the first silver comes about one session later (fast
+1.02 to 1.88; two exposures 1.02 to 2.00; slow 1.83 to 2.65), and every later milestone is equal or earlier (5 silver for
+two exposures: 4.07 to 2.95). A perfect first session with no silver: 0 in every mode.
+*Why:* D104 and D174 need five answers from the first question.
+*Limit:* with one clef, the first silver arrives about one session later.
+
+**D230. The end-of-session revisit is on for Letter Math too (owner, #147; built in #165; amends D215).** The owner chose
+"yes" on 2026-12-01, on the lead's recommendation; the `revisitNearEnd: false` opt-out in `src/core/letters.ts` is gone.
+Letter Math's honest milestones are identical to the last digit with it on or off (first silver, 5 silver, silver at 10
+and 30 sessions, three learner types), and its guesser is unchanged (0.14 and 0.55). A perfect first session with no
+silver goes from 3.1% to 0%; 90%-right learners from 7.8% to 4.9%. The pacing test's per-seed bound became a rate over 100
+seeds (more than 6 struggling items in at most 15%, none above 10, median at most 4), because the revisit changes later
+picks and about 8% of seeds top 6 either way.
+*Why:* a child who answers everything right should not finish with nothing.
+
+**D231. Letter Math 2nds and 3rds stay as they are (owner, #25 closed as is; settles D210).** On 2026-12-01 the owner
+accepted the lead's recommendation: no change. D62 stands (transfer only within a rung) and the 2026-11-24 idea of transfer
+from the matching next-letter and skip items is dropped. No item is deleted. D210's "conflict not recorded as resolved" is
+resolved by this; D210 is not edited.
+*Why:* #93 found no speed-up that kept the struggle guardrail.
+
+**D232. Key signatures go to seven sharps and seven flats; the 7th flat is F♭ in the space below the bass staff (lead,
+#166, part of #163).** C♯ major and C♭ major are drawn in both clefs and asked as two appended `name` items per clef.
+Treble sharps F5 C5 G5 D5 A4 E5 B4, bass F3 C3 G3 D3 A2 E3 B2; treble flats B4 E5 A4 D5 G4 C5 F4, bass B2 E3 A2 D3 G2 C3
+F2 (no ledger line). Checked by hand against standard practice and a reference table written apart from the code (pinned in
+a test); a few scores put the bass F♭ elsewhere. The bass shape is the treble shape two octaves lower, so one transform
+serves both clefs. This lifts D197's "no more than six for now". The #163 note "the 7th flat is engraved differently per
+clef" was true only of the staff position, not of a different rule.
+*Why:* it finishes the circle of keys with the usual layout.
+
+**D233. Minor keys are a third rung, asked "Which minor key is this?", and open in bundles (lead, #166, part of #163).**
+15 items per clef: A E B F♯ D G C, then C♯ G♯ D♯ F B♭ E♭, then A♯ and A♭ minor (seven accidentals); canonical items 42 to 75,
+appended, so no id, answer or code changes. Same 21-name pad, exact spelling (the same key under another name is wrong,
+gently). After the answer: the signature, "D♭ major and B♭ minor share this signature", and "start on D♭ and go down a minor
+third"; a minor triad sounds (relative pitch only; nothing sounds on ask). Kind feedback for the mix-up in both directions.
+Minors open only when every major up to six accidentals in that clef is silver, as `ItemSet.bundleOf` bundles (seven, six,
+then the last four), so the first minor question has seven different answers; nothing else sets `bundleOf`. No `inKey`
+rung for the new keys: with seven accidentals "add the accidental to everything" is always right, and minor spelling needs a
+natural-or-harmonic decision. Measured (150 seeds, 10 sessions, majors silver first): uniform guess 0.03; answers the
+major they read 0; goes a third above 0; honest learners 9 of 15 minors at 0% slips, 7.5 at 3%, 3.8 at 15%. Worst-case
+progress code 4,400 of 8,000 characters (55%).
+*Why:* it is the same skill, and the bundle keeps D104 and D174 true for the first minor question.
+
+**D234. Exception: the minor-key accidental coin guesser (lead decision, owner informed, may veto; with D233).** A child
+who knows the minor key's letter by the "third below" rule but flips a coin for the accidental earns about 1 to 2 minor
+silver in 10 sessions (builder 2.0; reviewer 1.3 treble, 0.9 both clefs), above the 0.05 bar. This is partial knowledge, not
+guessing, and a single-answer rung cannot tell it from knowing the key. The ceilings are pinned in tests, not passed. A
+child who never writes an accidental earns the seven natural-letter minors honestly (A E B D G C F). The lead recommends
+leaving it. Options, each of which changes what a minor question is: pair two accidental-bearing minors in one question
+(estimate 0.03; the eight make four pairs), a three-note minor-triad spelling rung, or ask the reverse ("B♭ minor: how many
+flats?").
+*Why:* the cost is a change to the question itself, for about one silver in ten sessions.
+
+**D235. Echo's later rungs are three appended stages, each shut until everything before it is silver (lead, #168, closing
+#163's Echo half; approved in review, not yet merged when this was written).** 68 new items (canonical 40 to 107): stage 1, 20 items, leaps of three keys (a 4th) and five
+keys (a 6th), up and down, from C G F D A, in rounds of four (5 answers per rung); stage 2, 8 items, black-key targets (a
+half step up from C D F G A, down from D G A; 5 distinct answers); stage 3, 40 items, the first eight rungs from wider
+references (E and B, G3 and D3, C5; 10 answers per rung; every target stays on C2 to C6). 3rds are already the "skip" rung;
+7ths are left out (hard to hear, not a new kind of question). The reference still sounds first and is named and lit (D3);
+low or high references say "a low G" or "a high G". Because `canUnlock` needs all 40 earlier items silver, the original
+rungs' pacing is exactly unchanged (same seeds, same engine path). Guessers (informed over all offsets, reference-aware,
+direction-only, uniform over every key; 30 seeds at 10 sessions, 12 at 60, and the reviewer's own seeds) earn 0.00 silver on
+the new rungs at every stage, and a guesser who has not earned the original forty never sees a later item. Worst-case
+progress code 4,634 of 8,000 characters (58%); with D233 about 4,880 (61%).
+*Why:* it keeps the original rungs' pace and lets no guesser reach a new item.
+*Limits:* honest listeners finish late. With realistic confusions a 90% listener reaches stage 1 after about 46 sessions
+and stage 3 after about 120; an 80 to 85% listener often does not finish the original forty in 80 sessions (a pre-existing
+gate; #171 tracks it; a 32-of-40 gate was suggested). The lowest tones (D2 at 73 Hz, G2, C3) are faint on an iPad
+speaker and appear only in stage 3; the reviewer asks that they be heard on a real iPad before stage 3 ships (no issue yet).
+
+**D236. Echo: a black key answers on its second tap, and the first tap is silent (lead, #168).** While no black target is
+open, a black tap is the unscored "that's a white key" tip. Once one is open, every black key is a real answer on every
+question, so no question reveals whether its answer is black (D174). A white-key mis-tap near the black keys cost 75% of
+taps in the first version, so a black key now needs two taps: the first only picks the key (a ring and "Tap the black key
+again to answer"), is silent, and scores nothing; the second scores. A second tap within 400 ms of the first is ignored (a
+stutter), measured by the input events' own timestamps, not by the page clock; the pick expires after 5 s, and any other
+key, "?", a white key, or the next question clears it. A wrong black answer is told in half steps. With sound off nothing is
+answered, black taps included (D220). Review found a silent first tap is needed: when it sounded, a child could try each
+black key near the reference and match by ear, which makes black questions easier than white ones.
+*Why:* the first tap's sound would turn "hear the half step" into "find the matching key".
+*Limits:* independent re-tap mis-taps remain. A white key aimed at the middle of its height lands on a black key 43% to 63%
+of the time (it only picks), and a second, independent tap within the 5 s then scores that black key 9.8% (8 px finger
+error) to 19% (14 px) of the time (reviewer, on the version before the 400 ms guard and the narrower hit while picked, which
+close the quick-double-tap case of 35% to 56%). Answer time runs to the second tap; with 500 or 900 ms added to black
+answers only, honest listeners' first silver did not move (6.7 and 6.1 sessions).
+
+**D237. The new menu is the default (owner, #146 with #103; built in #167).** The owner tried it on an iPad and decided on
+2026-12-01: "looks good; promote it to the default". A device with nothing stored, or a stored `new`, gets the new menu; a
+stored `old` stays old; unreadable storage gets the new menu; nothing is written for the default. `?menu=old` brings the old
+menu back and is remembered per device (`nrp:v1:menu`); `?menu=new` returns. The old menu can be removed after v0.1.0
+(nothing is filed for it). The bottom strip is headed "Coming up" until the player has a note at silver or better in any
+game, then "Almost yours". A game start sets `data-taps-held` on `<html>` for the 300 ms tap guard (D194), so tests wait for
+it. Specs start games through `e2e/support/menu.ts`; the old chooser's checks moved to `e2e/menu-old.spec.ts`, no assertion
+dropped. This replaces D194's "behind `?menu=new`". Owner results the same day: sync works, two windows ask, switching apps
+works, Compose works.
+*Why:* owner decision; two menus cost a second code path in `app.ts`, a spec and CSS.
+
+**D238. The clef switch is Both unless the child really chose; saves write defaults, so a default never counts (lead,
+owner informed; #167; refines D193).** `Settings.clefs` is not a choice: `loadSettings` fills it with a default (Both for a
+new player, Treble once something was answered) and every later save of anything writes it back. Only `setLanes`, called by
+the old menu's clef buttons, is a real choice. Rule (`inferMenuClef`, `src/core/menuClef.ts`): a `lanes` entry means the
+union of its lanes plus every clef answered in; no lanes and `clefs` exactly Bass (never a default) means Bass plus any clef
+answered in; anything else is Both. The gentle start plays the clef already practised first (bass-only progress plays
+bass) and the other joins once it is solid. A tap on the new switch is stored (`nrp:v1:menu-clef`) and wins. Review found the
+first rule flipped a new child from Both to Treble after a few answers, so bass never joined; the same happened on develop
+behind `?menu=new`. Fixed, with a regression spec (answer, reload three times with settings saves, still Both).
+*Why:* it never drops a clef a child uses, and a written default cannot narrow the switch.
+*Consequence for teachers:* a player who only played treble and never picked a clef now sees Both and may be offered a Bass
+placement check at the first game; one tap on Treble keeps treble only.
+
+**D239. Audio self-repair: rebuild a stuck context at a tap, tuned to prefer doing nothing (lead, #169; cause NOT
+confirmed; not tried on a real iPad).** On a `pointerup`, `touchend` or `click` (never a press-down), with sound wanted, the
+page visible, repair on (off under `navigator.webdriver`), at least 400 ms since the last rebuild, and at most 3 in a row
+before one per 30 s, the `Synth` replaces its context when it is closed; suspended past a start wait of 5 s counted from
+the resume ask (doubling to 10, 20, 30 s per rebuild in a row); interrupted for 30 s; or running with a clock unmoved for
+1 s while something was scheduled to sound the whole time (it needs two taps). A song or Melody Boss playback ends calmly,
+not restarted; the wall-clock backstop ends a sequence only when the audio clock has not moved for 5 s (review fixes: a
+1.8 s resume no longer rebuilds, and a 12 s song started 7 s late, or paused 10 s, plays whole). `audioSession` is set to
+`playback` before the context exists, and the idle release never fires while something sounds. Save / load shows a muted
+`Build <commit>` line and the offline copy version. The cause of the owner's silent Safari tab is not confirmed; it may be an
+old cached build, which the build line and D228 would show. Only a real iPad can tell: whether an idle running Safari clock
+stands still (it would churn contexts, not lose sound), whether iOS reports `interrupted` or a frozen clock as modelled,
+real first-resume times, sampler buffers at another sample rate, and whether the `audioSession` order matters (#132).
+*Why:* a needless rebuild costs sound on a slow or interrupted device; a missed one costs "no sound" until a reload.
+
+**D240. CI: the iPad WebKit job runs in five shards with a time limit on the test step only; reports are kept (lead, #170,
+#179; amends D226).** Package downloads (WebKit's system libraries took 15.5 min on one run) shared one 20-minute limit
+with the tests, and two shards were cancelled while still installing; the first of three shards took 14 to 19 min even when
+it passed. Now: five shards, 20 minutes on the test step, 50 minutes for the job; `ci-ok` still needs every shard. The
+Playwright report is uploaded unless the job was cancelled (kept 7 days), so a test that failed once and passed on retry
+leaves a trace. Tests that pass only on retry are tracked in #178 and are not called flakes until a cause is found: the
+two-window "on the wire" test failed intermittently at 2 workers locally but two reviewers could not reproduce it on
+develop, and #173 (the `menu-new` WebKit error, "execution context was destroyed") has an unverified cause. Shard times
+before #167 were 15, 5.7 and 9.8 min for three shards and unbalanced (one was 4x another).
+*Why:* cancelled jobs hid real results, and unlabelled retries hide real races (D226 found one in the app).
+
+**D241. A sync round is bound to the generation and the code it read (lead, #176, closing #175).** A round notes the
+profile generation (`nrp:v1:gen`) when it reads the progress, and the sync code it started with. It is current only while
+both are unchanged and no other window replaced the progress; this is checked before the first write, before applying a
+merge, before each PUT (also after a 409 retry) and after a PUT succeeds. A round that finds a change sends and applies
+nothing and ends `deferred`; a fresh round follows after the debounce (one extra GET, no loop). Cause: the window that
+replaces progress sets its own generation, so it never saw itself as stale, and a round already waiting at its GET sent the
+older progress 40 to 100 ms after it returned (the e2e failed 5, 5 and 3 of 24 runs on develop). Tests: 21 unit cases (14
+fail without the fix) and two e2e cases with both launch rounds held on purpose (48 of 48 pass; 24 of 24 fail with the check
+removed).
+*Why:* a deliberate replace (load, restore, reset) must not be undone by a round that was already waiting.
+*Limits (lead decision, owner informed, may veto):* a PUT already on the wire cannot be recalled; it reaches the service and
+the next round merges it back. A lower progress code loaded with sync on comes back up at the next sync, because sync never
+lowers a level (max-merge); the Load screen does not yet say so (the reviewer suggested one sentence, shown only when sync
+is on). A tab from an older build, with no generation, is not detectable. Restore turns sync off, and turning it on again
+merges the online progress back in.
+
+**D242. A missing file is a real 404; built files live in `app-assets/` and are never `immutable`; the worker validates; a
+deploy waits until it is served whole (lead, #177, closing #174).** Staging answered a missing `/assets/*.js` with 200
+text/html under `max-age=31536000, immutable` (the SPA fallback plus our rule), and Cloudflare kept it (MISS then HIT); the
+worker's precache checked only the status. Now: `public/404.html` stops the fallback (the app has no path routes); built
+files moved from `assets/` to `app-assets/`, so no old name an edge may have cached wrongly is reused; `/app-assets/*` and
+`/audio/*` are `no-cache`, `/sw.js` is `no-store`; the worker refuses a non-200, a content type that does not match the
+extension, or a short body, so a bad install fails and the old version keeps working, and it fetches with `?v=<version>` and
+`cache:'reload'`; `index.html` has a small inline recovery script (after 3 s it re-fetches the failed files and reloads once
+with `?_r=`, guarded by the URL, then shows a "Try again" message; it touches no saved data); `scripts/wait-for-deploy.mjs`
+waits up to 5 min until `/`, `sw.js`, the manifest, every precached file and every asset the page names are byte-identical
+and of the right type, using throwaway queries. Live evidence (#174's comments): on the first deploy with it, two new files
+were served as HTML at 0.7 s and 6.0 s and the deploy was ready at 11.3 s, so the start of a deploy does serve HTML for new
+files; missing paths gave 404 `no-store` (BYPASS, twice); `sw.js` was `no-store`, so the four-hour update delay is gone on
+staging; the offline copy installed and worked offline. A second deploy had old and new mixed for 32.5 s and missing files
+were 404, not HTML. That this caused the two blank-page deploys is likely, not proven (no trace was kept).
+*Why:* a wrong answer cached for a year cannot be undone, and blank pages must fail loudly instead of being stored.
+*Limits:* existing files still get `max-age=14400` from the zone (harmless, names change with content) until the owner sets
+Browser Cache TTL to "Respect Existing Headers" (`infra/README.md`); a poisoned edge copy under a plain URL is not healed by
+the recovery script, only avoided by the rename and the worker's `?v=` fetch; `/audio/piano/nope.mp3`, a made-up name asked
+during testing, still answers from the old cache; without the worker, a repeat visit costs a revalidation round trip
+(0.26 s against 0.30 to 0.35 s for a full file).
