@@ -132,7 +132,7 @@ test('after a wrong spelling the pad and the whole answer fit without scrolling'
 
 const NATURAL_ORDER = ['C', 'G', 'F', 'A', 'D', 'E', 'B'];
 const QUALITY_IDS = ['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]);
-const PAIR_IDS = ['Bb:major+A:minor', 'Eb:major+D:minor', 'F#:minor+G:major', 'C:dim+F:major', 'Ab:major+E:minor', 'D:aug+C:minor', 'Bb:minor+D:major', 'G:dim+A:major', 'Eb:minor+F:aug', 'C#:minor+B:dim', 'Db:major+G:aug', 'F#:major+E:dim'].map((k) => `snow:pair:${k}`);
+const PAIR_IDS = ['Bb:major+A:minor', 'Eb:major+D:minor', 'Bb:minor+D:major', 'Eb:minor+F:major', 'Eb:major+C:minor', 'F#:minor+G:major', 'Ab:major+E:minor', 'Db:major+B:minor', 'C:dim+F:major', 'G:aug+A:minor', 'D:aug+C:minor', 'B:dim+E:major'].map((k) => `snow:pair:${k}`);
 const HEAR_IDS = ['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`);
 
 async function seedMajorMinor(page: Page, open: string, solid = true) {
@@ -142,7 +142,7 @@ async function seedMajorMinor(page: Page, open: string, solid = true) {
     ...HEAR_IDS,
     ...PAIR_IDS,
   ];
-  const silvers = solid ? [...NATURAL_ORDER.map((l) => `snow:spell:${l}`), ...(open.startsWith('snow:pair') ? QUALITY_IDS.slice(0, 6) : [])] : [];
+  const silvers = solid ? [...NATURAL_ORDER.map((l) => `snow:spell:${l}`), ...(open.startsWith('snow:pair') ? QUALITY_IDS.slice(0, 10) : [])] : [];
   await page.addInitScript(
     ([ids, silverIds, one]) => {
       if (localStorage.getItem('nrp:v1:state:snow')) return;

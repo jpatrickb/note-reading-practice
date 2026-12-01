@@ -90,7 +90,7 @@ const SNOWMAN_GOLDEN = [
   ...['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]),
   ...['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`),
   // #122: twelve chord pairs
-  ...['Bb:major+A:minor', 'Eb:major+D:minor', 'F#:minor+G:major', 'C:dim+F:major', 'Ab:major+E:minor', 'D:aug+C:minor', 'Bb:minor+D:major', 'G:dim+A:major', 'Eb:minor+F:aug', 'C#:minor+B:dim', 'Db:major+G:aug', 'F#:major+E:dim'].map((k) => `snow:pair:${k}`),
+  ...['Bb:major+A:minor', 'Eb:major+D:minor', 'Bb:minor+D:major', 'Eb:minor+F:major', 'Eb:major+C:minor', 'F#:minor+G:major', 'Ab:major+E:minor', 'Db:major+B:minor', 'C:dim+F:major', 'G:aug+A:minor', 'D:aug+C:minor', 'B:dim+E:major'].map((k) => `snow:pair:${k}`),
 ];
 
 /** Key to Staff: index 0..23 (same 12 notes per clef as Place It; append new ones at the end). */

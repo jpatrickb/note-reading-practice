@@ -121,26 +121,22 @@ describe('the #122 chord pairs: two chords at once, sharp and flat roots, dimini
       'A:minor': 'CE',
       'Eb:major': 'GBb',
       'D:minor': 'FA',
-      'F#:minor': 'AC#',
-      'G:major': 'BD',
-      'C:dim': 'EbGb',
-      'F:major': 'AC',
-      'Ab:major': 'CEb',
-      'E:minor': 'GB',
-      'D:aug': 'F#A#',
-      'C:minor': 'EbG',
       'Bb:minor': 'DbF',
       'D:major': 'F#A',
-      'G:dim': 'BbDb',
-      'A:major': 'C#E',
       'Eb:minor': 'GbBb',
-      'F:aug': 'AC#',
-      'C#:minor': 'EG#',
-      'B:dim': 'DF',
+      'F:major': 'AC',
+      'C:minor': 'EbG',
+      'F#:minor': 'AC#',
+      'G:major': 'BD',
+      'Ab:major': 'CEb',
+      'E:minor': 'GB',
       'Db:major': 'FAb',
+      'B:minor': 'DF#',
+      'C:dim': 'EbGb',
       'G:aug': 'BD#',
-      'F#:major': 'A#C#',
-      'E:dim': 'GBb',
+      'D:aug': 'F#A#',
+      'B:dim': 'DF',
+      'E:major': 'G#B',
     };
     expect(pairs).toHaveLength(12);
     const seen = new Set<string>();
@@ -151,7 +147,7 @@ describe('the #122 chord pairs: two chords at once, sharp and flat roots, dimini
         seen.add(key);
       }
     }
-    expect(seen.size).toBe(24);
+    expect(seen.size).toBe(Object.keys(want).length);
   });
 
   it('a pair answer is the two chords run together, four names, and splits back', () => {
@@ -180,8 +176,19 @@ describe('the #122 chord pairs: two chords at once, sharp and flat roots, dimini
     // Across the lane every quality and every kind of root shows up.
     const all = pairs.flatMap((i) => i.chords!);
     for (const q of ['major', 'minor', 'dim', 'aug']) expect(all.some((k) => k.quality === q), q).toBe(true);
-    expect(all.filter((k) => k.acc === '#').length).toBeGreaterThanOrEqual(3);
-    expect(all.filter((k) => k.acc === 'b').length).toBeGreaterThanOrEqual(4);
+    expect(all.filter((k) => k.acc === '#').length).toBeGreaterThanOrEqual(1);
+    expect(all.filter((k) => k.acc === 'b').length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('they come in gently: the first five are major and minor with the familiar flat roots, diminished and augmented come last', () => {
+    for (const item of pairs.slice(0, 5)) {
+      expect(item.chords!.every((k) => k.quality === 'major' || k.quality === 'minor'), item.id).toBe(true);
+      expect(item.chords!.some((k) => k.acc === 'b' && (k.root === 'B' || k.root === 'E')), item.id).toBe(true);
+      expect(item.chords!.every((k) => k.acc !== '#'), item.id).toBe(true);
+    }
+    const fancy = pairs.map((i) => i.chords!.some((k) => k.quality === 'dim' || k.quality === 'aug'));
+    expect(fancy.indexOf(true)).toBeGreaterThanOrEqual(8);
+    expect(fancy.slice(fancy.indexOf(true)).every(Boolean)).toBe(true);
   });
 
   it('the chords sound right: semitones above the root are 4/7, 3/7, 3/6, 4/8, from every root', () => {
@@ -205,7 +212,7 @@ describe('the #122 chord pairs: two chords at once, sharp and flat roots, dimini
     expect(new Set(pairs.slice(0, 5).map((i) => SNOWMAN.answerOf(i))).size).toBe(5);
   });
 
-  it('the pairs open only once the natural single chords are well along: spelling solid and six of the fourteen silver; never in placement', () => {
+  it('the pairs open only once the natural single chords are well along: spelling solid and ten of the fourteen silver; never in placement', () => {
     const fresh = snowEngine.newStudent();
     expect(pairsReady(fresh)).toBe(false);
     expect(pairsReady(solidState())).toBe(false); // spelling alone is not enough
@@ -232,7 +239,7 @@ describe('items: order, answers, balance', () => {
     expect(CANONICAL_ORDER[40]).toBe(`snow:hear:${HEAR_PATTERNS.at(-1)}`);
     // #122: the new chords follow the hear items, so every id and position of an older progress code stays put.
     expect(CANONICAL_ORDER[41]).toBe('snow:pair:Bb:major+A:minor');
-    expect(CANONICAL_ORDER.at(-1)).toBe('snow:pair:F#:major+E:dim');
+    expect(CANONICAL_ORDER.at(-1)).toBe('snow:pair:B:dim+E:major');
     expect(SNOWMAN.items.map((i) => i.id).sort()).toEqual([...CANONICAL_ORDER].sort());
   });
 

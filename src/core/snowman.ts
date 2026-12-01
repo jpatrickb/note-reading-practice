@@ -18,7 +18,7 @@
 //     together ("DFCE"), all or nothing. One chord is a single coin toss per note for a guesser who knows the sign rules, so the
 //     fourteen single chords above are the introduction (their guess limit is documented in tests/snowman-quality.test.ts) and
 //     the pairs are the guess-proof part of the ladder: sharp and flat roots, diminished and augmented chords, mixed so no one
-//     shortcut solves both chords. They open once six of the fourteen single chords are silver.
+//     shortcut solves both chords. They open once ten of the fourteen single chords are silver.
 //   `hear` ("Which of these chords are major?"): three chords play, each from a NAMED root (relative pitch,
 //     D3: the root is given, never asked); the kid marks each major or minor. Answer key: the pattern,
 //     e.g. "MmmM". An item is a PATTERN; the roots are drawn fresh every question, so the answer cannot be
@@ -68,20 +68,23 @@ export const qualityId = (k: QualityKey): string => `snow:quality:${qualityKeyNa
 
 /** The 14 natural-root major and minor items (#46): their ids and canonical positions never change. */
 const NATURAL_QUALITY: readonly QualityKey[] = (['C', 'G', 'D', 'F', 'A', 'E', 'B'] as const).flatMap((root) => (['major', 'minor'] as const).map((quality) => qk(root, quality)));
-/** Chord PAIRS (#122), appended after the hear items: the later ladder asks two chords at once. */
+/**
+ * Chord PAIRS (#122), appended after the hear items: the later ladder asks two chords at once. Teaching order: the first five are
+ * major and minor with the familiar flat roots (B-flat, E-flat), then harder roots, then diminished and augmented last.
+ */
 const PAIR_SPECS: readonly (readonly [string, string])[] = [
   ['Bb:major', 'A:minor'],
   ['Eb:major', 'D:minor'],
-  ['F#:minor', 'G:major'],
-  ['C:dim', 'F:major'],
-  ['Ab:major', 'E:minor'],
-  ['D:aug', 'C:minor'],
   ['Bb:minor', 'D:major'],
-  ['G:dim', 'A:major'],
-  ['Eb:minor', 'F:aug'],
-  ['C#:minor', 'B:dim'],
-  ['Db:major', 'G:aug'],
-  ['F#:major', 'E:dim'],
+  ['Eb:minor', 'F:major'],
+  ['Eb:major', 'C:minor'],
+  ['F#:minor', 'G:major'],
+  ['Ab:major', 'E:minor'],
+  ['Db:major', 'B:minor'],
+  ['C:dim', 'F:major'],
+  ['G:aug', 'A:minor'],
+  ['D:aug', 'C:minor'],
+  ['B:dim', 'E:major'],
 ];
 const parseSpec = (spec: string): QualityKey => qk(spec.split(':')[0]!, spec.split(':')[1] as Quality);
 /** The pair items' chords, in teaching order (which is also the canonical order: they are only appended). */
@@ -89,8 +92,8 @@ export const PAIRS: readonly (readonly [QualityKey, QualityKey])[] = PAIR_SPECS.
 export const pairId = (chords: readonly QualityKey[]): string => `snow:pair:${chords.map((k) => `${qualityKeyName(k)}:${k.quality}`).join('+')}`;
 /** The chords of a pair item: A-flat major and E minor. */
 export const PAIR_CHORDS = 2;
-/** The reading ladder's single chords the kid has silver on before the pairs open. */
-export const PAIR_GATE_SILVER = 6;
+/** The single chords (of the 14) the kid has silver on before the pairs open: most of the introduction. */
+export const PAIR_GATE_SILVER = 10;
 
 /** The quality lane: the fourteen natural-root chords (#46), the introduction. Canonical = teaching order. */
 export const QUALITY_CANONICAL: readonly QualityKey[] = NATURAL_QUALITY;
@@ -230,7 +233,7 @@ export function spellingSolid(state: StudentState): boolean {
   return SNOWMAN.groups.spell!.every((i) => (state.items[i.id]?.best ?? 0) >= 1);
 }
 
-/** The pairs open once the natural single chords are well along: six of the fourteen silver (and the spelling gate). */
+/** The pairs open once the natural single chords are well along: ten of the fourteen silver (and the spelling gate). */
 export function pairsReady(state: StudentState): boolean {
   return spellingSolid(state) && SNOWMAN.groups.quality!.filter((i) => (state.items[i.id]?.best ?? 0) >= 1).length >= PAIR_GATE_SILVER;
 }
