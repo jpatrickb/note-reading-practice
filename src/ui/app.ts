@@ -135,6 +135,7 @@ export class App {
       // Not under a game, and not if sync was turned off (in this tab or another) while the round was on the wire.
       canApply: () => this.canSync() && this.sync.code !== null,
       isCurrent: () => !this.ps.isStale(),
+      generation: () => this.ps.generation,
       backup: (p) => backupProfile(localStorage, p, this.now()),
     };
     this.sync = new SyncManager({
