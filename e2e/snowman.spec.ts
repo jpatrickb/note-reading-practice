@@ -132,6 +132,7 @@ test('after a wrong spelling the pad and the whole answer fit without scrolling'
 
 const NATURAL_ORDER = ['C', 'G', 'F', 'A', 'D', 'E', 'B'];
 const QUALITY_IDS = ['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]);
+const PAIR_IDS = ['Bb:major+A:minor', 'Eb:major+D:minor', 'Bb:minor+D:major', 'Eb:minor+F:major', 'Eb:major+C:minor', 'F#:minor+G:major', 'Ab:major+E:minor', 'Db:major+B:minor', 'C:dim+F:major', 'G:aug+A:minor', 'D:aug+C:minor', 'B:dim+E:major'].map((k) => `snow:pair:${k}`);
 const HEAR_IDS = ['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`);
 
 async function seedMajorMinor(page: Page, open: string, solid = true) {
@@ -139,8 +140,9 @@ async function seedMajorMinor(page: Page, open: string, solid = true) {
     ...['spell', 'treble', 'bass'].flatMap((lane) => NATURAL_ORDER.map((l) => `snow:${lane}:${l}`)),
     ...QUALITY_IDS,
     ...HEAR_IDS,
+    ...PAIR_IDS,
   ];
-  const silvers = solid ? NATURAL_ORDER.map((l) => `snow:spell:${l}`) : [];
+  const silvers = solid ? [...NATURAL_ORDER.map((l) => `snow:spell:${l}`), ...(open.startsWith('snow:pair') ? QUALITY_IDS.slice(0, 10) : [])] : [];
   await page.addInitScript(
     ([ids, silverIds, one]) => {
       if (localStorage.getItem('nrp:v1:state:snow')) return;
@@ -218,4 +220,53 @@ test('before the spelling snowmen are silver, the major/minor lanes are not offe
   await start(page);
   const q = await question(page);
   expect(q.lane).toBe('spell');
+});
+
+// #122: chord pairs. Screenshots go to $SHOTS when it is set.
+const SHAPES = [
+  { w: 1180, h: 820 },
+  { w: 1280, h: 720 },
+  { w: 820, h: 1180 },
+  { w: 390, h: 844 },
+] as const;
+const PAIR = 'snow:pair:Bb:major+A:minor';
+for (const { w, h } of SHAPES) {
+  test(`Make B\u266D major and A minor: four notes, both chords on screen, no scroll at ${w}x${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await seedMajorMinor(page, PAIR);
+    await start(page);
+    await expect(page.getByTestId('snow-question')).toContainText('B\u266D major and A minor');
+    await expect(page.locator('.snow-pairchord')).toHaveCount(2);
+    await expect(page.locator('.snow-pair .snow-slot')).toHaveCount(4);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    for (const b of await page.locator('.snow-pair .snow-slot').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await note(page, 'D');
+    await note(page, 'F');
+    await note(page, 'C');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-${w}x${h}-three.png` });
+    await note(page, 'E');
+    await expect(page.locator('.praise')).toBeVisible();
+    await expect(page.locator('.snow-reveal svg')).toBeVisible();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-${w}x${h}-right.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+  });
+}
+
+test('chord pair: fix a note in the first chord after entering the second; a wrong pair names the right chord; Got it stays in view at 390x844', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedMajorMinor(page, PAIR);
+  await start(page);
+  await note(page, 'Db'); // wrong third
+  await note(page, 'F');
+  await note(page, 'C');
+  await page.locator('.snow-pair .snow-slot').first().click(); // clear just that note
+  await expect(page.locator('.snow-pair .snow-slot').nth(1)).toHaveText('F');
+  await note(page, 'D');
+  await note(page, 'Eb'); // wrong: A minor is A-C-E
+  await expect(page.getByTestId('continue')).toBeVisible();
+  await expect(page.locator('.hint')).toContainText('B\u266D major was right');
+  await expect(page.locator('.hint')).toContainText('A minor is A-C-E');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-390x844-wrong.png` });
+  const box = (await page.getByTestId('continue').boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(844);
 });
