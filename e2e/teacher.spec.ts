@@ -81,7 +81,7 @@ test('empty state explains the three steps, then two students show in the overvi
   await expect(page.getByTestId('empty')).toHaveCount(0);
 
   const ava = rows(page).filter({ hasText: 'Ava' });
-  await expect(ava).toContainText('Today');
+  await expect(ava).toContainText(/Today|Yesterday/); // the last answer was 6 hours ago: after midnight that is yesterday
   await expect(ava).toContainText(/[0-3] of 4 days/);
   await expect(ava.getByLabel('3 silver')).toBeVisible();
   await expect(ava.getByLabel('1 gold')).toBeVisible();

@@ -163,7 +163,7 @@ test('export the roster, import it in a fresh context (merged by code, after a c
   await page2.getByTestId('import-file').setInputFiles(file);
   await page2.getByTestId('import-yes').click();
   await expect(rows(page2)).toHaveCount(2);
-  await expect(rows(page2).filter({ hasText: 'Ava' })).toContainText('Today');
+  await expect(rows(page2).filter({ hasText: 'Ava' })).toContainText(/Today|Yesterday/); // the last answer was 6 hours ago: after midnight that is yesterday
   await expect(rows(page2).filter({ hasText: 'Ben (renamed here)' })).toHaveCount(1); // a name already on the list is kept
   await expect(page2.getByTestId('student-name-text').filter({ hasText: /^Ben$/ })).toHaveCount(0);
 
