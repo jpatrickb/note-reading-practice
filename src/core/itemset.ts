@@ -48,6 +48,12 @@ export interface ItemSet<I extends PracticeItem = PracticeItem, A extends string
   readonly pacing?: Partial<Pacing>;
   groupOf(item: I): string;
   /**
+   * Items of one lane that share a bundle id (adjacent in the lane) open TOGETHER, when the first of them opens. Use it
+   * when a rung is a question over several answers (Key Signatures' minor keys): opened one at a time, the first would
+   * have a single possible answer. Default: no bundles.
+   */
+  bundleOf?(item: I): string | undefined;
+  /**
    * An outside condition on opening an item (its turn in the lane has come, but is the kid ready?):
    * Word Decoder opens a word only once every letter is a silver Name It note. Return false to hold
    * it (and so the rest of the lane) closed. Default: no condition. Must be cheap and pure; it may read the
@@ -95,6 +101,7 @@ export interface ItemSetSpec<I extends PracticeItem, A extends string = Letter> 
   skillOf?(item: I): string;
   pacing?: Partial<Pacing>;
   groupOf(item: I): string;
+  bundleOf?(item: I): string | undefined;
   canUnlock?(item: I, state: StudentState): boolean;
   rtUnits?(item: I): number;
   answerOf(item: I): A;
@@ -129,6 +136,7 @@ export function defineItemSet<I extends PracticeItem, A extends string = Letter>
     skillOf: spec.skillOf,
     pacing: spec.pacing,
     groupOf: spec.groupOf,
+    bundleOf: spec.bundleOf,
     canUnlock: spec.canUnlock,
     rtUnits: spec.rtUnits,
     answerOf: spec.answerOf,
