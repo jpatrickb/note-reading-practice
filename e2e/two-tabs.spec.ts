@@ -228,6 +228,9 @@ test.describe('two tabs, one browser', () => {
     await b.getByTestId('restore-start').click();
     await b.getByTestId('restore-confirm').click();
     await expect(b.getByTestId('restore-done')).toBeVisible();
+    // The window that restored is current at once: no "updated from another window" for its own restore.
+    await b.waitForTimeout(300);
+    await expect(b.getByText(/updated from another window/i)).toHaveCount(0);
     expect(medals(await read(b, LM))).toBe(medals(low));
     expect(medals(await read(b, NAME))).toBe(0); // the backup holds no Name It: exactly the backup is back
 
