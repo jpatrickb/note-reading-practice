@@ -1,8 +1,7 @@
 # Roadmap
 
-Status as of 2026-12-01, from `develop` at c117621 (after PR #179). "Done" means merged to `develop`; it does not
-mean released. Every item with an issue or a decision to build it is built on `develop`, except the Echo later rungs
-(#168), which are approved and not merged at the time of writing. What remains is the list of human-only issues below
+Status as of 2026-12-01, from `develop` at df4725c (after PR #168). "Done" means merged to `develop`; it does not
+mean released. Every item with an issue or a decision to build it is built on `develop`. What remains is the list of human-only issues below
 (owner, teacher or device checks, and the first release), plus small open issues that are not human-only (#161, #171,
 #172, #173, #178). Items with no open issue are listed under "Not built and not scheduled".
 
@@ -60,8 +59,7 @@ Melody Boss core (#116), mode (#120) and playback fix (#133); key signatures wit
 (#118), now to seven accidentals and minor keys (#166, D232 to D234); the songs library (#125) and play-along (#135); the compose sandbox (#126), with eighths and the staff
 engraving rules (#128, #148; D211) and nearest-ghost taps with paging (#134, #153; D212, D213); the new home menu
 as the default (#136, #167, D237; the owner approved it on 2026-12-01) and Both with a gentle start (#137, PR
-#139, D238); the by-ear sound-off rule (#159, D220); Echo's later rungs and two-tap black keys (#168, D235, D236;
-approved, not merged at the time of writing).
+#139, D238); the by-ear sound-off rule (#159, D220); Echo's later rungs and two-tap black keys (#168, D235, D236).
 
 Remaining (human-only):
 

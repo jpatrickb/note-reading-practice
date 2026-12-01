@@ -1136,7 +1136,7 @@ flats?").
 *Why:* the cost is a change to the question itself, for about one silver in ten sessions.
 
 **D235. Echo's later rungs are three appended stages, each shut until everything before it is silver (lead, #168, closing
-#163's Echo half; approved in review, not yet merged when this was written).** 68 new items (canonical 40 to 107): stage 1, 20 items, leaps of three keys (a 4th) and five
+#163's Echo half; merged).** 68 new items (canonical 40 to 107): stage 1, 20 items, leaps of three keys (a 4th) and five
 keys (a 6th), up and down, from C G F D A, in rounds of four (5 answers per rung); stage 2, 8 items, black-key targets (a
 half step up from C D F G A, down from D G A; 5 distinct answers); stage 3, 40 items, the first eight rungs from wider
 references (E and B, G3 and D3, C5; 10 answers per rung; every target stays on C2 to C6). 3rds are already the "skip" rung;

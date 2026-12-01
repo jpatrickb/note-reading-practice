@@ -26,7 +26,8 @@ note in turn. It unlocks once a clef has a few silver notes in Name It. The word
 `src/core/words.ts` for teacher review.
 
 **Echo** is relative-pitch ear training: the app plays a named reference note (glowing on the piano), then a
-second note, and the kid taps the second key. A ladder of steps, skips, leaps and octaves (`src/core/echo.ts`).
+second note, and the kid taps the second key. A ladder of steps, skips, leaps and octaves, then leaps of 4ths and 6ths, black-key half steps (a black key answers on its
+second tap) and wider references, shut until the original forty are silver (`src/core/echo.ts`).
 It always gives a reference first and never asks for a note from sound alone.
 
 **Note Catcher** shows a note on the staff and the kid taps its exact key on an on-screen piano
