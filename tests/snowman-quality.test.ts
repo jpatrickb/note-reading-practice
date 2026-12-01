@@ -10,13 +10,14 @@ import {
   HEAR_LENGTH,
   HEAR_PATTERNS,
   HEAR_ROOTS,
-  QUALITY_ORDER,
+  QUALITY_CANONICAL,
   SNOWMAN,
   SNOWMAN_MODE,
   answerMidis,
   chordMidis,
   chordNotes,
   hearRoots,
+  rootNameOf,
   patternQualities,
   prettyName,
   qualityAnswer,
@@ -80,9 +81,9 @@ describe('spelling major and minor triads', () => {
   });
 
   it('every spelling sits on the letters skip-a-letter gives, so one letter cannot be spelled two ways', () => {
-    for (const q of QUALITY_ORDER) {
-      const [a, b] = upperNames(q.root, q.quality);
-      expect(a[0]! + b[0]!, `${q.root} ${q.quality}`).toBe(
+    for (const q of QUALITY_CANONICAL) {
+      const [a, b] = upperNames(rootNameOf(q), q.quality);
+      expect(a[0]! + b[0]!, `${rootNameOf(q)} ${q.quality}`).toBe(
         LETTERS[(LETTERS.indexOf(q.root) + 2) % 7]! + LETTERS[(LETTERS.indexOf(q.root) + 4) % 7]!,
       );
     }
@@ -105,24 +106,99 @@ describe('spelling major and minor triads', () => {
   });
 });
 
+describe('the #122 chords: sharp and flat roots, diminished and augmented', () => {
+  it('spells every new item exactly, with at most one accidental per note (no double sharps or flats)', () => {
+    const want: Record<string, string> = {
+      'Bb major': 'DF',
+      'Bb minor': 'DbF',
+      'Eb major': 'GBb',
+      'Eb minor': 'GbBb',
+      'F# major': 'A#C#',
+      'F# minor': 'AC#',
+      'Ab major': 'CEb',
+      'Db major': 'FAb',
+      'C# minor': 'EG#',
+      'G# minor': 'BD#',
+      'C dim': 'EbGb',
+      'D dim': 'FAb',
+      'E dim': 'GBb',
+      'G dim': 'BbDb',
+      'A dim': 'CEb',
+      'B dim': 'DF',
+      'C aug': 'EG#',
+      'D aug': 'F#A#',
+      'F aug': 'AC#',
+      'G aug': 'BD#',
+    };
+    for (const [key, answer] of Object.entries(want)) {
+      const item = SNOWMAN.groups.quality!.find((i) => snowLabel(i.id).replace(/♯/g, '#').replace(/♭/g, 'b') === key.replace('dim', 'diminished').replace('aug', 'augmented'));
+      expect(item, key).toBeTruthy();
+      expect(SNOWMAN.answerOf(item!), key).toBe(answer);
+    }
+    expect(Object.keys(want)).toHaveLength(20);
+  });
+
+  it('only seven pairs share an answer (same two notes above different roots, as B diminished and B-flat major), always far apart in the lane', () => {
+    const seen = new Map<string, number>();
+    const lane = SNOWMAN.groups.quality!;
+    lane.forEach((i, n) => {
+      const a = SNOWMAN.answerOf(i);
+      if (seen.has(a)) {
+        const j = lane[seen.get(a)!]!;
+        expect([i.quality, j.quality].filter((q) => q === 'dim' || q === 'aug')).toHaveLength(1);
+        expect(rootNameOf(i)).not.toBe(rootNameOf(j));
+        expect(n - seen.get(a)!, `${i.id} and ${j.id}`).toBeGreaterThanOrEqual(5);
+      }
+      seen.set(a, n);
+    });
+    expect(seen.size).toBe(lane.length - 7);
+    // The first fourteen (and the five that open) are all different.
+    expect(new Set(lane.slice(0, 14).map((i) => SNOWMAN.answerOf(i))).size).toBe(14);
+  });
+
+  it('the chords sound right: semitones above the root are 4/7, 3/7, 3/6, 4/8, from every root', () => {
+    for (const i of SNOWMAN.groups.quality!) {
+      const midis = chordMidis(rootNameOf(i), i.quality!);
+      const sizes = { major: [4, 7], minor: [3, 7], dim: [3, 6], aug: [4, 8] }[i.quality!];
+      expect([midis[1]! - midis[0]!, midis[2]! - midis[0]!], i.id).toEqual(sizes);
+      expect(midis[2]! - midis[0]!, i.id).toBeLessThan(12);
+    }
+  });
+
+  it('the lane opens with the same five as before, and an old item keeps its place and answer', () => {
+    expect(SNOWMAN.groups.quality!.slice(0, 14).map((i) => i.id)).toEqual(CANONICAL_ORDER.slice(21, 35));
+    expect(SNOWMAN.groups.quality!.slice(0, 5).map((i) => SNOWMAN.answerOf(i))).toEqual(['EG', 'EbG', 'BD', 'BbD', 'F#A']);
+  });
+
+  it('the new items come in gently: sharp and flat roots first, diminished and augmented after', () => {
+    const order = SNOWMAN.groups.quality!.slice(14).map((i) => i.quality);
+    const firstFancy = order.findIndex((q) => q === 'dim' || q === 'aug');
+    expect(order.slice(0, firstFancy).every((q) => q === 'major' || q === 'minor')).toBe(true);
+    expect(SNOWMAN.groups.quality!.slice(14, 14 + firstFancy).every((i) => i.acc)).toBe(true);
+  });
+});
+
 describe('items: order, answers, balance', () => {
-  it('appends 14 quality items and 6 hear items after the 21 natural ones (append-only, tag 9)', () => {
-    expect(CANONICAL_ORDER).toHaveLength(41);
+  it('appends 14 quality items and 6 hear items after the 21 natural ones, then 20 more quality items (append-only, tag 9)', () => {
+    expect(CANONICAL_ORDER).toHaveLength(61);
     expect(CANONICAL_ORDER.slice(0, 21)).toEqual(
       (['spell', 'treble', 'bass'] as const).flatMap((lane) => ['C', 'G', 'F', 'A', 'D', 'E', 'B'].map((l) => `snow:${lane}:${l}`)),
     );
     expect(CANONICAL_ORDER[21]).toBe('snow:quality:C:major');
     expect(CANONICAL_ORDER[34]).toBe('snow:quality:B:minor');
     expect(CANONICAL_ORDER[35]).toBe(`snow:hear:${HEAR_PATTERNS[0]}`);
-    expect(CANONICAL_ORDER.at(-1)).toBe(`snow:hear:${HEAR_PATTERNS.at(-1)}`);
-    expect(SNOWMAN.items.map((i) => i.id)).toEqual(CANONICAL_ORDER);
+    expect(CANONICAL_ORDER[40]).toBe(`snow:hear:${HEAR_PATTERNS.at(-1)}`);
+    // #122: the new chords follow the hear items, so every id and position of an older progress code stays put.
+    expect(CANONICAL_ORDER[41]).toBe('snow:quality:Bb:major');
+    expect(CANONICAL_ORDER.at(-1)).toBe('snow:quality:G:aug');
+    expect(SNOWMAN.items.map((i) => i.id).sort()).toEqual([...CANONICAL_ORDER].sort());
   });
 
   it('each new lane has all-different answers and five different ones open first (D63, D33); the six hear items all open', () => {
-    for (const [lane, n] of [['quality', 14], ['hear', 6]] as const) {
+    for (const [lane, n, distinct] of [['quality', 34, 27], ['hear', 6, 6]] as const) {
       const items = SNOWMAN.groups[lane]!;
       expect(items).toHaveLength(n);
-      expect(new Set(items.map((i) => SNOWMAN.answerOf(i))).size).toBe(n);
+      expect(new Set(items.map((i) => SNOWMAN.answerOf(i))).size).toBe(distinct);
       expect(new Set(items.slice(0, 5).map((i) => SNOWMAN.answerOf(i))).size).toBe(5);
     }
   });
@@ -350,30 +426,49 @@ describe('with the gate open: guessers and mashers earn nothing', () => {
 describe('with the gate open: context-aware guessers (they see the given root, or the roots)', () => {
   /**
    * QUALITY. The prompt names the root and the quality ("Make D major"), so a guesser knows both letters from "skip a
-   * letter" and only the sharps and flats are a guess. `know` is how much of the pattern they have: NOTHING (each
-   * note: natural, sharp or flat, 1 in 9), or PARTLY (a major third is natural or sharp, a minor third natural or flat,
-   * the fifth is natural four times in five: about 1 in 3 on the easy items, far less on B).
+   * letter" and only the sharps and flats are a guess. `know` is how much of the pattern they have:
+   *   letters  nothing: each note is natural, sharp or flat (1 in 9)
+   *   third3   the third is 1 of 3, the fifth is natural four times in five
+   *   signs    major and augmented thirds are never flat, minor and diminished thirds never sharp; fifth mostly natural
+   *   signs+   as signs, and a diminished fifth is never sharp, an augmented fifth never flat
+   *   root     as signs+, and a major or minor fifth carries its root's accidental (E-flat major: B-flat): a kid who
+   *            knows perfect fifths and guesses only the third's one remaining coin toss
+   * Non-quality items are answered with nothing useful (these guessers only know chords).
    */
+  type Know = 'letters' | 'third3' | 'signs' | 'signs+' | 'root';
   const qualityGuesser =
-    (know: 'nothing' | 'third' | 'partly'): (() => Policy<string>) =>
+    (know: Know): (() => Policy<string>) =>
     () => ({
       answer: (id, _t, _e, _s, rng) => {
         const item = snowItem(id);
-        const [third, fifth] = upperNames(item.root, item.quality!);
+        if (!item.quality) return { answer: 'ZZ', rtMs: 300 };
+        const q = item.quality;
+        const root = rootNameOf(item);
+        const [third, fifth] = upperNames(root, q);
         const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rng() * xs.length)]!;
+        const rootAcc = root[1] ?? '';
+        const thirdSign = q === 'major' || q === 'aug' ? ['', '#'] : ['', 'b'];
+        const mostlyNatural = () => (rng() < 0.8 ? '' : pick(['#', 'b']));
+        const fifthSign = () => (q === 'dim' ? pick(['', 'b']) : q === 'aug' ? pick(['', '#']) : null);
         let a: string;
         let b: string;
-        if (know === 'nothing') {
-          a = third[0]! + pick(['', '#', 'b']);
-          b = fifth[0]! + pick(['', '#', 'b']);
-        } else if (know === 'third') {
-          a = third[0]! + pick(['', '#', 'b']);
-          b = fifth[0]! + (rng() < 0.8 ? '' : pick(['#', 'b']));
+        if (know === 'letters') {
+          a = pick(['', '#', 'b']);
+          b = pick(['', '#', 'b']);
+        } else if (know === 'third3') {
+          a = pick(['', '#', 'b']);
+          b = mostlyNatural();
+        } else if (know === 'signs') {
+          a = pick(thirdSign);
+          b = mostlyNatural();
+        } else if (know === 'signs+') {
+          a = pick(thirdSign);
+          b = fifthSign() ?? mostlyNatural();
         } else {
-          a = third[0]! + (item.quality === 'major' ? pick(['', '#']) : pick(['', 'b']));
-          b = fifth[0]! + (rng() < 0.8 ? '' : pick(['#', 'b']));
+          a = pick(thirdSign);
+          b = fifthSign() ?? rootAcc;
         }
-        return { answer: a + b, rtMs: 250 + 100 * rng() };
+        return { answer: third[0]! + a + fifth[0]! + b, rtMs: 250 + 100 * rng() };
       },
       pCorrect: () => 0,
     });
@@ -389,32 +484,49 @@ describe('with the gate open: context-aware guessers (they see the given root, o
 
   it('who knows the letters but not the sharps and flats (1 in 9 per question) earns nothing', { timeout: 60000 }, () => {
     for (const groups of [['quality'], ['quality', 'hear'], ['spell', 'treble', 'quality', 'hear']]) {
-      const r = rate(groups, qualityGuesser('nothing'), SESSIONS, SEEDS);
+      const r = rate(groups, qualityGuesser('letters'), SESSIONS, SEEDS);
       expect(r.silver, groups.join('+')).toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
       expect(r.unlocked).toBeLessThanOrEqual(0.03);
     }
   });
 
   /**
-   * KNOWN LIMIT (reported in the PR for an owner decision, like Letter Math's exception in #25): once the root AND the
-   * quality are on screen, the only unknown is the third's accidental, so a guesser who knows the rule is guessing among
-   * 2-3 spellings, not 14. Measured silver per run at 10 sessions (100 seeds): knows letters only 0.00; knows the third
-   * has 3 candidates (1 in 3) 0.07-0.09; knows major is never flat, minor never sharp, and the fifth is mostly natural
-   * (about 2 in 5) 0.57-0.72. Those ceilings are asserted so a regression shows; they are not the 0.05 bar.
+   * KNOWN LIMIT (#122, reported in the PR for an owner decision, like Letter Math's exception in #25). Once the root AND the
+   * quality are on screen, only the accidentals are unknown. A guesser who knows the SIGN rules (major never flat, minor
+   * never sharp) has one coin toss left per note, so any question with one chord is right 1 time in 2 for the best-informed
+   * guesser, whatever the roots and qualities are: adding sharp and flat roots and diminished/augmented chords (the
+   * appended items) cannot lower that, only move it between guessers. Measured silver per run at 10 sessions (150 seeds),
+   * lane alone / with spell, treble and hear:
+   *   letters only        0.00 / 0.01    (the bar is 0.05)
+   *   third is 1 of 3     0.05 / 0.03
+   *   sign rules          0.50 / 0.25    HONEST PARTIAL KNOWLEDGE: they know major and minor; the coin toss is which key
+   *   + dim/aug fifths    0.50 / 0.25
+   *   + fifth follows root 1.48 / 0.69   knows perfect fifths too; only the third's accidental is a guess
+   * These ceilings are asserted so a regression shows; they are not the 0.05 bar. Closing them needs 2+ chords per question.
    */
-  it('who knows the third has three candidates (1 in 3) stays under its measured ceiling (known limit)', { timeout: 60000 }, () => {
-    for (const groups of [['quality'], ['spell', 'treble', 'quality', 'hear']]) {
-      const r = rate(groups, qualityGuesser('third'), SESSIONS, SEEDS);
-      expect(r.silver, groups.join('+')).toBeLessThanOrEqual(0.15);
+  it('who knows the third has three candidates (1 in 3) stays at the bar', { timeout: 60000 }, () => {
+    for (const [groups, ceiling] of [[['quality'], 0.08], [['spell', 'treble', 'quality', 'hear'], MAX_SILVER_PER_RUN]] as const) {
+      const r = rate([...groups], qualityGuesser('third3'), SESSIONS, SEEDS);
+      expect(r.silver, groups.join('+')).toBeLessThanOrEqual(ceiling);
       expect(r.unlocked).toBeLessThanOrEqual(0.03);
     }
   });
 
-  it('who knows the rule well enough to be right 2 times in 5 stays under its measured ceiling (known limit)', { timeout: 60000 }, () => {
-    for (const groups of [['quality'], ['spell', 'treble', 'quality', 'hear']]) {
-      const r = rate(groups, qualityGuesser('partly'), SESSIONS, SEEDS);
-      expect(r.silver, groups.join('+')).toBeLessThanOrEqual(1);
-      expect(r.unlocked).toBeLessThanOrEqual(0.1);
+  it('who knows the sign rules (known limit, 0.5 and 0.25 silver per run) stays under its measured ceiling', { timeout: 60000 }, () => {
+    for (const know of ['signs', 'signs+'] as const) {
+      for (const [groups, ceiling] of [[['quality'], 0.65], [['spell', 'treble', 'quality', 'hear'], 0.35]] as const) {
+        const r = rate([...groups], qualityGuesser(know), SESSIONS, SEEDS);
+        expect(r.silver, `${know} ${groups.join('+')}`).toBeLessThanOrEqual(ceiling);
+        expect(r.unlocked).toBeLessThanOrEqual(0.1);
+      }
+    }
+  });
+
+  it('who also knows the fifth follows the root (known limit, 1.5 and 0.7 silver per run) stays under its measured ceiling', { timeout: 60000 }, () => {
+    for (const [groups, ceiling] of [[['quality'], 1.9], [['spell', 'treble', 'quality', 'hear'], 0.95]] as const) {
+      const r = rate([...groups], qualityGuesser('root'), SESSIONS, SEEDS);
+      expect(r.silver, groups.join('+')).toBeLessThanOrEqual(ceiling);
+      expect(r.unlocked).toBeLessThanOrEqual(0.2);
     }
   });
 

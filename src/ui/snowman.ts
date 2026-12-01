@@ -15,6 +15,7 @@ import {
   SNOWMAN_MODE,
   STAFF_RANGE,
   type SnowItem,
+  type Quality,
   type SnowLane,
   answerMidis,
   attemptWords,
@@ -24,7 +25,9 @@ import {
   hearRoots,
   letterWalk,
   patternQualities,
+  QUALITY_WORD_FULL,
   prettyName,
+  rootNameOf,
   rootNote,
   skipHint,
   snowGroups,
@@ -183,7 +186,7 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       buildPane.hidden = lane !== 'treble' && lane !== 'bass';
       if (lane === 'hear') el.append(hearPane);
       else hearPane.remove();
-      rootBall.textContent = item.root;
+      rootBall.textContent = item.lane === 'quality' ? prettyName(rootNameOf(item)) : item.root;
       slotRow.setAttribute('aria-label', lane === 'quality' ? 'Your notes' : 'Your letters');
       clear(buildHost);
       staff = null;
@@ -293,9 +296,9 @@ function snowInput(onAnswer: (answer: string | null) => void, revealHost: HTMLEl
       }
       if (it.lane === 'quality') {
         revealHost.replaceChildren(
-          renderStaffSequence([chordNotes(it.root, it.quality!)], SPELL_CLEF, {
+          renderStaffSequence([chordNotes(rootNameOf(it), it.quality!)], SPELL_CLEF, {
             states: [correct ? 'right' : 'reveal'],
-            labels: [[it.root, ...upperNames(it.root, it.quality!)].map(prettyName).join(' ')],
+            labels: [[rootNameOf(it), ...upperNames(rootNameOf(it), it.quality!)].map(prettyName).join(' ')],
             maxWidth: 260,
           }),
         );
@@ -359,7 +362,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
         item.lane === 'hear'
           ? h('p', { class: 'lm-prompt' }, 'Listen: is each chord major or minor?')
           : item.lane === 'quality'
-            ? h('p', { class: 'lm-prompt' }, 'Make ', h('strong', { class: 'lm-letter' }, item.root), ` ${item.quality}:`)
+            ? h('p', { class: 'lm-prompt' }, 'Make ', h('strong', { class: 'lm-letter' }, prettyName(rootNameOf(item))), ` ${QUALITY_WORD_FULL[item.quality!]}:`)
             : h('p', { class: 'lm-prompt' }, item.lane === 'spell' ? 'Spell the ' : 'Build the ', h('strong', { class: 'lm-letter' }, item.root), ' snowman', item.lane === 'spell' ? ':' : '.');
       promptEl.append(line, revealHost);
     },
@@ -378,8 +381,8 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
       }
       if (when !== 'answer') return;
       if (item.lane === 'quality') {
-        const right = chordMidis(item.root, item.quality!);
-        const kids = outcome === 'wrong' && input?.entered() ? answerMidis(item.root, input.entered()!) : null;
+        const right = chordMidis(rootNameOf(item), item.quality!);
+        const kids = outcome === 'wrong' && input?.entered() ? answerMidis(rootNameOf(item), input.entered()!) : null;
         if (kids) synth.chord(kids, 0, BLOCK_S);
         playChord(right, kids ? BLOCK_S + 0.2 : 0, outcome === 'correct');
         return;
@@ -412,7 +415,7 @@ export function snowmanPlay(host: PlayHost<string>, synth: Synth): PlayShell<str
   });
 }
 
-const TITLES: Record<SnowLane, string> = { spell: 'Spell it', treble: 'Build: treble', bass: 'Build: bass', quality: 'Major and minor: spell it', hear: 'Major and minor: hear it' };
+const TITLES: Record<SnowLane, string> = { spell: 'Spell it', treble: 'Build: treble', bass: 'Build: bass', quality: 'Chords: spell it', hear: 'Major and minor: hear it' };
 
 /** Two names for the same key (F♯ and G♭)? */
 function sameKey(a: string, b: string): boolean {
@@ -421,14 +424,20 @@ function sameKey(a: string, b: string): boolean {
   return !!pa && !!pb && pitchClassOf(pa) === pitchClassOf(pb);
 }
 
-const MIDDLE_HINT = "Major and minor share the bottom and top notes; only the middle note moves. Minor's middle is one key lower.";
+const MIDDLE_HINTS: Record<Quality, string> = {
+  major: "Major and minor share the bottom and top notes; only the middle note moves. Minor's middle is one key lower.",
+  minor: "Major and minor share the bottom and top notes; only the middle note moves. Minor's middle is one key lower.",
+  dim: 'Diminished is minor with the top note one key lower too.',
+  aug: 'Augmented is major with the top note one key higher.',
+};
 const spaced = (names: readonly string[]) => names.map(prettyName).join('-');
 
 /** "Make D major": what the kid spelled, the right spelling, and the one rule that separates major from minor. */
 function qualityFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null, isNew: boolean): HTMLElement {
-  const { root, quality } = item;
+  const { quality } = item;
+  const root = rootNameOf(item);
   const right = upperNames(root, quality!);
-  const rightWords = `${root} ${quality} is ${spaced([root, ...right])}.`;
+  const rightWords = `${prettyName(root)} ${QUALITY_WORD_FULL[quality!]} is ${spaced([root, ...right])}.`;
   const names = answer === null ? null : splitNames(answer);
   let lead: string;
   if (o === 'idk' || !names) lead = `${isNew ? "Here's a new one! " : 'Thanks for being honest! '}${rightWords}`;
@@ -436,10 +445,10 @@ function qualityFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | nu
     const enharmonic = names.some((n, i) => n !== right[i] && sameKey(n, right[i]!));
     const said = spaced([root, ...names]);
     lead = enharmonic
-      ? `${isNew ? "Here's a new one! " : ''}You spelled ${said}. Those keys sound right, but the names must follow the letters ${root}-${right[0]![0]}-${right[1]![0]}. ${rightWords}`
+      ? `${isNew ? "Here's a new one! " : ''}You spelled ${said}. Those keys sound right, but the names must follow the letters ${root[0]}-${right[0]![0]}-${right[1]![0]}. ${rightWords}`
       : `${isNew ? "Here's a new one! " : ''}You spelled ${said}. ${rightWords}`;
   }
-  return h('div', { class: `hint hint--${o}` }, h('p', { class: 'hint__lead' }, lead), h('p', {}, '🧭 ', MIDDLE_HINT));
+  return h('div', { class: `hint hint--${o}` }, h('p', { class: 'hint__lead' }, lead), h('p', {}, '🧭 ', MIDDLE_HINTS[quality!]));
 }
 /** Hear it: which chords were which, and what to listen for. */
 function hearFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null, isNew: boolean): HTMLElement {
@@ -459,8 +468,10 @@ function hearFeedback(item: SnowItem, o: 'wrong' | 'idk', answer: string | null,
 }
 
 /** What a map cell says: the root ("D"), "Dm" for minor, or the pattern's number in the hear lane (its chords stay unlisted). */
-const cellMark = (item: SnowItem, n: number): string => (item.pattern ? String(n + 1) : item.quality === 'minor' ? `${item.root}m` : item.root);
-const cellName = (item: SnowItem, n: number): string => (item.pattern ? `Chord set ${n + 1}` : item.quality ? `${item.root} ${item.quality}` : `${item.root} snowman`);
+const QUALITY_MARK: Record<Quality, string> = { major: '', minor: 'm', dim: '°', aug: '+' };
+const cellMark = (item: SnowItem, n: number): string => (item.pattern ? String(n + 1) : item.quality ? `${prettyName(rootNameOf(item))}${QUALITY_MARK[item.quality]}` : item.root);
+const cellName = (item: SnowItem, n: number): string =>
+  item.pattern ? `Chord set ${n + 1}` : item.quality ? `${prettyName(rootNameOf(item))} ${QUALITY_WORD_FULL[item.quality]}` : `${item.root} snowman`;
 
 /** The Snowman progress map: a row of roots for each lane. */
 export function renderSnowMap(state: StudentState, now: number, opts: { lanes?: readonly string[] } = {}): HTMLElement {

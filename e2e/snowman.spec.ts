@@ -131,7 +131,10 @@ test('after a wrong spelling the pad and the whole answer fit without scrolling'
 // item open, so the question is known. The lanes are not offered at all before that.
 
 const NATURAL_ORDER = ['C', 'G', 'F', 'A', 'D', 'E', 'B'];
-const QUALITY_IDS = ['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]);
+const QUALITY_IDS = [
+  ...['C', 'G', 'D', 'F', 'A', 'E', 'B'].flatMap((l) => [`snow:quality:${l}:major`, `snow:quality:${l}:minor`]),
+  ...['Bb:major', 'Bb:minor', 'Eb:major', 'Eb:minor', 'F#:major', 'F#:minor', 'Ab:major', 'Db:major', 'C#:minor', 'G#:minor', 'C:dim', 'G:dim', 'E:dim', 'A:dim', 'D:dim', 'B:dim', 'C:aug', 'G:aug', 'D:aug', 'F:aug'].map((k) => `snow:quality:${k}`),
+];
 const HEAR_IDS = ['MMm', 'mMm', 'mmM', 'MmM', 'mMM', 'Mmm'].map((p) => `snow:hear:${p}`);
 
 async function seedMajorMinor(page: Page, open: string, solid = true) {
@@ -218,4 +221,54 @@ test('before the spelling snowmen are silver, the major/minor lanes are not offe
   await start(page);
   const q = await question(page);
   expect(q.lane).toBe('spell');
+});
+
+// #122: the later chords (sharp and flat roots, diminished, augmented). Screenshots go to $SHOTS when it is set.
+const SHAPES = [
+  { w: 1180, h: 820 },
+  { w: 1280, h: 720 },
+  { w: 820, h: 1180 },
+  { w: 390, h: 844 },
+] as const;
+for (const { w, h } of SHAPES) {
+  test(`Make E♭ minor: spell with accidentals, no scroll at ${w}x${h}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: w, height: h });
+    await seedMajorMinor(page, 'snow:quality:Eb:minor');
+    await start(page);
+    await expect(page.getByTestId('snow-question')).toContainText('Make E♭ minor');
+    await expect(page.locator('.snow-root')).toHaveText('E♭');
+    await note(page, 'Gb');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/eb-minor-${w}x${h}-half.png` });
+    await note(page, 'Bb');
+    await expect(page.locator('.praise')).toBeVisible();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/eb-minor-${w}x${h}-right.png` });
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    void testInfo;
+  });
+}
+
+test('Make C diminished: a wrong answer names the notes and shows the staff; Got it stays on screen at 390x844, no scroll at 1180x820', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedMajorMinor(page, 'snow:quality:C:dim');
+  await start(page);
+  await expect(page.getByTestId('snow-question')).toContainText('Make C diminished');
+  await note(page, 'E');
+  await note(page, 'G');
+  await expect(page.getByTestId('continue')).toBeVisible();
+  await expect(page.locator('.hint')).toContainText('C diminished is C-E♭-G♭');
+  await expect(page.locator('.snow-reveal svg')).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/c-dim-390x844-wrong.png` });
+  // (The feedback state of every Snowman lane runs a little past a phone screen, as before #122: Got it must be in view.)
+  const box = (await page.getByTestId('continue').boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(844);
+});
+
+test('Make C diminished, wrong, at 1180x820: no scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await seedMajorMinor(page, 'snow:quality:C:dim');
+  await start(page);
+  await note(page, 'E');
+  await note(page, 'G');
+  await expect(page.getByTestId('continue')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
 });
