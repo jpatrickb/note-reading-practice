@@ -10,7 +10,8 @@ through a website.
 ## Status
 
 **Phase: Phases 1 to 3 built on `develop`** (as of 2026-12-01); the first production release (v0.1.0) is still
-pending, and the owner's and teacher's checks are open. The game has a "Name It" drill (staff → note name), an
+pending, and the owner's and teacher's checks are open. The new home menu is the default (`?menu=old` brings the
+old one back for now). `/sound-check.html` is an owner-only page for diagnosing "no sound" on an iPad. The game has a "Name It" drill (staff → note name), an
 in-browser adaptive engine, a mastery keyboard, progress codes, optional anonymous sync with a teacher page, and
 modes for letters, placement, key signatures, intervals, chords, relative pitch (including by-ear lanes), phrases,
 songs and a free composition sandbox. See [docs/roadmap.md](docs/roadmap.md).
@@ -25,7 +26,8 @@ note in turn. It unlocks once a clef has a few silver notes in Name It. The word
 `src/core/words.ts` for teacher review.
 
 **Echo** is relative-pitch ear training: the app plays a named reference note (glowing on the piano), then a
-second note, and the kid taps the second key. A ladder of steps, skips, leaps and octaves (`src/core/echo.ts`).
+second note, and the kid taps the second key. A ladder of steps, skips, leaps and octaves, then leaps of 4ths and 6ths, black-key half steps (a black key answers on its
+second tap) and wider references, shut until the original forty are silver (`src/core/echo.ts`).
 It always gives a reference first and never asks for a note from sound alone.
 
 **Note Catcher** shows a note on the staff and the kid taps its exact key on an on-screen piano

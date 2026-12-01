@@ -86,7 +86,7 @@ Every link is practiced **in both directions**, with naming at the center.
 | **Word Decoder** | staff → names (sequence) | Notes spell words (CABBAGE, BAGGAGE). |
 | **Step or Skip?** | intervals | See it, hear it, name it. Bridge to theory. |
 | **Snowman Chords** | triads | Build and hear major vs minor. |
-| **Echo** | reference + sound → key | Relative pitch only (see hard rule). |
+| **Echo** | reference + sound → key | Relative pitch only (see hard rule). Later rungs (leaps, black keys, wider references) shut until the original forty are silver (D235). |
 | **Melody Boss** | phrase reading | When they get it, it plays back as music with accompaniment. |
 
 ---
@@ -243,15 +243,16 @@ With about fifteen games planned, one long list is hard for a child to read (#10
 
 - **One screen, one tap.** Every game is visible in five labelled categories, drawn as scenery, with icons
   on the signs. One tap starts a game; there is no start panel.
-- **"Almost yours"** lists real next unlocks from the existing rules. **Suggested** games (one review, one new)
+- **"Almost yours"** (headed "Coming up" until the player has a note at silver or better) lists real next unlocks from the existing rules. **Suggested** games (one review, one new)
   are an outline only. Suggestions earn nothing (D12, D14).
 - **One clef switch** (Treble / Bass / Both) for every clef-based game in the new menu. Per-game lane choices
-  (D135) are kept and untouched by it (D193). Both
-  is the default and starts gently: one clef until five silver notes, then both (D193, D195).
+  (D135) are kept and untouched by it (D193). Both is the default and starts gently: one clef until five silver notes,
+  then both (D193, D195). Only a real choice narrows it (a `lanes` entry, or exactly Bass), never a default written
+  back by a save (D238).
 - **Locked games stay visible** with a kind reason, and nothing is locked just to create a goal (D133 rules).
 
-*Status:* built behind `?menu=new` (D194). The old menu stays the default until the owner has tried the new
-one on an iPad (#146).
+*Status:* the new menu is the default (owner, 2026-12-01, D237). `?menu=old` brings the old one back, remembered per
+device; it can be removed after v0.1.0.
 
 ## 10. Teacher page
 
