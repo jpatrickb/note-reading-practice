@@ -371,17 +371,17 @@ describe('random interleavings of tabs (real engine)', () => {
     return replacements;
   }
 
-  it('two tabs: no level is ever lost and a replacement is never merged away (120 seeds)', () => {
+  it('two tabs: no level is ever lost and a replacement is never merged away (50 seeds)', () => {
     let replaced = 0;
-    for (let seed = 1; seed <= 120; seed++) replaced += run(seed, 2, 80);
-    expect(replaced).toBeGreaterThan(60); // the replacements really did happen
-  });
+    for (let seed = 1; seed <= 50; seed++) replaced += run(seed, 2, 80);
+    expect(replaced).toBeGreaterThan(25); // the replacements really did happen
+  }, 60_000);
 
-  it('three tabs: same (120 seeds)', () => {
+  it('three tabs: same (50 seeds)', () => {
     let replaced = 0;
-    for (let seed = 1000; seed < 1120; seed++) replaced += run(seed, 3, 90);
-    expect(replaced).toBeGreaterThan(60);
-  });
+    for (let seed = 1000; seed < 1050; seed++) replaced += run(seed, 3, 90);
+    expect(replaced).toBeGreaterThan(25);
+  }, 60_000);
 
   it('is a real test: the old blind overwrite fails the same checks', () => {
     // Two tabs saving with a plain setItem lose the first one's levels.

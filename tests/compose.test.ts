@@ -93,6 +93,14 @@ describe('saving', () => {
     expect(loadSaved(store)[0]!.text).toContain('D4w');
     expect(deleteSaved(store, 't1')).toEqual([]);
   });
+  it('two tabs saving new tunes into one store keep both (each save re-reads the stored list, #154)', () => {
+    const store = mem();
+    const first = saveComposition(store, build(['C4', 1]));
+    const second = saveComposition(store, build(['E4', 1])); // the other tab, which never saw the first
+    expect(first.ok && first.id).toBe('t1');
+    expect(second.ok && second.id).toBe('t2');
+    expect(loadSaved(store).map((t) => t.id)).toEqual(['t1', 't2']);
+  });
   it('caps the number of saved tunes', () => {
     const store = mem();
     for (let i = 0; i < MAX_SAVED; i++) expect(saveComposition(store, build(['C4', 4])).ok).toBe(true);
