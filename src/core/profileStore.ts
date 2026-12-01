@@ -185,9 +185,10 @@ export class ProfileStore {
     return changed ? 'merged' : 'same';
   }
 
-  /** The generation changed under this tab on purpose (a restore wrote it): follow it without touching progress. */
+  /** The progress was replaced on purpose by this tab through other code (a restore wrote the keys and the generation): follow it. */
   adoptGeneration(): void {
     this.gen = this.get(GEN_KEY) ?? null;
+    for (const m of this.modes) this.seen.set(stateKey(m.engine), this.get(stateKey(m.engine)) ?? null);
   }
 
   /**

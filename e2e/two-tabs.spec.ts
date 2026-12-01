@@ -176,6 +176,34 @@ test.describe('two tabs, one browser', () => {
     expect(medals(await read(a, LM))).toBeLessThanOrEqual(medals(low) + 2);
   });
 
+  test('restore from the sync backup while the other tab plays: the restore stands and the other tab follows it after its session', async ({ context }) => {
+    const { a, b } = await twoTabs(context, { name: played.name!, letters: played.letters! });
+    const low = decodeProfile(lowCode(), Date.now()).letters!;
+    await b.evaluate((progress) => localStorage.setItem('nrp:v1:sync-backup', JSON.stringify({ at: Date.now(), progress })), lowCode());
+    await startLetters(a);
+    await question(a);
+
+    await b.getByRole('button', { name: /Save/ }).first().click();
+    await b.getByTestId('restore-start').click();
+    await b.getByTestId('restore-confirm').click();
+    await expect(b.getByTestId('restore-done')).toBeVisible();
+    expect(medals(await read(b, LM))).toBe(medals(low));
+    expect(medals(await read(b, NAME))).toBe(0); // the backup holds no Name It: exactly the backup is back
+
+    await answer(a, 2); // A still plays on its old numbers; nothing of them is written
+    await expect(a.getByTestId('lm-question')).toBeVisible();
+    expect(medals(await read(b, LM))).toBe(medals(low));
+    expect(medals(await read(b, NAME))).toBe(0);
+    await stop(a);
+    await expect(a.getByText(/replaced in another window/i)).toBeVisible();
+    expect(medals(await read(a, LM))).toBe(medals(low));
+    expect(medals(await read(a, NAME))).toBe(0);
+    // And A plays normally again afterwards.
+    await startLetters(a);
+    await answer(a, 1);
+    expect(sumN(await read(a, LM))).toBeGreaterThanOrEqual(sumN(low));
+  });
+
   test('settings: a change in one tab does not revert another tab’s change', async ({ context }) => {
     const { a, b } = await twoTabs(context);
     await a.getByRole('button', { name: /Theme/ }).click();

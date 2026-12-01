@@ -376,4 +376,51 @@ describe('status wording', () => {
     expect(describeStatus({ state: 'waiting', why: 'problem' }, T0)).toMatch(/safe on this device/);
     expect(describeStatus({ state: 'idle' }, T0)).toMatch(/Not synced yet/);
   });
+
+  describe('two tabs on one device (#138)', () => {
+    /** A second manager (another tab) on the same storage and server. */
+    function secondTab(t: ReturnType<typeof setup>) {
+      return new SyncManager({
+        store: t.store,
+        deps: { fetch: t.server.fetch, now: () => T0 + t.clock.elapsed, buildTime: BUILD_TIME, getProfile: () => t.profile, applyProfile: () => void 0 },
+        canSync: () => true,
+        timers: t.clock.timers,
+      });
+    }
+
+    it('turning sync off in one tab stops a round the other had waiting', async () => {
+      const t = setup();
+      t.m.enable(CODE);
+      const b = secondTab(t);
+      expect(b.status.state).toBe('synced');
+      b.request('session-end'); // a round is scheduled in tab B
+      t.m.disable(); // tab A (a restore) turns sync off
+      b.reload(); // the storage event
+      expect(b.status).toEqual({ state: 'off' });
+      await t.clock.advance(60_000);
+      expect(t.server.log).toHaveLength(0);
+    });
+
+    it('even without the event, a scheduled round re-reads the settings and sends nothing', async () => {
+      const t = setup();
+      t.m.enable(CODE);
+      const b = secondTab(t);
+      b.request('session-end');
+      t.m.disable();
+      await t.clock.advance(60_000);
+      expect(t.server.log).toHaveLength(0);
+      b.request('manual');
+      await t.clock.advance(60_000);
+      expect(t.server.log).toHaveLength(0);
+    });
+
+    it('turning sync on in another tab is followed too', () => {
+      const t = setup();
+      const b = secondTab(t);
+      expect(b.status.state).toBe('off');
+      t.m.enable(CODE);
+      b.reload();
+      expect(b.status.state).toBe('synced');
+    });
+  });
 });

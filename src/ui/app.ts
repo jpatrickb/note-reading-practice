@@ -8,9 +8,10 @@ import { type PlacementRun, MAX_ANSWERS, applyPlacement, startPlacement } from '
 import { gentleClefs, joiningClef, openGentleStart } from '../core/gentleClef';
 import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
-import { type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
+import { SYNC_KEY, type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
 import { SyncManager } from '../core/syncManager';
 import { ProfileStore, progressKeys } from '../core/profileStore';
+import { restoreBackup, restoreOffer } from '../core/syncRestore';
 import {
   DEFAULT_MODE,
   type Settings,
@@ -33,6 +34,7 @@ import { renderNewMenu } from './menuNew';
 import { renderPlacementOffer, renderPlacementResult } from './placementScreens';
 import { modeById, registeredModes } from './modes';
 import type { PlayHost, PlayShell } from './playShell';
+import { renderRestoreCard } from './restoreCard';
 import { renderJoinScreen, renderSyncCard } from './syncCard';
 import { recordClean } from '../core/songPlay';
 import { newlyUnlocked, SONGS, type Song, songUnlocked } from '../core/songs';
@@ -46,6 +48,8 @@ import { type IconName, icon, medal } from './world/icons';
 import { renderMascot, setMood } from './world/mascots';
 import type { Medal } from './world/playChrome';
 import { setCalm, setWorldMode } from './world/world';
+
+const BUILD_TIME = typeof __BUILD_TIME__ === 'number' ? __BUILD_TIME__ : 0;
 
 type Screen = 'compose' | 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'join' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
 type ClefChoice = 'treble' | 'bass' | 'both';
@@ -74,6 +78,8 @@ export class App {
   private importCode = '';
   /** Optional sync (#41): off unless the family turned it on on the Save screen. */
   private readonly sync: SyncManager;
+  /** What a restore just did, shown on the Save screen until it is left. */
+  private restoreNotice = '';
   private readonly syncDeps: SyncDeps;
   /** A sync code from a scanned link, waiting for the family to confirm joining it. */
   private joinCode = '';
@@ -108,7 +114,8 @@ export class App {
         this.profile = p;
         this.ps.saveAll(p);
       },
-      canApply: () => this.canSync(),
+      // Not under a game, and not if sync was turned off (in this tab or another) while the round was on the wire.
+      canApply: () => this.canSync() && this.sync.code !== null,
       isCurrent: () => !this.ps.isStale(),
       backup: (p) => backupProfile(localStorage, p, this.now()),
     };
@@ -125,6 +132,8 @@ export class App {
     window.addEventListener('online', () => this.sync.request('online'));
     const watched = [...progressKeys(), 'nrp:v1:settings'];
     window.addEventListener('storage', (e) => {
+      // Another tab turned sync off (or restored): follow it, so this tab never syncs a code that was turned off.
+      if (e.key === null || e.key === SYNC_KEY) this.sync.reload();
       if (e.storageArea !== localStorage || (e.key !== null && !watched.includes(e.key))) return;
       this.pendingRefresh = true;
       if (!this.canRefresh()) return; // go() takes it up when the screen is not mid-decision
@@ -257,6 +266,7 @@ export class App {
   }
 
   private go(screen: Screen): void {
+    if (screen !== 'save') this.restoreNotice = '';
     this.play?.dispose();
     this.play = null;
     this.song?.screen?.dispose();
@@ -781,6 +791,17 @@ export class App {
         start: () => this.startSyncing(),
         join: (code) => this.joinSyncing(code),
       }),
+      renderRestoreCard({
+        offer: () => restoreOffer(localStorage, this.profile, this.now(), BUILD_TIME),
+        syncOn: () => this.sync.code !== null,
+        now: () => this.now(),
+        restore: () => this.restoreSyncBackup(),
+        notice: this.restoreNotice,
+        done: (message) => {
+          this.restoreNotice = message;
+          this.go('save');
+        },
+      }),
       h(
         'section',
         { class: 'card' },
@@ -824,6 +845,34 @@ export class App {
         ),
       ),
     );
+  }
+
+  /** Put back the progress from before the last sync (#138), all or nothing. Sync goes off first: on, it would merge straight back. */
+  private restoreSyncBackup(): { ok: boolean; message: string } {
+    this.takeUpStorage(); // the copy kept first is of what all tabs saved, not just this one
+    const out = restoreBackup(localStorage, this.profile, this.now(), BUILD_TIME, {
+      syncOff: () => this.sync.disable(),
+      syncReload: () => this.sync.reload(),
+      commit: (p) => {
+        this.profile = p;
+        this.ps.adoptGeneration();
+      },
+    });
+    switch (out.kind) {
+      case 'restored':
+        return {
+          ok: true,
+          message: `Restored.${out.syncWasOn ? ' Sync is now off on this device.' : ''} If you turn sync on again, it merges the online progress back in, which largely undoes this restore and replaces the undo copy. To switch back first, use this same button.`,
+        };
+      case 'failed':
+        return { ok: false, message: 'Sorry, that could not be restored, so nothing was changed. Your progress and your sync settings are as they were.' };
+      case 'stuck':
+        return { ok: false, message: 'Sorry, that could not be restored, and this device is too full to put everything back exactly. The progress you see here is what you had before. Please free up some space on this device (delete photos or apps), then try again.' };
+      case 'same':
+        return { ok: false, message: 'That copy is the same as your progress now, so nothing changed.' };
+      default:
+        return { ok: false, message: 'That copy could not be used, so nothing was changed. Your progress is safe on this device.' };
+    }
   }
 
   private renderJoin(): HTMLElement {
