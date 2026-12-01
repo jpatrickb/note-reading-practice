@@ -4,7 +4,7 @@
 // Everything audible goes through `voiceAt`, which tracks live voices so stopAll() can silence them
 // and the polyphony cap can keep old iPads from stuttering. Timing math lives in ./sequence (pure).
 
-import { type Facts, FROZEN_EPS, diagnose, isActivating, rebuildAllowed } from './health';
+import { type Facts, DEAD_CLOCK_MS, FROZEN_EPS, diagnose, isActivating, rebuildAllowed } from './health';
 import { Sampler, freqToMidi } from './sampler';
 import { SilentSwitchKeepAlive } from './silentSwitch';
 import { type NoteEvent, type VoiceKind, dueNotes, midiToFreq, pickVoiceToSteal, scheduleSequence } from './sequence';
@@ -121,7 +121,7 @@ export class Synth {
   private shownAt = -Infinity;
   private changedAt = -Infinity;
   private askedAt: number | null = null;
-  private pending = false;
+  private soundFrom: number | null = null;
   private sample: { time: number; at: number } | null = null;
   private streak = 0;
   private lastRebuildAt = -Infinity;
@@ -136,6 +136,13 @@ export class Synth {
     this.useLimiter = deps.limiter ?? true;
     // The idle release of the iPhone media channel must never cut in while something is sounding.
     this.keepAlive.holdWhile?.(() => this.sounding());
+  }
+
+  /** Note that something is scheduled to sound until `until` (wall ms); remember where an unbroken stretch of sound began. */
+  private extendAudible(until: number): void {
+    const now = performance.now();
+    if (this.audibleUntil <= now || this.soundFrom === null) this.soundFrom = now;
+    this.audibleUntil = Math.max(this.audibleUntil, until);
   }
 
   /** How many times a broken context was replaced (for diagnostics and tests). */
@@ -219,7 +226,6 @@ export class Synth {
     this.ctx = ctx;
     this.master = null;
     this.askedAt = null;
-    this.pending = false;
     this.sample = null;
     this.changedAt = -Infinity;
     if (!ctx) return;
@@ -250,17 +256,18 @@ export class Synth {
         shownAt: this.shownAt,
         changedAt: this.changedAt,
         askedAt: this.askedAt,
-        pending: this.pending,
+        streak: this.streak,
+        soundFrom: this.audibleUntil > now ? this.soundFrom : null,
         time: ctx.currentTime,
         sample: this.sample,
       };
       const verdict = diagnose(facts);
       if (ctx.state === 'running') {
         this.askedAt = null;
-        if (!this.sample || ctx.currentTime - this.sample.time >= FROZEN_EPS) {
-          if (this.sample) this.streak = 0; // the clock moved: this context is proven healthy
-          this.sample = { time: ctx.currentTime, at: now };
-        }
+        const moved = !!this.sample && ctx.currentTime - this.sample.time >= FROZEN_EPS;
+        if (moved) this.streak = 0; // the clock moved: this context is proven healthy
+        // A fresh baseline when the clock moved, or when the sample is older than the current stretch of sound.
+        if (!this.sample || moved || facts.soundFrom === null || facts.soundFrom > this.sample.at) this.sample = { time: ctx.currentTime, at: now };
       } else this.sample = null;
       if (verdict === 'ok' || !rebuildAllowed(this.streak, this.lastRebuildAt, now)) return;
       this.rebuild(now);
@@ -314,14 +321,10 @@ export class Synth {
     if (!ctx || ctx.state === 'running') return;
     // Only a resume asked inside an activating gesture is evidence; the first ask of a spell stays the reference.
     if (activating && this.askedAt === null) this.askedAt = performance.now();
-    this.pending = true;
-    const settle = () => {
-      if (this.ctx === ctx) this.pending = false;
-    };
     try {
-      Promise.resolve(ctx.resume()).then(settle, settle);
+      void Promise.resolve(ctx.resume()).catch(() => {});
     } catch {
-      settle(); // retried at the next gesture
+      /* retried at the next gesture */
     }
   }
 
@@ -364,7 +367,7 @@ export class Synth {
     // One timbre per sequence: piano only if it can play every note; a sequence never switches halfway.
     const piano = this.pianoFor(tl.notes.map((n) => n.midi));
     const t0 = ctx.currentTime + START_DELAY;
-    this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (START_DELAY + tl.total) * 1000);
+    this.extendAudible(performance.now() + (START_DELAY + tl.total) * 1000);
     let next = 0; // next note to schedule
     let called = 0; // next note to announce via onNote
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -372,6 +375,8 @@ export class Synth {
     let finish!: () => void;
     const done = new Promise<void>((r) => (finish = r));
     const wallStart = performance.now();
+    let clock = ctx.currentTime; // the audio clock at its last move, and when (wall ms) it moved
+    let clockMovedAt = wallStart;
 
     let stopped = false;
     const end = (silence: boolean) => {
@@ -389,6 +394,10 @@ export class Synth {
 
     const tick = () => {
       const now = ctx.currentTime - t0;
+      if (ctx.currentTime !== clock) {
+        clock = ctx.currentTime;
+        clockMovedAt = performance.now();
+      }
       const due = dueNotes(tl, next, now + LOOKAHEAD);
       for (const n of due.notes) {
         // After a throttled or hidden tab, notes already over are skipped, not played in a burst.
@@ -406,7 +415,7 @@ export class Synth {
           console.error(e); // a throwing callback must not repeat every tick or stop the music
         }
       }
-      if (!stopped && (now >= tl.total || performance.now() - wallStart > (START_DELAY + tl.total) * 1000 + END_GRACE_MS)) end(false);
+      if (!stopped && (now >= tl.total || (performance.now() - clockMovedAt > DEAD_CLOCK_MS && performance.now() - wallStart > (START_DELAY + tl.total) * 1000 + END_GRACE_MS))) end(false);
     };
 
     this.sequences.add(stop);
@@ -490,7 +499,7 @@ export class Synth {
     if (!ctx || !master) return null;
 
     const now = ctx.currentTime;
-    this.audibleUntil = Math.max(this.audibleUntil, performance.now() + (t - now + Math.min(duration, AUDIBLE_TAIL)) * 1000);
+    this.extendAudible(performance.now() + (t - now + Math.min(duration, AUDIBLE_TAIL)) * 1000);
     const live = [...this.voices].filter((v) => v.end > now);
     if (live.length >= MAX_VOICES) {
       const victim = pickVoiceToSteal(live, kind);

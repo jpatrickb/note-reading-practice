@@ -4,10 +4,22 @@
 
 /** Gestures that count as user activation on iOS (a pointerdown or touchstart does not). */
 export const ACTIVATING_GESTURES: readonly string[] = ['pointerup', 'touchend', 'click'];
-/** Not 'running' this long (ms) after resume() was asked in an activating gesture: the resume did not work. */
+/** Never two rebuilds closer than this (ms): the pointerup, touchend and click of one tap are one gesture. */
 export const SUSPECT_MS = 400;
-/** A resume that has not settled at all counts as in flight for this long (ms) before it is called stuck. */
-export const PENDING_GRACE_MS = 1500;
+/** A first start may take this long (ms) after resume() was asked in an activating gesture (or after the page is shown): a slow iPad needs seconds. */
+export const START_WAIT_MS = 5000;
+/** Each rebuild in a row doubles the wait (a slow device must not have its start-up restarted), up to this (ms). */
+export const WAIT_CAP_MS = 30_000;
+/** 'interrupted' (a call, Siri) is waited out for this long (ms) before it counts as stuck. */
+export const INTERRUPTED_WAIT_MS = 30_000;
+/** A sequence is ended by the wall clock only when the audio clock has not moved for this long (ms). */
+export const DEAD_CLOCK_MS = 5000;
+
+/** How long a not-running context is given after resume() was asked, with `streak` rebuilds in a row already. */
+export function startWait(streak: number, state: string): number {
+  const grown = Math.min(WAIT_CAP_MS, START_WAIT_MS * 2 ** streak);
+  return state === 'interrupted' ? Math.max(grown, INTERRUPTED_WAIT_MS) : grown;
+}
 /** A running context whose clock has not moved over this much real time (ms) is frozen. */
 export const FROZEN_MS = 1000;
 /** The clock must have moved by at least this (s) to count as moving. */
@@ -32,8 +44,10 @@ export interface Facts {
   changedAt: number;
   /** When resume() was asked inside an activating gesture for the current not-running spell; null if not yet. */
   askedAt: number | null;
-  /** That resume() promise has not settled. */
-  pending: boolean;
+  /** Rebuilds in a row without the new context being proven healthy. */
+  streak: number;
+  /** Since when (wall ms) something has been scheduled to sound without a gap, up to now; null when nothing sounds now. Only then does a standing clock mean anything. */
+  soundFrom: number | null;
   /** Audio clock now (s), and the last sample (s of audio clock, ms of wall clock) taken while running. */
   time: number;
   sample: { time: number; at: number } | null;
@@ -46,12 +60,12 @@ export function diagnose(f: Facts): 'ok' | 'broken' {
   if (f.state === 'running') {
     const s = f.sample;
     if (!s || f.time - s.time >= FROZEN_EPS) return 'ok';
+    if (f.soundFrom === null || f.soundFrom > s.at) return 'ok'; // idle, never-played and muted stretches prove nothing
     return f.now - Math.max(s.at, f.shownAt) >= FROZEN_MS ? 'broken' : 'ok';
   }
   if (f.askedAt === null) return 'ok'; // nobody has asked it to run yet
-  if (f.pending && f.now - f.askedAt < PENDING_GRACE_MS) return 'ok'; // slow, still in flight
   const since = Math.max(f.askedAt, f.shownAt, f.changedAt);
-  return f.now - since >= SUSPECT_MS ? 'broken' : 'ok';
+  return f.now - since >= startWait(f.streak, f.state) ? 'broken' : 'ok';
 }
 
 /** May a rebuild happen now? At most REBUILD_STREAK in a row, then one every BACKOFF_MS; never two within SUSPECT_MS. */

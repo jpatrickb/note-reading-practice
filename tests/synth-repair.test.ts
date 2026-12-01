@@ -3,7 +3,7 @@
 // A fake context with a state machine and a clock the test controls (the audio clock moves only while the
 // context runs and is not frozen). Times are wall-clock milliseconds of the fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BACKOFF_MS, FROZEN_MS, PENDING_GRACE_MS, SUSPECT_MS, diagnose, isActivating, rebuildAllowed, type Facts } from '../src/audio/health';
+import { BACKOFF_MS, DEAD_CLOCK_MS, FROZEN_MS, INTERRUPTED_WAIT_MS, START_WAIT_MS, SUSPECT_MS, WAIT_CAP_MS, diagnose, isActivating, rebuildAllowed, startWait, type Facts } from '../src/audio/health';
 import { type NoteEvent } from '../src/audio/sequence';
 import { IDLE_MS, SilentSwitchKeepAlive } from '../src/audio/silentSwitch';
 import { Synth } from '../src/audio/synth';
@@ -41,6 +41,7 @@ class Ctx {
   state = 'suspended';
   currentTime = 10;
   frozen = false;
+  idleStands = false;
   dead = false;
   resumeCalls = 0;
   closeCalls = 0;
@@ -100,10 +101,13 @@ function rig(mode: Mode | ((n: number) => Mode) = 'stay', extra: ConstructorPara
 /** Let `ms` of real time pass: running, unfrozen contexts advance their audio clock. */
 async function elapse(r: Rig, ms: number): Promise<void> {
   for (let left = ms; left > 0; left -= 25) {
-    for (const c of r.made) if (c.state === 'running' && !c.frozen && !c.dead) c.currentTime += 0.025;
+    const playing = r.synth.pendingMs() > 0;
+    for (const c of r.made) if (c.state === 'running' && !c.frozen && !c.dead && (playing || !c.idleStands)) c.currentTime += 0.025;
     await vi.advanceTimersByTimeAsync(Math.min(25, left));
   }
 }
+/** A long tune, so something is scheduled to sound the whole time. */
+const soundOn = (r: Rig, beats = 120) => r.synth.playSequence(Array.from({ length: beats }, (_, i) => mel(60, i)), { bpm: 60 });
 const tap = (r: Rig, type = 'click') => r.synth.unlock(type);
 const mel = (midi: number, beat: number, beats = 1): NoteEvent => ({ midi, beat, beats, voice: 'melody', vel: 1 });
 
@@ -111,28 +115,35 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('what counts as broken (pure)', () => {
-  const base: Facts = { state: 'suspended', now: 5000, visible: true, shownAt: -Infinity, changedAt: -Infinity, askedAt: 1000, pending: false, time: 10, sample: null };
-  it('suspended after the suspect time: broken; just before it, or never asked: fine', () => {
-    expect(diagnose({ ...base, now: 1000 + SUSPECT_MS })).toBe('broken');
-    expect(diagnose({ ...base, now: 1000 + SUSPECT_MS - 1 })).toBe('ok');
+  const base: Facts = { state: 'suspended', now: 20_000, visible: true, shownAt: -Infinity, changedAt: -Infinity, askedAt: 1000, streak: 0, soundFrom: null, time: 10, sample: null };
+  it('suspended: broken only once the start wait is over; never asked: fine', () => {
+    expect(diagnose({ ...base, now: 1000 + START_WAIT_MS })).toBe('broken');
+    expect(diagnose({ ...base, now: 1000 + START_WAIT_MS - 1 })).toBe('ok');
     expect(diagnose({ ...base, askedAt: null })).toBe('ok');
   });
-  it('a resume in flight is fine until the grace is over', () => {
-    expect(diagnose({ ...base, pending: true, now: 1000 + PENDING_GRACE_MS - 1 })).toBe('ok');
-    expect(diagnose({ ...base, pending: true, now: 1000 + PENDING_GRACE_MS })).toBe('broken');
+  it('the wait grows with each rebuild in a row, up to a cap', () => {
+    expect(startWait(0, 'suspended')).toBe(START_WAIT_MS);
+    expect(startWait(1, 'suspended')).toBe(2 * START_WAIT_MS);
+    expect(startWait(2, 'suspended')).toBe(4 * START_WAIT_MS);
+    expect(startWait(9, 'suspended')).toBe(WAIT_CAP_MS);
+    expect(diagnose({ ...base, streak: 1, now: 1000 + 2 * START_WAIT_MS - 1 })).toBe('ok');
+    expect(diagnose({ ...base, streak: 1, now: 1000 + 2 * START_WAIT_MS })).toBe('broken');
+  });
+  it('interrupted (a call, Siri) is waited out much longer', () => {
+    expect(diagnose({ ...base, state: 'interrupted', now: 1000 + INTERRUPTED_WAIT_MS - 1 })).toBe('ok');
+    expect(diagnose({ ...base, state: 'interrupted', now: 1000 + INTERRUPTED_WAIT_MS })).toBe('broken');
   });
   it('a page just shown, or a recent state change, restarts the clock', () => {
-    expect(diagnose({ ...base, shownAt: 4900 })).toBe('ok');
-    expect(diagnose({ ...base, changedAt: 4900 })).toBe('ok');
+    expect(diagnose({ ...base, shownAt: 19_000 })).toBe('ok');
+    expect(diagnose({ ...base, changedAt: 19_000 })).toBe('ok');
     expect(diagnose({ ...base, shownAt: 4000, changedAt: 4000 })).toBe('broken');
   });
   it('hidden is fine, closed is broken even when hidden-agnostic', () => {
     expect(diagnose({ ...base, visible: false })).toBe('ok');
     expect(diagnose({ ...base, state: 'closed' })).toBe('broken');
-    expect(diagnose({ ...base, state: 'interrupted' })).toBe('broken');
   });
   it('running: only a frozen clock over a real interval is broken', () => {
-    const run = { ...base, state: 'running', sample: { time: 10, at: 1000 } };
+    const run = { ...base, state: 'running', sample: { time: 10, at: 1000 }, soundFrom: 500 };
     expect(diagnose({ ...run, now: 1000 + FROZEN_MS })).toBe('broken');
     expect(diagnose({ ...run, now: 1000 + FROZEN_MS - 1 })).toBe('ok');
     expect(diagnose({ ...run, now: 9000, time: 10.0005 })).toBe('broken');
@@ -140,6 +151,10 @@ describe('what counts as broken (pure)', () => {
     expect(diagnose({ ...run, now: 9000, sample: null })).toBe('ok');
     expect(diagnose({ ...run, now: 9000, visible: false })).toBe('ok');
     expect(diagnose({ ...run, now: 1000 + FROZEN_MS, shownAt: 1500 })).toBe('ok');
+    // Idle, never-played or muted stretches prove nothing: sound must have been scheduled the whole time.
+    expect(diagnose({ ...run, now: 9000, soundFrom: null })).toBe('ok');
+    expect(diagnose({ ...run, now: 9000, soundFrom: 1001 })).toBe('ok');
+    expect(diagnose({ ...run, now: 9000, soundFrom: 1000 })).toBe('broken');
   });
   it('backoff: three in a row, then one per 30 s, never two at once', () => {
     expect(rebuildAllowed(0, -Infinity, 0)).toBe(true);
@@ -161,7 +176,7 @@ describe('broken contexts are replaced at the next activating tap', () => {
     const r = rig('stay');
     tap(r);
     const first = r.cur();
-    await elapse(r, SUSPECT_MS - 25);
+    await elapse(r, START_WAIT_MS - 25);
     tap(r);
     expect(r.made).toHaveLength(1); // not yet: resume was asked less than the suspect time ago
     await elapse(r, 50);
@@ -175,7 +190,7 @@ describe('broken contexts are replaced at the next activating tap', () => {
   it('never at a pointerdown, a touchstart or a call without a gesture, however long it has been', async () => {
     const r = rig('stay');
     tap(r);
-    await elapse(r, 5000);
+    await elapse(r, 2 * START_WAIT_MS);
     for (const t of ['pointerdown', 'touchstart', 'keydown']) tap(r, t);
     r.synth.unlock();
     r.synth.wake();
@@ -188,10 +203,10 @@ describe('broken contexts are replaced at the next activating tap', () => {
   it('a first tap, whose resume has only just been asked, never rebuilds; the ask is recorded only in an activating gesture', async () => {
     const r = rig('stay');
     tap(r, 'pointerdown'); // creates the context and asks resume, but not as evidence
-    await elapse(r, 5000);
+    await elapse(r, 2 * START_WAIT_MS);
     tap(r); // first activating tap: now the clock starts
     expect(r.made).toHaveLength(1);
-    await elapse(r, SUSPECT_MS);
+    await elapse(r, START_WAIT_MS);
     tap(r);
     expect(r.made).toHaveLength(2);
   });
@@ -203,7 +218,12 @@ describe('broken contexts are replaced at the next activating tap', () => {
     await elapse(r, 3000);
     r.cur().setState('interrupted');
     tap(r); // asks resume (refused)
-    await elapse(r, SUSPECT_MS + 50);
+    for (let t = 0; t < INTERRUPTED_WAIT_MS - 3000; t += 2000) {
+      await elapse(r, 2000);
+      tap(r);
+    }
+    expect(r.made).toHaveLength(1); // a call is waited out, not answered with a new context at every tap
+    await elapse(r, 5000);
     tap(r);
     expect(r.made).toHaveLength(2);
   });
@@ -215,7 +235,7 @@ describe('broken contexts are replaced at the next activating tap', () => {
     r.cur().mode = 'stay';
     r.cur().setState('suspended');
     tap(r);
-    await elapse(r, SUSPECT_MS - 50);
+    await elapse(r, START_WAIT_MS - 50);
     tap(r);
     expect(r.made).toHaveLength(1);
   });
@@ -223,16 +243,16 @@ describe('broken contexts are replaced at the next activating tap', () => {
   it('resume rejects: rebuilt at a later tap, not the same one', async () => {
     const r = rig('reject');
     tap(r);
-    await elapse(r, SUSPECT_MS + 50);
+    await elapse(r, START_WAIT_MS + 50);
     expect(r.made).toHaveLength(1);
     tap(r);
     expect(r.made).toHaveLength(2);
   });
 
-  it('resume never settles: fine while in flight, rebuilt once past the grace', async () => {
+  it('resume never settles: fine for the whole start wait, rebuilt after', async () => {
     const r = rig('hang');
     tap(r);
-    await elapse(r, PENDING_GRACE_MS - 100);
+    await elapse(r, START_WAIT_MS - 100);
     tap(r);
     expect(r.made).toHaveLength(1);
     await elapse(r, 200);
@@ -252,12 +272,26 @@ describe('broken contexts are replaced at the next activating tap', () => {
   it('running with a frozen clock: rebuilt after the interval, not before', async () => {
     const r = rig('ok');
     tap(r);
-    tap(r); // samples the clock
+    soundOn(r);
+    tap(r); // samples the clock while sound is scheduled
     r.cur().frozen = true;
     await elapse(r, FROZEN_MS - 100);
     tap(r);
     expect(r.made).toHaveLength(1);
     await elapse(r, 200);
+    tap(r);
+    expect(r.made).toHaveLength(2);
+  });
+
+  it('more sound added to a tune already playing does not restart the stretch', async () => {
+    const r = rig('ok');
+    tap(r);
+    soundOn(r);
+    tap(r);
+    r.cur().frozen = true;
+    await elapse(r, 500);
+    r.synth.note(440); // a key tapped during the tune
+    await elapse(r, FROZEN_MS - 400);
     tap(r);
     expect(r.made).toHaveLength(2);
   });
@@ -277,6 +311,7 @@ describe('broken contexts are replaced at the next activating tap', () => {
   it('a clock that stalls briefly between taps, then moves, is not frozen', async () => {
     const r = rig('ok');
     tap(r);
+    soundOn(r);
     tap(r);
     r.cur().frozen = true;
     await elapse(r, FROZEN_MS - 200);
@@ -291,15 +326,89 @@ describe('broken contexts are replaced at the next activating tap', () => {
 });
 
 describe('slow, hidden and just-shown contexts are left alone', () => {
-  it.each([350, 900])('resumes after %i ms: no rebuild at any tap during or after', async (ms) => {
+  it.each([300, 900, 1800, 3000, 4500])('resumes after %i ms: no rebuild at any tap, and it runs as soon as it can', async (ms) => {
     const r = rig('slow', {}, ms);
     tap(r);
-    for (let t = 0; t < 1500; t += 100) {
+    for (let t = 0; t < ms + 1500; t += 100) {
       await elapse(r, 100);
       tap(r);
+      if (t + 100 > ms) expect(r.cur().state).toBe('running');
     }
     expect(r.made).toHaveLength(1);
+    expect(r.synth.rebuilds).toBe(0);
+  });
+
+  it('a device that needs 7 s: one rebuild at most, and the new context gets a longer wait than the first', async () => {
+    const r = rig('slow', {}, 7000);
+    tap(r);
+    for (let t = 0; t < 16_000; t += 200) {
+      await elapse(r, 200);
+      tap(r);
+    }
+    expect(r.made).toHaveLength(2);
     expect(r.cur().state).toBe('running');
+  });
+
+  it('a gap in the sound, or a fade-out, starts a new stretch: the old sample is not evidence', async () => {
+    for (const how of ['gap', 'fade']) {
+      const r = rig('ok');
+      tap(r);
+      const first = soundOn(r, how === 'gap' ? 1 : 60);
+      await elapse(r, 400);
+      tap(r); // baseline while sound plays
+      r.cur().frozen = true;
+      if (how === 'fade') {
+        await elapse(r, 400);
+        r.synth.stopAll(500);
+        first.stop();
+        await elapse(r, 50);
+      } else await elapse(r, 5000);
+      soundOn(r);
+      await elapse(r, FROZEN_MS + 500);
+      tap(r);
+      expect(r.made, how).toHaveLength(1); // sound has lasted only since the new tune began
+    }
+  });
+
+  it('an idle running context whose clock only moves while a source plays is never rebuilt', async () => {
+    const r = rig('ok');
+    tap(r);
+    r.cur().idleStands = true;
+    for (let i = 0; i < 40; i++) {
+      tap(r, 'pointerup');
+      tap(r, 'touchend');
+      tap(r, 'click');
+      await elapse(r, 700);
+    }
+    expect(r.made).toHaveLength(1);
+    r.synth.muted = true; // muted: nothing plays, the same
+    for (let i = 0; i < 10; i++) {
+      tap(r);
+      await elapse(r, 700);
+    }
+    r.synth.muted = false;
+    soundOn(r, 8); // now a source plays and the clock moves
+    for (let i = 0; i < 8; i++) {
+      tap(r);
+      await elapse(r, 700);
+    }
+    expect(r.made).toHaveLength(1);
+    expect(r.synth.rebuilds).toBe(0);
+  });
+
+  it('sound that began after the last sample is not evidence until it has lasted a full interval', async () => {
+    const r = rig('ok');
+    tap(r);
+    tap(r); // an idle baseline
+    r.cur().frozen = true;
+    await elapse(r, 5000);
+    soundOn(r);
+    await elapse(r, FROZEN_MS + 500);
+    tap(r); // sound is newer than the baseline: a new baseline, no verdict
+    expect(r.made).toHaveLength(1);
+    await elapse(r, FROZEN_MS + 100);
+    tap(r);
+    expect(r.made).toHaveLength(2);
   });
 
   it('a hidden page is never judged, even with a context suspended for ages', async () => {
@@ -317,7 +426,7 @@ describe('slow, hidden and just-shown contexts are left alone', () => {
     tap(r);
     await elapse(r, 60_000);
     r.synth.pageShown();
-    await elapse(r, SUSPECT_MS - 50);
+    await elapse(r, START_WAIT_MS - 50);
     tap(r);
     expect(r.made).toHaveLength(1);
     await elapse(r, 100);
@@ -358,26 +467,26 @@ describe('slow, hidden and just-shown contexts are left alone', () => {
 });
 
 describe('backoff and one per gesture', () => {
-  it('a context that is broken again each time: three rebuilds in a row, then one per 30 s', async () => {
+  it('a context that is broken again each time: waits of 5, 10, 20, then 30 s; never a burst', async () => {
     const r = rig('stay');
-    for (let i = 0; i < 12; i++) {
+    const at: number[] = [];
+    let seen = 1;
+    tap(r);
+    for (let sec = 1; sec <= 100; sec++) {
+      await elapse(r, 1000);
       tap(r);
-      await elapse(r, SUSPECT_MS + 100);
+      if (r.made.length > seen) {
+        seen = r.made.length;
+        at.push(sec);
+      }
     }
-    expect(r.made).toHaveLength(4); // the first plus three rebuilds
-    await elapse(r, BACKOFF_MS);
-    tap(r);
-    expect(r.made).toHaveLength(5);
-    tap(r);
-    await elapse(r, SUSPECT_MS + 100);
-    tap(r);
-    expect(r.made).toHaveLength(5);
+    expect(at).toEqual([5, 15, 35, 65, 95]);
   });
 
   it('a rebuild that works resets the count', async () => {
     const r = rig((n) => (n === 0 ? 'stay' : 'ok'));
     tap(r);
-    await elapse(r, SUSPECT_MS + 50);
+    await elapse(r, START_WAIT_MS + 50);
     tap(r); // rebuild 1; the new context runs
     await elapse(r, 200);
     tap(r); // samples
@@ -387,7 +496,7 @@ describe('backoff and one per gesture', () => {
     for (let i = 0; i < 3; i++) {
       tap(r); // rebuilds again (the count was reset), three more times is allowed
       r.cur().state = 'closed';
-      await elapse(r, SUSPECT_MS + 50);
+      await elapse(r, START_WAIT_MS + 50);
     }
     expect(r.synth.rebuilds).toBe(4);
   });
@@ -395,7 +504,7 @@ describe('backoff and one per gesture', () => {
   it('pointerup, touchend and click of one tap rebuild at most once', async () => {
     const r = rig('stay');
     tap(r);
-    await elapse(r, SUSPECT_MS + 50);
+    await elapse(r, START_WAIT_MS + 50);
     tap(r, 'pointerup');
     tap(r, 'touchend');
     tap(r, 'click');
@@ -418,13 +527,13 @@ describe('backoff and one per gesture', () => {
       isVisible: () => true,
     });
     synth.unlock('click');
-    await vi.advanceTimersByTimeAsync(SUSPECT_MS + 50);
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS + 50);
     fail = true;
     expect(() => synth.unlock('click')).not.toThrow();
     expect(synth.pendingMs()).toBe(0);
     expect(() => synth.note(440)).not.toThrow();
     fail = false;
-    await vi.advanceTimersByTimeAsync(SUSPECT_MS + 50);
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS + 50);
     synth.unlock('click');
     expect(made).toHaveLength(2);
   });
@@ -502,34 +611,14 @@ describe('what happens to sound that was playing', () => {
     expect(r.synth.pendingMs()).toBe(0);
   });
 
-  it('news from the old context (a late state change, a late resume) does not disturb the new one', async () => {
-    const r = rig((n) => (n === 0 ? 'slow' : 'hang'), {}, 3000);
-    tap(r);
-    const old = r.cur();
-    await elapse(r, PENDING_GRACE_MS + 100);
-    tap(r);
-    expect(r.made).toHaveLength(2);
-    await elapse(r, SUSPECT_MS - 100);
-    old.setState('suspended'); // a stale event
-    await elapse(r, 200);
-    tap(r); // the new one is hung on resume but still within the in-flight grace: left alone
-    expect(r.made).toHaveLength(2);
-    await elapse(r, 3050 - (PENDING_GRACE_MS + 100) - (SUSPECT_MS + 100)); // the old resume has settled by now
-    tap(r);
-    expect(r.made).toHaveLength(2);
-    await elapse(r, 200);
-    tap(r);
-    expect(r.made).toHaveLength(3);
-  });
-
   it('a late event from the old context does not postpone judging the new one', async () => {
     const r = rig('stay');
     tap(r);
     const old = r.cur();
-    await elapse(r, SUSPECT_MS + 50);
+    await elapse(r, START_WAIT_MS + 50);
     tap(r);
     expect(r.made).toHaveLength(2);
-    await elapse(r, SUSPECT_MS - 100);
+    await elapse(r, 2 * START_WAIT_MS - 100);
     old.setState('suspended');
     await elapse(r, 150);
     tap(r);
@@ -550,6 +639,26 @@ describe('what happens to sound that was playing', () => {
     expect(done).toBe(false);
     await elapse(r, 6000);
     expect(done).toBe(true);
+  });
+
+  it('a pause of the audio clock mid-song (a call, a late resume) does not cut the song: it plays to its real end', async () => {
+    const r = rig('ok', { repair: false });
+    tap(r);
+    const heard: number[] = [];
+    const events = Array.from({ length: 12 }, (_, i) => mel(60, i));
+    const h = r.synth.playSequence(events, { bpm: 60, onNote: (i) => heard.push(i) });
+    let done = false;
+    void h.done.then(() => (done = true));
+    await elapse(r, 3000);
+    r.cur().frozen = true;
+    await elapse(r, DEAD_CLOCK_MS + 2500); // the reviewer's case: the written end plus 5 s has passed on the wall clock
+    expect(done).toBe(false);
+    r.cur().frozen = false;
+    await elapse(r, 8000); // wall clock now past the written end plus 5 s, the audio clock a second short of the end
+    expect(done).toBe(false);
+    await elapse(r, 2000);
+    expect(done).toBe(true);
+    expect(heard[heard.length - 1]).toBe(11);
   });
 
   it('mid-Echo question: two short sequences and a note, then a rebuild; the answer fade and the pace are safe', async () => {
