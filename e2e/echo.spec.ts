@@ -132,9 +132,12 @@ test('once a black-key target is open, every black key is a real answer on its s
   await expect(page.getByTestId('echo-tip')).toContainText('again');
   await expect(page.getByTestId('continue')).toHaveCount(0);
   await expect(page.locator('.echo__picked')).toHaveCount(1);
-  // A stutter: two more taps in the same instant (so their gap is ~0 ms however slow the browser is): ignored, the pick stays.
+  // A stutter: a FRESH pick (by way of another black key) and two more taps, all in the same instant, so their gap is ~0 ms
+  // however slow the browser is (#178: after the real tap above, a slow one is over 400 ms later and rightly answers).
   await page.evaluate(() => {
+    document.querySelector<HTMLElement>('.piano [data-note="G#4"]')!.click();
     const b = document.querySelector<HTMLElement>('.piano [data-note="F#4"]')!;
+    b.click();
     b.click();
     b.click();
   });
