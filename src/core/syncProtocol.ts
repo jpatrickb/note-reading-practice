@@ -24,11 +24,15 @@ export const SYNC_CODE_HEADER = 'X-Sync-Code';
 export const SYNC_CODE_PATTERN = /^[a-z]{2,12}(?:-[a-z]{2,12}){2,4}-[0-9]{2}$/;
 
 /**
- * Longest progress code accepted. A fully played profile fits the 2,000-character code budget
- * (D166 and the budget test in tests/codec-v3.test.ts), so this is 1.8x that: room for new modes,
- * and little room to stuff anything else into a record.
+ * Longest progress code accepted. Chosen from the worst case, not from the QR budget: with every item
+ * of every core mode unlocked and played, almost none of them gold, a code was 3,991 characters with
+ * 12 modes and 556 items (about 7.2 characters an item; gold items are smaller). 8,000 is 2x that,
+ * and still holds the worst case after the 34 items waiting in open PRs (about 4,240) plus 50% more
+ * (about 6,360). tests/sync-size.test.ts fails when the worst case passes 80% of this (6,400), long
+ * before a child reaches it. The stuffing defence does not depend on this number (a code may be at
+ * most 16 characters longer than its own re-encoding), so a larger limit lets no extra data in.
  */
-export const MAX_PROGRESS_CHARS = 3600;
+export const MAX_PROGRESS_CHARS = 8000;
 
 /** Most sync codes one batch request may ask about (the teacher page). */
 export const MAX_BATCH_CODES = 60;

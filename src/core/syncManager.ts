@@ -3,7 +3,7 @@
 // retried later with a growing wait (and at least the server's Retry-After). Nothing here blocks
 // play: callers fire `request()` and forget it.
 
-import { type SyncDeps, type SyncOutcome, type SyncSettings, clearSync, loadSync, retryDelayMs, saveSync, syncRound } from './syncClient';
+import { MAX_STORED_WAIT_MS, type SyncDeps, type SyncOutcome, type SyncSettings, clearSync, loadSync, retryDelayMs, saveSync, syncRound } from './syncClient';
 import type { KeyValueStore } from './storage';
 
 export type SyncStatus =
@@ -13,7 +13,7 @@ export type SyncStatus =
   | { state: 'syncing' }
   | { state: 'synced'; at: number }
   /** The last round didn't finish (offline, server busy, ...); another is scheduled. `at` is the last good one. */
-  | { state: 'waiting'; why: 'offline' | 'busy' | 'problem'; at?: number; /** No request before this (epoch ms). */ retryAt?: number };
+  | { state: 'waiting'; why: 'offline' | 'busy' | 'problem' | 'toolarge'; at?: number; /** No request before this (epoch ms). */ retryAt?: number };
 
 /** "just now", "5 minutes ago", "2 hours ago", "3 days ago". */
 export function ago(then: number, now: number): string {
@@ -37,6 +37,7 @@ export function describeStatus(s: SyncStatus, now: number): string {
     case 'synced':
       return `Synced ✓ ${ago(s.at, now)}`;
     case 'waiting': {
+      if (s.why === 'toolarge') return 'You have played so much that your progress is now too big to save online. Nothing is lost: it is all safe on this device. Saving online will start again after an update to the app.';
       if (s.why === 'offline') return 'Offline. Your progress is safe on this device, and it will sync when you are back online.';
       const mins = s.retryAt && s.retryAt > now ? Math.ceil((s.retryAt - now) / 60_000) : 0;
       return `Couldn’t sync right now. Your progress is safe on this device. ${mins > 0 ? `Try again in ${mins} minute${mins === 1 ? '' : 's'}.` : 'It will try again soon.'}`;
@@ -87,6 +88,7 @@ export class SyncManager {
 
   private statusOf(saved: SyncSettings | null): SyncStatus {
     if (!saved) return { state: 'off' };
+    if (saved.tooLarge) return { state: 'waiting', why: 'toolarge', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt };
     return this.waitMs(saved) > 0
       ? { state: 'waiting', why: 'busy', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt }
       : saved.lastSyncedAt
@@ -165,7 +167,7 @@ export class SyncManager {
     const wait = this.waitMs(saved);
     if (reason === 'manual') {
       if (wait > 0) {
-        this.set({ state: 'waiting', why: 'busy', at: saved.lastSyncedAt, retryAt: saved.nextAllowedAt });
+        this.set(this.statusOf(saved));
         return;
       }
       this.cancel();
@@ -251,6 +253,15 @@ export class SyncManager {
         this.pending = true;
         if (this.o.canSync()) this.schedule(this.o.debounceMs ?? 1500);
         return;
+      case 'too_large': {
+        // Retrying cannot help until the app is updated, so no timer: the next session end or app start may try
+        // once, but never more than once an hour (the wait is stored, so every tab honors it).
+        saveSync(this.o.store, { ...saved, nextAllowedAt: now + MAX_STORED_WAIT_MS, tooLarge: true });
+        this.set({ state: 'waiting', why: 'toolarge', at: lastAt, retryAt: now + MAX_STORED_WAIT_MS });
+        this.pending = false;
+        if (outcome.changed) this.o.onChanged?.();
+        return;
+      }
       case 'limited':
         return fail('busy', 1, outcome.retryAfterMs);
       case 'offline':
