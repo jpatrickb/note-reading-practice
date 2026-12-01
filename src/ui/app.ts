@@ -204,6 +204,8 @@ export class App {
         return 'That was too many tries in a short time. Wait a minute and try again.';
       case 'clock':
         return 'Couldn’t check the time with the sync service, so nothing was changed. Your progress is safe on this device. Try again later.';
+      case 'too_large':
+        return 'Your progress is now too big to save online. Nothing is lost: it is all safe on this device. Saving online will start again after an update to the app.';
       case 'unavailable':
         return 'Sync isn’t available right now. Your progress is safe on this device. Try again later.';
       default:

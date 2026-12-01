@@ -41,7 +41,7 @@ describe('isSyncCode', () => {
 describe('isProgressShape', () => {
   it('accepts real progress codes', () => {
     for (const g of Object.values(GOLDEN_CODES)) expect(isProgressShape(g.code)).toBe(true);
-    expect(MAX_PROGRESS_CHARS).toBe(3600);
+    expect(MAX_PROGRESS_CHARS).toBe(8000);
   });
 
   it('rejects empty, oversized, off-alphabet and non-string values', () => {

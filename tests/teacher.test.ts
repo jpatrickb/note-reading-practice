@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newerFormatCode } from '../src/core/codec';
 import { MODES } from '../src/ui/modes';
-import { MAX_BATCH_CODES, SYNC_CODE_HEADER, TIGHT_BATCH_CODES, type SyncRecord } from '../src/core/syncProtocol';
+import { MAX_BATCH_CODES, MAX_PROGRESS_CHARS, SYNC_CODE_HEADER, TIGHT_BATCH_CODES, type SyncRecord } from '../src/core/syncProtocol';
 import type { KeyValueStore } from '../src/core/storage';
 import { type ApiDeps, type Limits, freshLimits, loadBatch, loadLimits, lookupOne } from '../src/teacher/api';
 import { itemNames, lastLabel, mergeSeen, newSince, practicedLabel, sortRows, summarize } from '../src/teacher/overview';
@@ -153,7 +153,7 @@ describe('summaries and "new since you last looked"', () => {
   });
 
   it('fails closed on hostile or unreadable progress', () => {
-    for (const bad of ['', 'x', '<script>alert(1)</script>', 'AAAA', 'A'.repeat(5000), null, 7, { a: 1 }]) expect(summarize(bad, MODES, at, at)).toBe('broken');
+    for (const bad of ['', 'x', '<script>alert(1)</script>', 'AAAA', 'A'.repeat(MAX_PROGRESS_CHARS + 1), null, 7, { a: 1 }]) expect(summarize(bad, MODES, at, at)).toBe('broken');
     expect(summarize(newerFormatCode(), MODES, at, at)).toBe('newer');
     const real = codeFor(spec, at);
     expect(summarize(real.slice(0, -6), MODES, at, at)).toBe('broken');

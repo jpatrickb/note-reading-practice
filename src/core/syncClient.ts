@@ -16,6 +16,7 @@ import {
   type ConflictResponse,
   type PutRequest,
   type PutResponse,
+  MAX_PROGRESS_CHARS,
   SYNC_CODE_HEADER,
   type SyncRecord,
 } from './syncProtocol';
@@ -36,6 +37,8 @@ export interface SyncSettings {
   nextAllowedAt?: number;
   /** Rounds in a row that failed, so a backoff keeps growing across reloads. */
   failures?: number;
+  /** The last push was refused (or not even tried) because the progress code is longer than the server takes. Cleared by the next round that finishes. */
+  tooLarge?: boolean;
 }
 
 /** Most failures in a row that are remembered (the wait is capped at 15 minutes long before this). */
@@ -55,6 +58,7 @@ export function loadSync(store: KeyValueStore, now: number = Date.now()): SyncSe
       ...(sane(v.lastSyncedAt) ? { lastSyncedAt: v.lastSyncedAt } : {}),
       ...(sane(v.nextAllowedAt) ? { nextAllowedAt: Math.min(v.nextAllowedAt, now + MAX_STORED_WAIT_MS) } : {}),
       ...(sane(v.failures) ? { failures: Math.min(Math.floor(v.failures), MAX_FAILURES) } : {}),
+      ...(v.tooLarge === true ? { tooLarge: true } : {}),
     };
   } catch {
     return null;
@@ -113,6 +117,11 @@ export type SyncOutcome =
   | { kind: 'busy' }
   /** Joining only: there is no record for this code. */
   | { kind: 'not_found' }
+  /**
+   * This device's progress code is longer than the server takes (MAX_PROGRESS_CHARS), so it can't be saved online.
+   * Nothing was lost; `changed` says whether the pull half still updated this device. Retrying won't help until the app is updated.
+   */
+  | { kind: 'too_large'; changed: boolean }
   /** Something that retrying won't fix (a bad request, a code from a newer game). */
   | { kind: 'failed' }
   /** The server's date was missing, implausible or unconfirmed: nothing was merged, saved or sent. */
@@ -222,6 +231,7 @@ function problem(reply: Reply | 'offline'): SyncOutcome {
   if (reply === 'offline') return { kind: 'offline' };
   if (reply.status === 429) return { kind: 'limited', retryAfterMs: reply.retryAfterMs };
   if (reply.status >= 500) return { kind: 'unavailable' };
+  if (reply.status === 413) return { kind: 'too_large', changed: false };
   return { kind: 'failed' };
 }
 
@@ -250,6 +260,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     if (!record) {
       if (join) return { kind: 'not_found' };
       if (deps.isCurrent && !deps.isCurrent()) return { kind: 'deferred' };
+      if (localCode.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed }; // don't send what the server will refuse
       const created = await call(code, deps, { method: 'PUT', body: { progress: localCode, baseVersion: 0 } });
       if (created !== 'offline' && (created.status === 201 || created.status === 200) && isPut(created.body)) return { kind: 'synced', changed };
       if (created !== 'offline' && created.status === 409) {
@@ -261,7 +272,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
         }
         return got !== 'offline' && got.status === 404 ? { kind: 'busy' } : problem(got);
       }
-      return problem(created);
+      return created !== 'offline' && created.status === 413 ? { kind: 'too_large', changed } : problem(created);
     }
 
     let remote: DecodedCode;
@@ -294,6 +305,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
     const theirs = encodeProfile(Object.fromEntries(remote.present.map((id) => [id, remote.profile[id]])), at);
     if (theirs === mergedCode) return { kind: 'synced', changed };
 
+    if (mergedCode.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed };
     const put = await call(code, deps, { method: 'PUT', body: { progress: mergedCode, baseVersion: record.version } });
     if (put !== 'offline' && (put.status === 200 || put.status === 201) && isPut(put.body)) return { kind: 'synced', changed };
     if (put !== 'offline' && put.status === 409) {
@@ -309,7 +321,7 @@ export async function syncRound(code: string, deps: SyncDeps, join = false): Pro
       }
       return problem(got);
     }
-    return problem(put);
+    return put !== 'offline' && put.status === 413 ? { kind: 'too_large', changed } : problem(put);
   }
   return { kind: 'busy' };
 }
@@ -335,6 +347,7 @@ export async function startSync(deps: SyncDeps, random?: RandomBytes): Promise<S
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = generateSyncCode(random);
     const progress = encodeProfile(deps.getProfile(), at);
+    if (progress.length > MAX_PROGRESS_CHARS) return { kind: 'too_large', changed: false };
     const res = await call(code, deps, { method: 'PUT', body: { progress, baseVersion: 0 } });
     if (res !== 'offline' && (res.status === 201 || res.status === 200) && isPut(res.body)) return { kind: 'started', code };
     if (res !== 'offline' && res.status === 409) continue;

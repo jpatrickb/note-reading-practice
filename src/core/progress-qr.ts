@@ -30,8 +30,12 @@ export const qrVersion = (modules: number): number => (modules - 17) / 4;
 /** The QR code if this progress code is small enough to scan reliably, else null (show the text code only). */
 export function scannableQr(appUrl: string, code: string, maxChars = CODE_BUDGET): ReturnType<typeof qrcode> | null {
   if (code.length > maxChars) return null;
-  const qr = progressQr(appUrl, code);
-  return qrVersion(qr.getModuleCount()) <= QR_VERSION_BUDGET ? qr : null;
+  try {
+    const qr = progressQr(appUrl, code);
+    return qrVersion(qr.getModuleCount()) <= QR_VERSION_BUDGET ? qr : null;
+  } catch {
+    return null; // too much data for any QR code (version 40 holds ~4,300 alphanumeric characters): show the text code only
+  }
 }
 
 /** The QR code for `appUrl` (origin and path, no fragment) opening with this progress code. */
