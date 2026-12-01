@@ -6,7 +6,7 @@
 import type { NoteEvent } from '../audio/sequence';
 import type { Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
-import { BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, missText, playPlan } from '../core/echo';
+import { BLACK_KEY_CONFIRM, BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, blackKeysOpen, missText, playPlan, targetName } from '../core/echo';
 import { coreMode } from '../core/modes';
 import { frequency, midi, parseNote } from '../core/music';
 import { clear, h } from './dom';
@@ -21,6 +21,13 @@ import './echo.css';
 /** Beats the tapped key rings alone before the pair replays after an answer. */
 const TAPPED_KEY_LEAD_BEATS = 1.2;
 const MIDDLE_C_MIDI = midi(parseNote('C4'));
+/** A second tap on the same black key sooner than this is a stutter (a double tap meant for a white key): ignored, the pick stays. */
+export const DOUBLE_TAP_MS = 400;
+/**
+ * A picked black key is forgotten after this long without the second tap. The clock starts once the ring has been painted,
+ * and a tap that comes too late only picks again: a missed second tap never scores.
+ */
+export const PICK_MS = 5000;
 
 /** What the kid reads when the sound is off. */
 export const NEEDS_SOUND = 'Echo needs sound! Tap the speaker button at the top to turn it on, or the X to go back.';
@@ -30,20 +37,55 @@ export function planEvents(item: EchoItem, lead = 0): NoteEvent[] {
   return playPlan(item, lead).map((p) => ({ midi: midi(p.note), beat: p.beat, beats: p.beats, voice: 'melody', vel: 0.9 }));
 }
 
-interface EchoInput extends AnswerInput<string> {
+export interface EchoInput extends AnswerInput<string> {
   /** Show the question: rebuild the piano around the reference. */
   show(item: EchoItem): void;
   /** The key tapped for the current question (null: none, or "?"). */
   given(): string | null;
 }
 
-function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: () => void, targetOf: (id: string) => string): EchoInput {
+export function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replayPair: () => void, targetOf: (id: string) => string, blackOpen: () => boolean): EchoInput {
   let piano: Piano | null = null;
   let keys: PianoKey[] = [];
   let item: EchoItem | null = null;
   let given: string | null = null;
   let open = false;
   let sawMuted = false;
+  let picked: string | null = null;
+  let pickedAt = 0;
+  let pickTimer: ReturnType<typeof setTimeout> | undefined;
+  // When a tap happened is read from the INPUT EVENT's own timestamp, not from when its handler got to run: on a slow
+  // device the handlers can lag by hundreds of ms, and a quick double tap must still look quick (and a deliberate one slow).
+  let eventTs = Number.NaN;
+  const stamp = (e: Event) => {
+    eventTs = e.timeStamp;
+  };
+  const tapTime = () => (Number.isNaN(eventTs) ? performance.now() : eventTs);
+  const setPicked = (id: string | null) => {
+    picked = id;
+    piano?.el.classList.toggle('echo--picking', !!id);
+    clearTimeout(pickTimer);
+    if (id) {
+      pickedAt = tapTime();
+      // Start the forgetting clock only once the ring is on screen (two frames), so a slow device is not short-changed.
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f: () => void) => setTimeout(f, 0);
+      raf(() => raf(() => {
+        if (picked === id) pickTimer = setTimeout(clearPick, PICK_MS);
+      }));
+    }
+    piano?.el.querySelectorAll('.echo__picked').forEach((b) => b.classList.remove('echo__picked'));
+    if (id) piano?.el.querySelector(`[data-note="${id}"]`)?.classList.add('echo__picked');
+  };
+  /** Forget a picked black key (and its hint): after a replay, sound on/off, resize, hiding the page, 3 s, or any other key. */
+  function clearPick() {
+    if (!picked) return;
+    setPicked(null);
+    if (tip.textContent === BLACK_KEY_CONFIRM) tip.textContent = '';
+  }
+  const replay = () => {
+    clearPick();
+    replayPair();
+  };
   const slot = h('div', { class: 'echo-input__piano' });
   const idk = h('button', { class: 'pad__key pad__idk echo__idk', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => answer(null) }, '?');
   const again = h('button', { class: 'secondary echo__again', 'data-testid': 'echo-replay', onClick: () => replay() }, '🔊 Hear it again');
@@ -75,17 +117,43 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       status.textContent = open ? 'Listen…' : '';
       status.classList.remove('echo__status--nosound');
     }
+    if (muted !== sawMutedNow) clearPick();
+    sawMutedNow = muted;
     sawMuted = open && muted;
   };
+  let sawMutedNow = synth.muted;
 
   function answer(a: string | null) {
     if (!open || synth.muted) return;
-    // A black key is never an answer: say so, with no score, and let the kid tap again.
-    if (a !== null && parseNote(a).acc) {
+    // Until a black-key target is open a black key is not an answer: say so, with no score, and let the kid tap again.
+    // Once one is open, every black key is a real answer on every question (a tip on some would give the answer away),
+    // but it answers on its SECOND tap, the same on every question: the black keys' hit areas cover most of the visible
+    // white strip between them, and a tap aimed at a white key must not score as a wrong black one.
+    const black = a !== null && !!parseNote(a).acc;
+    if (black && !blackOpen()) {
       tip.textContent = BLACK_KEY_TIP;
       synth.note(frequency(parseNote(a)));
       return;
     }
+    if (black && picked !== a) {
+      // The first tap is SILENT (a black key that sounded unscored could be auditioned, which white keys cannot): the ring
+      // and the words only.
+      tip.textContent = BLACK_KEY_CONFIRM;
+      setPicked(a);
+      return;
+    }
+    if (black) {
+      const gap = tapTime() - pickedAt;
+      // A stutter: the same black key again within DOUBLE_TAP_MS of the first TAP (event time) is ignored (keeps the pick, no noise).
+      if (gap < DOUBLE_TAP_MS) return;
+      // Too late (the pick should have faded): it only picks again, it never scores.
+      if (gap > PICK_MS) {
+        tip.textContent = BLACK_KEY_CONFIRM;
+        setPicked(a);
+        return;
+      }
+    }
+    setPicked(null);
     tip.textContent = '';
     given = a;
     // The pressed key sounds at once (D4); the shell replays the pair after it.
@@ -100,6 +168,13 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
     if (wasMuted && !synth.muted && open) replay();
   };
   document.addEventListener('click', onClick);
+  const onHide = () => {
+    if (document.hidden) clearPick();
+  };
+  for (const type of ['pointerdown', 'pointerup', 'click', 'keydown']) window.addEventListener(type, stamp, true);
+  window.addEventListener('resize', clearPick);
+  window.addEventListener('orientationchange', clearPick);
+  document.addEventListener('visibilitychange', onHide);
 
   return {
     el,
@@ -116,6 +191,7 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       piano.highlight(midi(it.reference));
       piano.reveal([midi(it.reference), MIDDLE_C_MIDI], false);
       given = null;
+      setPicked(null);
       tip.textContent = '';
       status.classList.remove('echo__status--nosound');
       status.textContent = 'Listen…';
@@ -123,6 +199,7 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
     },
     setEnabled(enabled) {
       open = enabled;
+      if (!enabled) clearPick();
       if (enabled) {
         piano?.clearMarks();
         label(false);
@@ -149,6 +226,11 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       return e.key === '?' || e.key === '/' ? { answer: null } : undefined;
     },
     dispose() {
+      clearTimeout(pickTimer);
+      for (const type of ['pointerdown', 'pointerup', 'click', 'keydown']) window.removeEventListener(type, stamp, true);
+      window.removeEventListener('resize', clearPick);
+      window.removeEventListener('orientationchange', clearPick);
+      document.removeEventListener('visibilitychange', onHide);
       document.removeEventListener('click', onClick);
       piano?.dispose();
     },
@@ -177,7 +259,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     screenClass: 'echo',
     cardClass: 'staff-card lm-card',
     promptEl,
-    input: (onAnswer) => (input = echoInput(synth, onAnswer, () => playPair(0), (id) => host.session.mode.engine.answerOf(id))),
+    input: (onAnswer) => (input = echoInput(synth, onAnswer, () => playPair(0), (id) => host.session.mode.engine.answerOf(id), () => blackKeysOpen(host.state))),
     newBadge: '✨ New sound! Know the key? If not, tap ?',
     correctMs: 900,
     mastered: (state) => {
@@ -188,7 +270,8 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
       current = echoItem(id);
       promptEl.dataset.item = id;
       clear(prompt);
-      prompt.append('This is ', h('strong', { class: 'lm-letter' }, current.reference.letter), '. Now listen: where is the next note?');
+      const where = current.reference.octave < 4 ? 'a low ' : current.reference.octave > 4 ? 'a high ' : '';
+      prompt.append(where ? 'This is ' + where : 'This is ', h('strong', { class: 'lm-letter' }, current.reference.letter), '. Now listen: where is the next note?');
       input?.show(current);
     },
     // The pair plays with the question (reference first), and again with the answer after the tapped
@@ -203,7 +286,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
       const item = echoItem(itemId);
-      const found = `The second note was ${foundWords(item)}: the ${item.target.letter} key.`;
+      const found = `The second note was ${foundWords(item)}: the ${targetName(item)} key.`;
       const lead = outcome === 'wrong' ? `${isNew ? "Here's a new one! " : ''}${missText(item, answer!)}` : `${isNew ? "Here's a new one! " : 'Thanks for being honest! '}${found}`;
       return h(
         'div',
@@ -224,6 +307,12 @@ const RUNG_TITLES: Record<EchoRung, string> = {
   fifthDown: 'A leap down',
   octaveUp: 'An octave up',
   octaveDown: 'An octave down',
+  fourthUp: 'A short leap up',
+  fourthDown: 'A short leap down',
+  sixthUp: 'A long leap up',
+  sixthDown: 'A long leap down',
+  halfUp: 'A half step up',
+  halfDown: 'A half step down',
 };
 
 /** The Echo progress map: a row of five squares per rung, one for each reference note. */
@@ -259,7 +348,7 @@ export function renderEchoMap(state: StudentState, now: number): HTMLElement {
                   title: text,
                   style: lvl === 'learning' ? `--fill: ${Math.round(100 * recall(it, now))}%` : undefined,
                 },
-                lvl === 'locked' ? '' : item.reference.letter,
+                lvl === 'locked' ? '' : `${item.reference.letter}${item.reference.octave === 4 ? '' : item.reference.octave}`,
               );
             }),
         ),
