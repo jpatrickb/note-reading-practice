@@ -230,7 +230,8 @@ test.describe('two tabs, one browser', () => {
     await expect(b.getByTestId('restore-done')).toBeVisible();
     // The window that restored is current at once: no "updated from another window" for its own restore.
     await b.waitForTimeout(300);
-    await expect(b.getByText(/updated from another window/i)).toHaveCount(0);
+    // (read once: `toHaveCount(0)` would wait for the note to fade and pass)
+    expect(await b.evaluate(() => document.querySelector('.toasts')?.textContent ?? '')).not.toMatch(/updated from another window/i);
     expect(medals(await read(b, LM))).toBe(medals(low));
     expect(medals(await read(b, NAME))).toBe(0); // the backup holds no Name It: exactly the backup is back
 
@@ -252,7 +253,7 @@ test.describe('two tabs, one browser', () => {
     await b.getByRole('button', { name: 'Back' }).click();
     // The window that restored is current: leaving the Save screen does not tell it about a change "from another window".
     await expect(b.getByRole('button', { name: /Start/ })).toBeVisible();
-    await expect(b.getByText(/updated from another window/i)).toHaveCount(0);
+    expect(await b.evaluate(() => document.querySelector('.toasts')?.textContent ?? '')).not.toMatch(/updated from another window/i);
     await startLetters(b);
     await answer(b, 1);
     expect(sumN(await read(b, LM))).toBeGreaterThan(sumN(low));
