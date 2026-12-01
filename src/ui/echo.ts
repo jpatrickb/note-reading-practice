@@ -173,6 +173,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
 
   return new PlayShell<string>(host, {
     unit: 'keys',
+    earGroups: ['echo'],
     screenClass: 'echo',
     cardClass: 'staff-card lm-card',
     promptEl,
