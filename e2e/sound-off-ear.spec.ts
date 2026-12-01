@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { expectMenu, openGame } from './support/menu';
 
 // One rule for every by-ear lane: a session started with the sound off leaves the ear lanes out; if the sound goes off
 // while an ear question is up, it cannot be answered blind but can always be left (no score), and the rest of the session
@@ -32,9 +33,7 @@ async function seedSnow(page: Page, muted: boolean) {
 
 async function startSnow(page: Page) {
   await page.goto('/');
-  await page.locator('.mode-card[data-mode="snow"]').click();
-  await page.getByRole('button', { name: 'Treble', exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'snow', 'Treble');
   await skipPlacement(page);
 }
 
@@ -93,8 +92,7 @@ test('Snowman: sound goes off during a hear question: no blind answer, a way out
 test('Echo with the sound off keeps its message and can be left through the X', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true })));
   await page.goto('/');
-  await page.getByRole('radio', { name: /Echo/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'echo');
   await skipPlacement(page);
   await expect(page.getByTestId('echo-status')).toContainText('or the X to go back');
   const before = await saved(page);
@@ -103,5 +101,5 @@ test('Echo with the sound off keeps its message and can be left through the X', 
   await expect(page.getByTestId('echo-status')).toContainText('needs sound');
   expect(await saved(page)).toBe(before);
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await expect(page.getByRole('heading', { name: /What do you want to practice/ })).toBeVisible();
+  await expectMenu(page);
 });

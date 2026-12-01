@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame } from './support/menu';
 
 // Name It with sharps and flats (issue #34): a seeded save with only one accidental open, so the question is
 // known. Touch and keyboard both answer; an enharmonic spelling is wrong with the gentle wording.
@@ -19,8 +20,7 @@ async function seedOnly(page: Page, itemId: string) {
     [itemId, ids] as const,
   );
   await page.goto('/');
-  await page.getByRole('button', { name: 'Treble', exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name', 'Treble');
   await skipPlacement(page);
   await expect(page.locator('svg.staff')).toHaveAttribute('data-note', itemId.split(':')[2]!);
 }

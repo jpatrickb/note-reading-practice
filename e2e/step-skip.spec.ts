@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { openGame } from './support/menu';
 
 // Step or Skip: two notes on a staff, named 2nd to 8th on a seven-button pad.
 
@@ -24,8 +25,7 @@ async function steadyReactionTime(page: Page) {
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Step or Skip/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'steps');
   await skipPlacement(page);
 }
 

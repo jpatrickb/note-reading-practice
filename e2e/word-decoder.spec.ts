@@ -1,10 +1,10 @@
 import { type Page, expect, test } from '@playwright/test';
+import { gameTile, openGame } from './support/menu';
 
 // Word Decoder: a phrase of notes spells a word; the kid names each note in turn. Needs Name It
 // progress first, so these tests seed a made-up Name It learner model with silver treble notes.
 
 const SILVER_TREBLE = ['G4', 'C4', 'A4', 'F4', 'E4', 'B4', 'D4', 'C5', 'D5']; // 9 silver notes
-const card = (page: Page, mode: string) => page.locator(`.mode-card[data-mode="${mode}"]`);
 
 async function seed(page: Page, silver: string[]) {
   await page.addInitScript((ids) => {
@@ -19,8 +19,7 @@ async function seed(page: Page, silver: string[]) {
 
 async function start(page: Page) {
   await page.goto('/');
-  await card(page, 'words').click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'words');
   await expect(page.getByTestId('wd-question')).toBeVisible();
 }
 
@@ -36,15 +35,15 @@ const wrongFor = (l: string) => (l === 'A' ? 'B' : 'A');
 
 test('is locked with a reason until Name It has a few silver notes', async ({ page }) => {
   await page.goto('/');
-  await expect(card(page, 'words')).toContainText('Learn a few more notes in Name It first!');
-  await expect(card(page, 'words')).toHaveAttribute('aria-disabled', 'true');
+  await expect(gameTile(page, 'words')).toContainText('Learn a few more notes in Name It first!');
+  await expect(gameTile(page, 'words')).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('is offered once there are silver notes', async ({ page }) => {
   await seed(page, SILVER_TREBLE);
   await page.goto('/');
-  await expect(card(page, 'words')).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(card(page, 'words')).toContainText('Read the notes, spell a word');
+  await expect(gameTile(page, 'words')).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(gameTile(page, 'words')).toHaveAttribute('aria-label', /Read the notes, spell a word/);
 });
 
 test('decoding a word: the cursor moves along, the blanks fill, and the word is revealed', async ({ page }) => {

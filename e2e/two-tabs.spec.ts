@@ -2,6 +2,7 @@ import { type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { decodeProfile, encodeProfile } from '../src/core/codec';
 import type { StudentState } from '../src/core/engine';
 import { GOLDEN_CODES } from '../tests/fixtures/codes';
+import { expectMenu, openGame, openTool } from './support/menu';
 
 // Two tabs of one browser share storage (#154). Each keeps its own in-memory progress, so saving used to
 // let the last tab win. Pages of ONE context share localStorage, like two Safari tabs.
@@ -62,8 +63,7 @@ async function question(page: Page): Promise<string> {
 }
 
 async function startLetters(page: Page) {
-  await page.getByRole('radio', { name: /Letter Math/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'letters');
   const skip = page.getByTestId('placement-skip');
   if (await skip.isVisible()) await skip.click();
 }
@@ -92,7 +92,7 @@ const toasts = (page: Page): Promise<string[]> => page.evaluate(() => (window as
 
 const stop = async (page: Page) => {
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+  await expectMenu(page);
 };
 
 /** A lower copy of Letter Math progress, as a progress code would carry it. */
@@ -111,11 +111,11 @@ function lowerLetters(): StudentState {
 const lowCode = () => encodeProfile({ letters: lowerLetters() }, Date.now());
 
 async function importCode(page: Page, code: string) {
-  await page.getByRole('button', { name: /Save/ }).first().click();
+  await openTool(page, /Save/);
   await page.getByLabel('Progress code to load').fill(code);
   await page.getByRole('button', { name: 'Load…' }).click();
   await page.getByTestId('confirm-import').click();
-  await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+  await expectMenu(page);
 }
 
 test.describe('two tabs, one browser', () => {
@@ -222,7 +222,7 @@ test.describe('two tabs, one browser', () => {
     expect(sumN(await read(a, LM))).toBe(sumN(low));
     // Its Save screen offers the code of what is stored now, not of what was replaced.
     await a.getByRole('button', { name: 'Home', exact: true }).click();
-    await a.getByRole('button', { name: /Save/ }).first().click();
+    await openTool(a, /Save/);
     const code = await a.getByTestId('progress-code').inputValue();
     expect(medals(decodeProfile(code, Date.now()).letters!)).toBe(medals(low));
   });
@@ -231,7 +231,7 @@ test.describe('two tabs, one browser', () => {
     const { a, b } = await twoTabs(context, { letters: played.letters! }, { deafB: true });
     const low = decodeProfile(lowCode(), Date.now()).letters!;
     await importCode(a, lowCode());
-    await b.getByRole('button', { name: /Save/ }).first().click(); // B never heard: leaving for Save must still refresh it
+    await openTool(b, /Save/); // B never heard: leaving for Save must still refresh it
     const code = await b.getByTestId('progress-code').inputValue();
     expect(medals(decodeProfile(code, Date.now()).letters!)).toBe(medals(low));
   });
@@ -243,7 +243,7 @@ test.describe('two tabs, one browser', () => {
     await startLetters(a);
     await question(a);
 
-    await b.getByRole('button', { name: /Save/ }).first().click();
+    await openTool(b, /Save/);
     await b.getByTestId('restore-start').click();
     await b.getByTestId('restore-confirm').click();
     await expect(b.getByTestId('restore-done')).toBeVisible();
@@ -271,7 +271,7 @@ test.describe('two tabs, one browser', () => {
     await stop(a);
     await b.getByRole('button', { name: 'Back' }).click();
     // The window that restored is current: leaving the Save screen does not tell it about a change "from another window".
-    await expect(b.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(b);
     expect(await b.evaluate(() => document.querySelector('.toasts')?.textContent ?? '')).not.toMatch(/updated from another window/i);
     await startLetters(b);
     await answer(b, 1);
@@ -285,7 +285,7 @@ test.describe('two tabs, one browser', () => {
     await answer(a, 4);
     await stop(a);
     const aN = sumN(await read(a, LM));
-    await b.getByRole('button', { name: /Save/ }).first().click();
+    await openTool(b, /Save/);
     await b.getByTestId('restore-start').click();
     await b.getByTestId('restore-confirm').click();
     await expect(b.getByTestId('restore-done')).toBeVisible();
@@ -295,7 +295,7 @@ test.describe('two tabs, one browser', () => {
 
   test('settings: a change in one tab does not revert another tab’s change', async ({ context }) => {
     const { a, b } = await twoTabs(context);
-    await a.getByRole('button', { name: /Theme/ }).click();
+    await openTool(a, /Theme/);
     await a.getByRole('radio', { name: 'Space' }).click();
     await a.getByRole('button', { name: 'Done' }).click();
     // B has no idea; it turns the sound off.
@@ -308,7 +308,7 @@ test.describe('two tabs, one browser', () => {
   test('an idle tab takes the other tab’s numbers without being rebuilt: no toast, no focus jump, and they are there when it next shows them', async ({ context }) => {
     const { a, b } = await twoTabs(context);
     await b.evaluate(() => {
-      const el = document.querySelector('button.primary') as HTMLElement;
+      const el = document.querySelector('.nm-game') as HTMLElement;
       el.setAttribute('data-mark', 'kept');
       el.focus();
     });
@@ -316,7 +316,7 @@ test.describe('two tabs, one browser', () => {
     await b.waitForTimeout(600);
     expect(await b.evaluate(() => document.activeElement?.getAttribute('data-mark'))).toBe('kept'); // the same node: home was not rebuilt
     await expect(b.locator('.toast')).toHaveCount(0);
-    await b.getByRole('button', { name: /Save/ }).first().click();
+    await openTool(b, /Save/);
     await b.getByRole('button', { name: 'Back' }).click();
     await expect(b.locator('.pill[aria-label$="silver"]').first()).not.toHaveAttribute('aria-label', '0 gold, 0 silver');
     await expect(b.getByText(/replaced in another window/i)).toHaveCount(0);
@@ -328,8 +328,7 @@ test.describe('two tabs, one browser', () => {
     await answer(a, 3);
     const aN = sumN(await read(a, LM));
 
-    await b.getByRole('radio', { name: /Letter Math/ }).click();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     await expect(b.getByTestId('play-elsewhere')).toContainText('playing in another window');
     await expect(a.getByTestId('lm-question')).toBeVisible(); // A is untouched while B only asks
     await b.getByTestId('play-here').click();
@@ -348,14 +347,13 @@ test.describe('two tabs, one browser', () => {
     const { a, b } = await twoTabs(context);
     await startLetters(a);
     await answer(a, 1);
-    await b.getByRole('radio', { name: /Letter Math/ }).click();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     await b.getByTestId('play-not-now').click();
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
-    await expect(b.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(b);
     await expect(a.getByTestId('lm-question')).toBeVisible();
     await stop(a); // the lock is let go
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     const skip = b.getByTestId('placement-skip');
     if (await skip.isVisible()) await skip.click();
     await question(b);
@@ -366,8 +364,7 @@ test.describe('two tabs, one browser', () => {
     const { a, b } = await twoTabs(context, {}, { lock: 'heartbeat' });
     await startLetters(a);
     await answer(a, 2);
-    await b.getByRole('radio', { name: /Letter Math/ }).click();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     await expect(b.getByTestId('play-elsewhere')).toBeVisible();
     await b.getByTestId('play-here').click();
     // Told by the storage event, not by the next beat (3 s later).
@@ -405,8 +402,7 @@ test.describe('two tabs, one browser', () => {
     const { a, b } = await twoTabs(context);
     await startLetters(a);
     await answer(a, 1);
-    await b.getByRole('radio', { name: /Letter Math/ }).click();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     await expect(b.getByTestId('play-elsewhere')).toBeVisible();
     // Everything behind the question is inert and hidden from screen readers.
     await expect(b.locator('[inert][aria-hidden=true]')).toHaveCount(1);
@@ -414,9 +410,11 @@ test.describe('two tabs, one browser', () => {
       await b.keyboard.press('Tab');
       expect(await b.evaluate(() => !!document.activeElement?.closest('[data-testid=play-elsewhere]'))).toBe(true);
     }
-    // A second Start from behind (a script, or a screen reader) does not stack a second question or start a second game.
-    await b.evaluate(() => (document.querySelector('.primary') as HTMLElement | null)?.click());
+    // A second start from behind (a script, or a screen reader) does not stack a second question or start a second game.
+    await b.evaluate(() => (document.querySelector('.nm-game[data-game="name"]') as HTMLElement | null)?.click());
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(1);
+    // (that script tap started the menu's short tap-swallowing window; Escape is a click on "Not now", so let it pass first)
+    await expect(b.locator('html')).not.toHaveAttribute('data-taps-held', 'true');
     await b.keyboard.press('Escape');
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
     await expect(b.getByTestId('lm-question')).toHaveCount(0); // B is not playing
@@ -434,8 +432,7 @@ test.describe('two tabs, one browser', () => {
     const { a, b } = await twoTabs(context);
     await startLetters(a);
     await answer(a, 1);
-    await b.getByRole('radio', { name: /Letter Math/ }).click();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     await b.getByTestId('play-here').dblclick(); // two quick taps: still one yes
     const skip = b.getByTestId('placement-skip');
     await expect(skip.or(b.getByTestId('lm-question'))).toBeVisible({ timeout: 2500 });
@@ -450,16 +447,14 @@ test.describe('two tabs, one browser', () => {
 
   test('letting go of the placement offer lets the other window start with no question; the offer itself holds the lock', async ({ context }) => {
     const { a, b } = await twoTabs(context);
-    await a.getByRole('radio', { name: /Letter Math/ }).click();
-    await a.getByRole('button', { name: /Start/ }).click();
+    await openGame(a, 'letters');
     await expect(a.getByTestId('placement-offer')).toBeVisible();
-    await b.getByRole('radio', { name: /Letter Math/ }).click();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     await expect(b.getByTestId('play-elsewhere')).toBeVisible();
     await b.getByTestId('play-not-now').click();
     await a.getByRole('button', { name: 'Back' }).click();
-    await expect(a.getByRole('button', { name: /Start/ })).toBeVisible();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await expectMenu(a);
+    await openGame(b, 'letters');
     await expect(b.getByTestId('play-elsewhere')).toHaveCount(0);
     await expect(b.getByTestId('placement-offer')).toBeVisible();
   });
@@ -467,7 +462,7 @@ test.describe('two tabs, one browser', () => {
   test('a window that gains focus with nothing new is not rebuilt', async ({ context }) => {
     const { b } = await twoTabs(context);
     await b.evaluate(() => {
-      const el = document.querySelector('button.primary') as HTMLElement;
+      const el = document.querySelector('.nm-game') as HTMLElement;
       el.setAttribute('data-mark', 'kept');
       el.focus();
     });
@@ -479,8 +474,7 @@ test.describe('two tabs, one browser', () => {
   test('a window that never heard about the other one still starts from the newest progress (no placement offer for a lane another window played)', async ({ context }) => {
     const { a, b } = await twoTabs(context, {}, { deafB: true });
     await a.evaluate((json) => localStorage.setItem('nrp:v1:state:letters', json), JSON.stringify(played.letters!));
-    await b.getByRole('radio', { name: /Letter Math/ }).click();
-    await b.getByRole('button', { name: /Start/ }).click();
+    await openGame(b, 'letters');
     // B's own copy of the lane is empty (it would offer the placement round); the stored progress says otherwise.
     await expect(b.getByTestId('lm-question')).toBeVisible();
     await expect(b.getByTestId('placement-offer')).toHaveCount(0);
@@ -543,8 +537,7 @@ test.describe('two tabs, one browser', () => {
 
   test('a load while the other tab sits on the placement offer: the offer carries on from the replacement', async ({ context }) => {
     const { a, b } = await twoTabs(context);
-    await a.getByRole('radio', { name: /Letter Math/ }).click();
-    await a.getByRole('button', { name: /Start/ }).click();
+    await openGame(a, 'letters');
     await expect(a.getByTestId('placement-offer')).toBeVisible();
     const low = decodeProfile(lowCode(), Date.now()).letters!;
     await importCode(b, lowCode());
@@ -600,7 +593,7 @@ test.describe('two tabs with sync on', () => {
     return { a, b };
   }
   const syncNow = async (page: Page) => {
-    await page.getByRole('button', { name: /Save/ }).first().click();
+    await openTool(page, /Save/);
     await page.getByTestId('sync-now').click();
   };
 
@@ -629,7 +622,7 @@ test.describe('two tabs with sync on', () => {
     const { a, b } = await syncTabs(context, api, { letters: played.letters! }, true); // A misses the storage event: only the round's own check can stop it
     let release!: () => void;
     api.hold = new Promise<void>((r) => (release = r));
-    await a.getByRole('button', { name: /Save/ }).first().click();
+    await openTool(a, /Save/);
     await a.getByTestId('sync-now').click(); // A's round starts and waits on the service
     await importCode(b, lowCode()); // meanwhile B replaces the progress on purpose
     release();
