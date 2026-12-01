@@ -86,6 +86,10 @@ function viewOf(t: Tune, bars?: readonly number[]): View {
   return v;
 }
 
+/** Open notes shown at once on the input staff: a phone's staff is too narrow for more. */
+const PHONE_PER_PAGE = 6;
+const PER_PAGE = 9;
+
 export function renderCompose(o: ComposeOptions): HTMLElement {
   const root = h('main', { class: 'screen compose', 'data-testid': 'compose' });
   const mastered = (clef: Clef) => masteredPitches(o.name, clef);
@@ -176,6 +180,8 @@ export function renderCompose(o: ComposeOptions): HTMLElement {
       highPos: high,
       onAnswer: () => {},
       pick: {
+        // Few ghosts at once on a phone, so each one is a target a finger can hit (#134).
+        perPage: window.matchMedia?.('(max-width: 700px)').matches ? PHONE_PER_PAGE : PER_PAGE,
         isOpen: (pos) => open.has(idAt(pos)),
         onPick: (pos) => {
           const id = idAt(pos);

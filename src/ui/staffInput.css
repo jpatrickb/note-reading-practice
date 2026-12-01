@@ -91,3 +91,22 @@
 @keyframes open-pulse {
   50% { opacity: 0.3; }
 }
+
+/* Pages of open notes (compose, many notes open): two big buttons and a label under the staff. */
+.staff-input__pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.staff-input__pager-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 4px 14px;
+}
+.staff-input__pager-label {
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
