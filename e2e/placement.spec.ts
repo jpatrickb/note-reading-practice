@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { budget } from './support/budget';
+import { openGame, openTool } from './support/menu';
 
 // The placement round (issue #32): offered on a fresh lane, low-pressure, and then a normal session.
 
@@ -7,8 +8,7 @@ const result = (page: Page) => page.getByTestId('placement-result');
 
 async function startNameIt(page: Page) {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Treble', exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name', 'Treble');
 }
 
 /** Answer every placement question (right: the note's letter; else "?") until the result shows. */
@@ -47,7 +47,7 @@ test('a fresh lane offers placement, and a kid who knows their notes starts high
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   await expect(page.getByTestId('placement-hint')).toHaveCount(0);
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await page.getByRole('button', { name: /My progress/ }).click();
+  await openTool(page, /My progress/);
   expect(await openKeys(page).count()).toBeGreaterThan(5);
   await expect(page.locator('.key[data-level="silver"], .key[data-level="gold"]')).toHaveCount(0);
 });
@@ -68,7 +68,7 @@ test('the offer does not appear on a lane with progress', async ({ page }) => {
   const letter = (await page.locator('svg.staff').getAttribute('data-note'))![0]!;
   await page.locator(`[data-answer="${letter}"]`).click();
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await expect(page.getByTestId('placement-offer')).toHaveCount(0);
   await expect(page.locator('.pad__key').first()).toBeVisible();
 });
@@ -86,15 +86,14 @@ test('quitting the round leaves the lane fresh, so the offer comes back', async 
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   await page.locator('[data-answer="?"]').click();
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await expect(page.getByTestId('placement-offer')).toBeVisible();
 });
 
 test('Letter Math offers placement too, and "?" all the way starts at the beginning', async ({ page }) => {
   test.setTimeout(budget(90_000));
   await page.goto('/');
-  await page.getByRole('radio', { name: /Letter Math/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'letters');
   await page.getByRole('button', { name: 'Show me what you know' }).click();
   for (let i = 0; i < 20 && !(await result(page).isVisible()); i++) {
     await expect(page.locator('.pad__key:not([disabled])').first().or(result(page))).toBeVisible();
@@ -111,7 +110,7 @@ test('after quitting the round, "Start from the beginning" is a normal session w
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   await page.locator('[data-answer="?"]').click();
   await page.getByRole('button', { name: 'Stop and go home' }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await page.getByRole('button', { name: 'Start from the beginning' }).click();
   await expect(page.getByText('✨ New note!')).toBeVisible();
   const letter = (await page.locator('svg.staff').getAttribute('data-note'))![0]!;
@@ -129,9 +128,7 @@ const diatonic = (note: string) => LETTERS.indexOf(note[0]!) + 7 * Number(note.s
 
 async function startMode(page: Page, mode: 'place' | 'catch' | 'k2s') {
   await page.goto('/');
-  await page.locator(`.mode-card[data-mode="${mode}"]`).click();
-  await page.getByRole('button', { name: 'Treble', exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, mode, 'Treble');
 }
 
 /** Answer one Place It / Note Catcher question correctly, or with "?". */
@@ -192,7 +189,7 @@ for (const [mode, name, answer, cells] of [
     await page.getByRole('button', { name: /Let's play/ }).click();
     await expect(page.getByTestId('placement-hint')).toHaveCount(0);
     await page.getByRole('button', { name: 'Stop and go home' }).click();
-    await page.getByRole('button', { name: /My progress/ }).click();
+    await openTool(page, /My progress/);
     expect(await page.locator(`${cells}:not([data-level="locked"])`).count()).toBeGreaterThan(5);
     await expect(page.locator(`${cells}[data-level="silver"], ${cells}[data-level="gold"]`)).toHaveCount(0);
   });
@@ -203,7 +200,7 @@ for (const [mode, name, answer, cells] of [
     await answer(page, 'idk');
     await page.getByTestId('continue').click();
     await page.getByRole('button', { name: 'Stop and go home' }).click();
-    await page.getByRole('button', { name: /Start/ }).click();
+    await openGame(page, 'name');
     await expect(page.getByTestId('placement-offer')).toHaveCount(0);
   });
 }

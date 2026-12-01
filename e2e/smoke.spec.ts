@@ -2,11 +2,12 @@
 // read-only apart from the visitor's own browser storage.
 import { expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame, openTool } from './support/menu';
 
 test('@smoke home loads and a question can be answered', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /Note Reader/ })).toBeVisible();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'name');
   await skipPlacement(page);
   const staff = page.locator('svg.staff');
   await expect(staff).toBeVisible();
@@ -17,7 +18,7 @@ test('@smoke home loads and a question can be answered', async ({ page }) => {
 
 test('@smoke save screen renders a QR progress code', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /Save/ }).click();
+  await openTool(page, /Save/);
   await expect(page.locator('.qr svg')).toBeVisible();
 });
 

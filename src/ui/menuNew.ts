@@ -77,8 +77,11 @@ function swallowTaps(ms = BLOCK_MS): void {
     if (e.cancelable) e.preventDefault();
   };
   for (const k of kinds) document.addEventListener(k, stop, true);
+  // Tests wait for this to go (e2e/support/menu.ts), so they never tap into the swallowed moment.
+  document.documentElement.dataset.tapsHeld = 'true';
   window.setTimeout(() => {
     for (const k of kinds) document.removeEventListener(k, stop, true);
+    delete document.documentElement.dataset.tapsHeld;
   }, ms + 30);
 }
 

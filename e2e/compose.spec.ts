@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { budget } from './support/budget';
+import { openGame } from './support/menu';
 
 // Compose sandbox: write a tune with the notes you have mastered, play it, keep it, share it.
 
@@ -16,7 +17,7 @@ async function seed(page: Page, silver: string[]) {
 }
 const open = async (page: Page) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /Compose/ }).click();
+  await openGame(page, 'compose');
 };
 /**
  * Tap a note the way a child does: on its ghost when it is open (taps pick the nearest ghost, #134), else along its
@@ -84,7 +85,7 @@ test('compose, edit, play, save, reload, share and open the link', async ({ page
   await page.getByTestId('compose-save').click();
   await expect(page.getByTestId('compose-hint')).toContainText('Saved');
   await page.reload();
-  await page.getByRole('button', { name: /Compose/ }).click();
+  await openGame(page, 'compose');
   await page.getByTestId('compose-tunes').click();
   await expect(page.getByTestId('compose-saved')).toHaveCount(1);
   await page.getByTestId('compose-open').click();
@@ -110,7 +111,7 @@ test('a broken saved tune and a broken link fail closed', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('nrp:v1:compose', '{oops'));
   await page.goto('/#tune=treble_4/4_80_Z9q');
   await expect(page.getByRole('heading', { name: 'Note Reader' })).toBeVisible();
-  await page.getByRole('button', { name: /Compose/ }).click();
+  await openGame(page, 'compose');
   await page.getByTestId('compose-tunes').click();
   await expect(page.getByTestId('compose-saved')).toHaveCount(0);
 });

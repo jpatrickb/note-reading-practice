@@ -6,6 +6,7 @@ import type { StudentState } from '../src/core/engine';
 import { codeFromHash } from '../src/core/progress-qr';
 import * as frozen from '../tests/fixtures/codec-v3-frozen';
 import { GOLDEN_CODES } from '../tests/fixtures/codes';
+import { expectMenu, openTool } from './support/menu';
 
 // Progress codes saved by earlier builds (v1/v2) must keep loading in the real app.
 
@@ -18,7 +19,7 @@ for (const key of ['v1Played', 'v2Played', 'v2Full'] as const) {
     await expect(page.getByText(`Name It: 🥇 ${gold} gold and 🥈 ${silver} silver`)).toBeVisible();
     await expect(page.getByTestId('import-error')).toHaveCount(0);
     await page.getByTestId('confirm-import').click();
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
   });
 }
 
@@ -49,7 +50,7 @@ test.describe('a code with gold keys', () => {
       [JSON.stringify(played.name), JSON.stringify(played.letters)],
     );
     await page.goto('/');
-    await page.getByRole('button', { name: /Save/ }).click();
+    await openTool(page, /Save/);
     code = await page.getByTestId('progress-code').inputValue();
   });
 
@@ -108,7 +109,7 @@ test.describe('a code with gold keys', () => {
     await expect(page.getByText(importText.letters)).toBeVisible();
     await expect(page.getByTestId('import-error')).toHaveCount(0);
     await page.getByTestId('confirm-import').click();
-    await expect(page.getByRole('button', { name: /Start/ })).toBeVisible();
+    await expectMenu(page);
   });
 
   test('imports from an all-uppercase QR link', async ({ browser }) => {
@@ -127,7 +128,7 @@ test.describe('a code with gold keys', () => {
 
   test('imports from the text code pasted on the Save screen', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: /Save/ }).click();
+    await openTool(page, /Save/);
     await page.getByLabel('Progress code to load').fill(code);
     await page.getByRole('button', { name: 'Load…' }).click();
     await expect(page.getByText(importText.name)).toBeVisible();
@@ -141,7 +142,7 @@ test.describe('a code with gold keys', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
     await page.evaluate((n) => localStorage.setItem('nrp:debug:qrBudget', String(n)), code.length - 1);
     await page.reload();
-    await page.getByRole('button', { name: /Save/ }).click();
+    await openTool(page, /Save/);
     await expect(page.getByTestId('qr-fallback')).toBeVisible();
     await expect(page.locator('.qr')).toHaveCount(0);
     expect(await page.getByTestId('progress-code').inputValue()).toBe(code);
@@ -153,7 +154,7 @@ test.describe('a code with gold keys', () => {
 
   test('imports from a whole link pasted on the Save screen', async ({ page, baseURL }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: /Save/ }).click();
+    await openTool(page, /Save/);
     await page.getByLabel('Progress code to load').fill(`${new URL('/', baseURL).href}#import32=${codeToBase32(code)}`);
     await page.getByRole('button', { name: 'Load…' }).click();
     await expect(page.getByText(importText.name)).toBeVisible();

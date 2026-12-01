@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test';
+import { gameTile, openGame } from './support/menu';
 
 // Melody Boss: read a phrase, play it on the piano, hear it come alive. Needs Name It progress, so these
 // tests seed a made-up Name It learner model with silver treble notes (as the Word Decoder tests do).
@@ -7,7 +8,6 @@ import { type Page, expect, test } from '@playwright/test';
 test.use({ reducedMotion: 'reduce' });
 
 const SILVER_TREBLE = ['G4', 'C4', 'A4', 'F4', 'E4', 'B4', 'D4', 'C5', 'D5'];
-const card = (page: Page, mode: string) => page.locator(`.mode-card[data-mode="${mode}"]`);
 const key = (page: Page, note: string) => page.locator(`.piano [data-note="${note}"]`);
 
 async function seed(page: Page, silver: string[]) {
@@ -23,8 +23,7 @@ async function seed(page: Page, silver: string[]) {
 
 async function start(page: Page) {
   await page.goto('/');
-  await card(page, 'melody').click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'melody');
   await expect(page.getByTestId('mb-question')).toBeVisible();
 }
 
@@ -36,15 +35,15 @@ async function pitches(page: Page): Promise<string[]> {
 
 test('is locked with a reason until Name It has silver notes', async ({ page }) => {
   await page.goto('/');
-  await expect(card(page, 'melody')).toContainText('Name It');
-  await expect(card(page, 'melody')).toHaveAttribute('aria-disabled', 'true');
+  await expect(gameTile(page, 'melody')).toContainText('Name It');
+  await expect(gameTile(page, 'melody')).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('is offered once there are silver notes', async ({ page }) => {
   await seed(page, SILVER_TREBLE);
   await page.goto('/');
-  await expect(card(page, 'melody')).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(card(page, 'melody')).toContainText('Read a tune, make music');
+  await expect(gameTile(page, 'melody')).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(gameTile(page, 'melody')).toHaveAttribute('aria-label', /Read a tune, make music/);
 });
 
 test('a clean phrase: the cursor follows the taps, then the tune comes alive', async ({ page }, info) => {

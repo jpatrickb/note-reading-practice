@@ -1,6 +1,7 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
 import { budget } from './support/budget';
+import { openGame } from './support/menu';
 
 // Key to Staff: a key lights up on the piano; tap where it goes on the staff.
 
@@ -10,9 +11,7 @@ const diatonic = (note: string) => LETTERS.indexOf(note[0]!) + 7 * Number(note.s
 
 async function start(page: Page, clef: 'Treble' | 'Bass' | 'Both' = 'Both') {
   await page.goto('/');
-  await page.locator('.mode-card[data-mode="k2s"]').click();
-  await page.getByRole('button', { name: clef, exact: true }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'k2s', clef);
   await skipPlacement(page);
 }
 
@@ -29,13 +28,10 @@ async function tapPos(page: Page, pos: number) {
   await page.locator(`.staff-input:not([hidden]) .staff-input__hit[data-pos="${pos}"]`).click();
 }
 
-test('Key to Staff is on the home screen under Find keys, with the clef picker', async ({ page }) => {
+test('Key to Staff is on the home screen under Find keys, and the clef switch is there for it', async ({ page }) => {
   await page.goto('/');
-  const card = page.locator('.mode-card[data-mode="k2s"]');
-  await expect(card).toContainText('Key to Staff');
-  await card.click();
-  await expect(card).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByRole('group', { name: 'Clef' })).toBeVisible();
+  await expect(page.locator('.nm-row[data-group="keys"]').locator('[data-game="k2s"]')).toContainText('Key to Staff');
+  await expect(page.getByRole('group', { name: 'Clef for reading games' })).toBeVisible();
 });
 
 test('the lit key is in view, the keys carry no names, and middle C keeps its anchor', async ({ page }) => {

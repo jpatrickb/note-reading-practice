@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
+import { openGame } from './support/menu';
 
 // Key Signatures: a signature on the staff, answered with the letter pad and its ♯/♭ keys.
 
@@ -25,8 +26,7 @@ const itemId = async (page: Page) => (await page.getByTestId('ks-question').getA
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Key Signatures/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'keysig');
   await skipPlacement(page);
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
 }

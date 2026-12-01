@@ -1,6 +1,7 @@
 import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { type StudentState } from '../src/core/engine';
 import { GOLDEN_CODES } from '../tests/fixtures/codes';
+import { openTool } from './support/menu';
 
 // Restore from before the last sync (#138), with /api/* mocked (never the real service): a second device
 // joins, the merge keeps a backup, and the Save screen can put it back (and undo that). Old and new home menu.
@@ -59,7 +60,7 @@ async function device(browser: Browser, api: Api, menu: 'old' | 'new', progress:
 async function openSave(page: Page): Promise<void> {
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   if (await menu.isVisible()) await menu.click();
-  await page.getByRole('button', { name: /Save/ }).first().click();
+  await openTool(page, /Save/);
   await expect(page.getByTestId('sync-card')).toBeVisible();
 }
 
