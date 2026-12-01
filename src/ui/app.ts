@@ -10,6 +10,7 @@ import { placementLane } from '../core/placementFlow';
 import { type Session, startSession, summarize } from '../core/session';
 import { type SyncDeps, type SyncOutcome, backupProfile, joinSync, startSync } from '../core/syncClient';
 import { SyncManager } from '../core/syncManager';
+import { restoreBackup, restoreOffer } from '../core/syncRestore';
 import {
   DEFAULT_MODE,
   type Settings,
@@ -35,6 +36,7 @@ import { renderNewMenu } from './menuNew';
 import { renderPlacementOffer, renderPlacementResult } from './placementScreens';
 import { modeById, registeredModes } from './modes';
 import type { PlayHost, PlayShell } from './playShell';
+import { renderRestoreCard } from './restoreCard';
 import { renderJoinScreen, renderSyncCard } from './syncCard';
 import { recordClean } from '../core/songPlay';
 import { newlyUnlocked, SONGS, type Song, songUnlocked } from '../core/songs';
@@ -47,6 +49,8 @@ import { type IconName, icon, medal } from './world/icons';
 import { renderMascot, setMood } from './world/mascots';
 import type { Medal } from './world/playChrome';
 import { setCalm, setWorldMode } from './world/world';
+
+const BUILD_TIME = typeof __BUILD_TIME__ === 'number' ? __BUILD_TIME__ : 0;
 
 type Screen = 'compose' | 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'join' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
 type ClefChoice = 'treble' | 'bass' | 'both';
@@ -728,6 +732,16 @@ export class App {
         start: () => this.startSyncing(),
         join: (code) => this.joinSyncing(code),
       }),
+      renderRestoreCard({
+        offer: () => restoreOffer(localStorage, this.profile, this.now(), BUILD_TIME),
+        syncOn: () => this.sync.code !== null,
+        now: () => this.now(),
+        restore: () => this.restoreSyncBackup(),
+        done: (message) => {
+          this.toast(message, 'unlock');
+          this.go('save');
+        },
+      }),
       h(
         'section',
         { class: 'card' },
@@ -771,6 +785,28 @@ export class App {
         ),
       ),
     );
+  }
+
+  /** Put back the progress from before the last sync (#138). Sync goes off first: on, it would merge straight back. */
+  private restoreSyncBackup(): { ok: boolean; message: string } {
+    const wasOn = this.sync.code !== null;
+    const out = restoreBackup(localStorage, this.profile, this.now(), BUILD_TIME, {
+      beforeApply: () => this.sync.disable(),
+      apply: (p) => {
+        this.profile = p;
+        saveProfile(localStorage, p);
+      },
+    });
+    switch (out.kind) {
+      case 'restored':
+        return { ok: true, message: wasOn ? 'Restored. Sync is now off on this device.' : 'Restored. You can switch back the same way.' };
+      case 'nospace':
+        return { ok: false, message: 'There is not enough room on this device to keep your current progress safe first, so nothing was changed.' };
+      case 'same':
+        return { ok: false, message: 'That copy is the same as your progress now, so nothing changed.' };
+      default:
+        return { ok: false, message: 'That copy could not be used, so nothing was changed. Your progress is safe on this device.' };
+    }
   }
 
   private renderJoin(): HTMLElement {
