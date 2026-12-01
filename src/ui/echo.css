@@ -60,8 +60,17 @@
   grid-template-columns: repeat(5, 1fr);
 }
 
-/* A black key picked by its first tap, waiting for the second. */
+/* A black key picked by its first tap, waiting for the second: a white ring AND a dark one (it shows on the black key and on the
+   white keys behind it), and while a pick waits the black keys' hit areas shrink to their visible width, so a second tap
+   aimed at the white gap between them (what a child who has just noticed the ring does) lands on the white key. */
 .echo-input .piano__key.echo__picked {
-  outline: 3px solid var(--key-ink);
+  outline: 3px solid var(--key-white);
   outline-offset: -3px;
+  box-shadow: 0 0 0 2px var(--key-ink);
+}
+.echo-input .echo--picking .piano__keys {
+  --bw: calc(100% / var(--whites) * 0.58);
+}
+.echo-input .echo--picking .piano__key--black {
+  padding-inline: 0;
 }

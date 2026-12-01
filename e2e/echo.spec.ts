@@ -127,6 +127,10 @@ test('once a black-key target is open, every black key is a real answer on its s
   await key(page, 'F#4').click();
   await expect(page.getByTestId('echo-tip')).toContainText('again');
   await expect(page.getByTestId('continue')).toHaveCount(0);
+  await expect(page.locator('.echo__picked')).toHaveCount(1);
+  await key(page, 'F#4').click(); // a stutter within 400 ms: ignored, the pick stays
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  await page.waitForTimeout(450);
   await key(page, 'F#4').click();
   await expect(page.getByTestId('echo-tip')).toHaveText('');
   if (id === 'echo:halfUp:C') {
@@ -150,6 +154,7 @@ test('a half step up from C: the right answer is the black key C♯ and it is na
   }
   expect(await itemId(page)).toBe('echo:halfUp:C');
   await key(page, 'C#4').click();
+  await page.waitForTimeout(450);
   await key(page, 'C#4').click();
   await expect(page.locator('.piano__key--right')).toHaveCount(1);
 });

@@ -232,4 +232,19 @@ describe('Echo later rungs: honest listeners', () => {
     }
     console.log(rows.join('\n'));
   });
+
+  it('a black answer that takes a second tap (400 to 900 ms slower) does not slow honest listeners: silver on the black rung after 20 sessions', { timeout: 300000 }, () => {
+    const slow = (acc: number, extra: number): Policy<string> => {
+      const base = listener(acc);
+      return { ...base, answer: (id, t, e, sk, rng) => { const r = base.answer(id, t, e, sk, rng); return echoItem(id).target.acc ? { ...r, rtMs: r.rtMs + extra } : r; } };
+    };
+    const blackSilver = (state: StudentState) => ECHO.items.filter((i) => stageOf(i) === 2 && ['silver', 'gold'].includes(level(state.items[i.id]!))).length;
+    const rows: string[] = [];
+    for (const acc of [0.9, 0.95]) {
+      const means = [0, 400, 900].map((extra) => avg(SEEDS.slice(0, 20).map((seed) => blackSilver(runFrom(2, () => slow(acc, extra), seed, 20).state))));
+      rows.push(`listener ${acc}: black items (of 8) silver after 20 sessions with +0 / +400 / +900 ms on black answers: ${means.map((m) => m.toFixed(1)).join(' / ')}`);
+      expect(means[2]!, rows.at(-1)).toBeGreaterThanOrEqual(means[0]! - 0.5);
+    }
+    console.log(rows.join('\n'));
+  });
 });

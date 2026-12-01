@@ -21,6 +21,10 @@ import './echo.css';
 /** Beats the tapped key rings alone before the pair replays after an answer. */
 const TAPPED_KEY_LEAD_BEATS = 1.2;
 const MIDDLE_C_MIDI = midi(parseNote('C4'));
+/** A second tap on the same black key sooner than this is a stutter (a double tap meant for a white key): ignored, the pick stays. */
+export const DOUBLE_TAP_MS = 400;
+/** A picked black key is forgotten after this long without the second tap. */
+export const PICK_MS = 3000;
 
 /** What the kid reads when the sound is off. */
 export const NEEDS_SOUND = 'Echo needs sound! Tap the speaker button at the top to turn it on, or the X to go back.';
@@ -30,14 +34,14 @@ export function planEvents(item: EchoItem, lead = 0): NoteEvent[] {
   return playPlan(item, lead).map((p) => ({ midi: midi(p.note), beat: p.beat, beats: p.beats, voice: 'melody', vel: 0.9 }));
 }
 
-interface EchoInput extends AnswerInput<string> {
+export interface EchoInput extends AnswerInput<string> {
   /** Show the question: rebuild the piano around the reference. */
   show(item: EchoItem): void;
   /** The key tapped for the current question (null: none, or "?"). */
   given(): string | null;
 }
 
-function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: () => void, targetOf: (id: string) => string, blackOpen: () => boolean): EchoInput {
+export function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replayPair: () => void, targetOf: (id: string) => string, blackOpen: () => boolean): EchoInput {
   let piano: Piano | null = null;
   let keys: PianoKey[] = [];
   let item: EchoItem | null = null;
@@ -45,10 +49,28 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
   let open = false;
   let sawMuted = false;
   let picked: string | null = null;
+  let pickedAt = 0;
+  let pickTimer: ReturnType<typeof setTimeout> | undefined;
   const setPicked = (id: string | null) => {
     picked = id;
+    piano?.el.classList.toggle('echo--picking', !!id);
+    clearTimeout(pickTimer);
+    if (id) {
+      pickedAt = performance.now();
+      pickTimer = setTimeout(clearPick, PICK_MS);
+    }
     piano?.el.querySelectorAll('.echo__picked').forEach((b) => b.classList.remove('echo__picked'));
     if (id) piano?.el.querySelector(`[data-note="${id}"]`)?.classList.add('echo__picked');
+  };
+  /** Forget a picked black key (and its hint): after a replay, sound on/off, resize, hiding the page, 3 s, or any other key. */
+  function clearPick() {
+    if (!picked) return;
+    setPicked(null);
+    if (tip.textContent === BLACK_KEY_CONFIRM) tip.textContent = '';
+  }
+  const replay = () => {
+    clearPick();
+    replayPair();
   };
   const slot = h('div', { class: 'echo-input__piano' });
   const idk = h('button', { class: 'pad__key pad__idk echo__idk', 'data-answer': '?', 'aria-label': "I don't know", onClick: () => answer(null) }, '?');
@@ -81,8 +103,11 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       status.textContent = open ? 'Listen…' : '';
       status.classList.remove('echo__status--nosound');
     }
+    if (muted !== sawMutedNow) clearPick();
+    sawMutedNow = muted;
     sawMuted = open && muted;
   };
+  let sawMutedNow = synth.muted;
 
   function answer(a: string | null) {
     if (!open || synth.muted) return;
@@ -91,13 +116,20 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
     // but it answers on its SECOND tap, the same on every question: the black keys' hit areas cover most of the visible
     // white strip between them, and a tap aimed at a white key must not score as a wrong black one.
     const black = a !== null && !!parseNote(a).acc;
-    if (black && (!blackOpen() || picked !== a)) {
-      const open = blackOpen();
-      tip.textContent = open ? BLACK_KEY_CONFIRM : BLACK_KEY_TIP;
-      setPicked(open ? a : null);
+    if (black && !blackOpen()) {
+      tip.textContent = BLACK_KEY_TIP;
       synth.note(frequency(parseNote(a)));
       return;
     }
+    if (black && picked !== a) {
+      // The first tap is SILENT (a black key that sounded unscored could be auditioned, which white keys cannot): the ring
+      // and the words only.
+      tip.textContent = BLACK_KEY_CONFIRM;
+      setPicked(a);
+      return;
+    }
+    // A stutter: the same black key again within DOUBLE_TAP_MS is ignored (keeps the pick, makes no noise).
+    if (black && performance.now() - pickedAt < DOUBLE_TAP_MS) return;
     setPicked(null);
     tip.textContent = '';
     given = a;
@@ -113,6 +145,12 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
     if (wasMuted && !synth.muted && open) replay();
   };
   document.addEventListener('click', onClick);
+  const onHide = () => {
+    if (document.hidden) clearPick();
+  };
+  window.addEventListener('resize', clearPick);
+  window.addEventListener('orientationchange', clearPick);
+  document.addEventListener('visibilitychange', onHide);
 
   return {
     el,
@@ -129,7 +167,7 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       piano.highlight(midi(it.reference));
       piano.reveal([midi(it.reference), MIDDLE_C_MIDI], false);
       given = null;
-      picked = null;
+      setPicked(null);
       tip.textContent = '';
       status.classList.remove('echo__status--nosound');
       status.textContent = 'Listen…';
@@ -137,6 +175,7 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
     },
     setEnabled(enabled) {
       open = enabled;
+      if (!enabled) clearPick();
       if (enabled) {
         piano?.clearMarks();
         label(false);
@@ -163,6 +202,10 @@ function echoInput(synth: Synth, onAnswer: (a: string | null) => void, replay: (
       return e.key === '?' || e.key === '/' ? { answer: null } : undefined;
     },
     dispose() {
+      clearTimeout(pickTimer);
+      window.removeEventListener('resize', clearPick);
+      window.removeEventListener('orientationchange', clearPick);
+      document.removeEventListener('visibilitychange', onHide);
       document.removeEventListener('click', onClick);
       piano?.dispose();
     },
