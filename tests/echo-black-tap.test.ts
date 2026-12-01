@@ -24,13 +24,18 @@ function setup(blackOpen: boolean, itemId = 'echo:stepUp:C') {
   input.show(echoItem(itemId));
   input.setEnabled(true);
   const key = (id: string) => input.el.querySelector<HTMLButtonElement>(`[data-note="${id}"]`)!;
-  const tap = (id: string) => key(id).click();
+  /** A tap whose input event is stamped `ts` (default: now on the faked clock); the handler runs NOW, however late that is. */
+  const tap = (id: string, ts: number = performance.now()) => {
+    const e = new MouseEvent('click', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'timeStamp', { value: ts });
+    key(id).dispatchEvent(e);
+  };
   const tip = () => input.el.querySelector('[data-testid="echo-tip"]')!.textContent;
   const ringed = () => [...input.el.querySelectorAll('.echo__picked')].map((b) => (b as HTMLElement).dataset.note);
   return { input, synth, answers, replays: () => replays, tap, tip, ringed, key };
 }
 
-beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] }));
+beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] }));
 afterEach(() => {
   vi.useRealTimers();
   document.body.innerHTML = '';
@@ -186,5 +191,66 @@ describe('Echo black keys: the pick is forgotten', () => {
     t.tap('F#4');
     expect(t.ringed()).toEqual([]);
     expect(t.answers).toEqual([]);
+  });
+});
+
+describe('Echo black keys: slow devices (handlers that run late)', () => {
+  it('a quick double tap whose handlers both run 700 ms late is still a stutter: the gap is the events\' own', () => {
+    const t = setup(true);
+    const t0 = performance.now();
+    vi.advanceTimersByTime(700); // the first handler only runs now
+    t.tap('A#3', t0);
+    vi.advanceTimersByTime(300); // and the second handler runs even later, 1 s after the first tap happened
+    t.tap('A#3', t0 + 120); // but the finger touched it 120 ms after the first
+    expect(t.answers).toEqual([]);
+    expect(t.ringed()).toEqual(['A#3']);
+    expect(t.synth.notes).toEqual([]);
+  });
+
+  it('a deliberate second tap whose handler runs at once is an answer, however fast the handlers are', () => {
+    const t = setup(true);
+    const t0 = performance.now();
+    t.tap('A#3', t0);
+    t.tap('A#3', t0 + DOUBLE_TAP_MS + 10); // handler time is the same instant for both
+    expect(t.answers).toEqual(['A#3']);
+  });
+
+  it('the forgetting clock starts once the ring is painted, not when the finger lands', () => {
+    const t = setup(true);
+    t.tap('F#4');
+    vi.advanceTimersByTime(PICK_MS - 100); // two frames of paint delay at most (~32 ms with the fake rAF)
+    expect(t.ringed()).toEqual(['F#4']);
+    vi.advanceTimersByTime(300);
+    expect(t.ringed()).toEqual([]);
+  });
+
+  it('a second tap that comes after the pick expired only picks again; it never scores', () => {
+    const t = setup(true);
+    const t0 = performance.now();
+    t.tap('F#4', t0);
+    vi.advanceTimersByTime(PICK_MS * 3); // the timer fired and the pick is gone
+    t.tap('F#4', t0 + PICK_MS * 3);
+    expect(t.answers).toEqual([]);
+    expect(t.ringed()).toEqual(['F#4']);
+    // and if the timer was late (the handler still saw the pick), an event stamped too late is not an answer either
+    const u = setup(true);
+    const u0 = performance.now();
+    u.tap('F#4', u0);
+    u.tap('F#4', u0 + PICK_MS + 1);
+    expect(u.answers).toEqual([]);
+  });
+
+  it('every question: the same rules, with delayed handlers', () => {
+    for (const item of ECHO.items.slice(0, 8)) {
+      const t = setup(true, item.id);
+      const t0 = performance.now();
+      vi.advanceTimersByTime(900);
+      t.tap('D#4', t0);
+      t.tap('D#4', t0 + 80);
+      expect(t.answers).toEqual([]);
+      t.tap('D#4', t0 + 600);
+      expect(t.answers, `${item.id} ringed ${t.ringed()} tip ${t.tip()}`).toEqual(['D#4']);
+      document.body.innerHTML = '';
+    }
   });
 });

@@ -23,8 +23,11 @@ const TAPPED_KEY_LEAD_BEATS = 1.2;
 const MIDDLE_C_MIDI = midi(parseNote('C4'));
 /** A second tap on the same black key sooner than this is a stutter (a double tap meant for a white key): ignored, the pick stays. */
 export const DOUBLE_TAP_MS = 400;
-/** A picked black key is forgotten after this long without the second tap. */
-export const PICK_MS = 3000;
+/**
+ * A picked black key is forgotten after this long without the second tap. The clock starts once the ring has been painted,
+ * and a tap that comes too late only picks again: a missed second tap never scores.
+ */
+export const PICK_MS = 5000;
 
 /** What the kid reads when the sound is off. */
 export const NEEDS_SOUND = 'Echo needs sound! Tap the speaker button at the top to turn it on, or the X to go back.';
@@ -51,13 +54,24 @@ export function echoInput(synth: Synth, onAnswer: (a: string | null) => void, re
   let picked: string | null = null;
   let pickedAt = 0;
   let pickTimer: ReturnType<typeof setTimeout> | undefined;
+  // When a tap happened is read from the INPUT EVENT's own timestamp, not from when its handler got to run: on a slow
+  // device the handlers can lag by hundreds of ms, and a quick double tap must still look quick (and a deliberate one slow).
+  let eventTs = Number.NaN;
+  const stamp = (e: Event) => {
+    eventTs = e.timeStamp;
+  };
+  const tapTime = () => (Number.isNaN(eventTs) ? performance.now() : eventTs);
   const setPicked = (id: string | null) => {
     picked = id;
     piano?.el.classList.toggle('echo--picking', !!id);
     clearTimeout(pickTimer);
     if (id) {
-      pickedAt = performance.now();
-      pickTimer = setTimeout(clearPick, PICK_MS);
+      pickedAt = tapTime();
+      // Start the forgetting clock only once the ring is on screen (two frames), so a slow device is not short-changed.
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f: () => void) => setTimeout(f, 0);
+      raf(() => raf(() => {
+        if (picked === id) pickTimer = setTimeout(clearPick, PICK_MS);
+      }));
     }
     piano?.el.querySelectorAll('.echo__picked').forEach((b) => b.classList.remove('echo__picked'));
     if (id) piano?.el.querySelector(`[data-note="${id}"]`)?.classList.add('echo__picked');
@@ -128,8 +142,17 @@ export function echoInput(synth: Synth, onAnswer: (a: string | null) => void, re
       setPicked(a);
       return;
     }
-    // A stutter: the same black key again within DOUBLE_TAP_MS is ignored (keeps the pick, makes no noise).
-    if (black && performance.now() - pickedAt < DOUBLE_TAP_MS) return;
+    if (black) {
+      const gap = tapTime() - pickedAt;
+      // A stutter: the same black key again within DOUBLE_TAP_MS of the first TAP (event time) is ignored (keeps the pick, no noise).
+      if (gap < DOUBLE_TAP_MS) return;
+      // Too late (the pick should have faded): it only picks again, it never scores.
+      if (gap > PICK_MS) {
+        tip.textContent = BLACK_KEY_CONFIRM;
+        setPicked(a);
+        return;
+      }
+    }
     setPicked(null);
     tip.textContent = '';
     given = a;
@@ -148,6 +171,7 @@ export function echoInput(synth: Synth, onAnswer: (a: string | null) => void, re
   const onHide = () => {
     if (document.hidden) clearPick();
   };
+  for (const type of ['pointerdown', 'pointerup', 'click', 'keydown']) window.addEventListener(type, stamp, true);
   window.addEventListener('resize', clearPick);
   window.addEventListener('orientationchange', clearPick);
   document.addEventListener('visibilitychange', onHide);
@@ -203,6 +227,7 @@ export function echoInput(synth: Synth, onAnswer: (a: string | null) => void, re
     },
     dispose() {
       clearTimeout(pickTimer);
+      for (const type of ['pointerdown', 'pointerup', 'click', 'keydown']) window.removeEventListener(type, stamp, true);
       window.removeEventListener('resize', clearPick);
       window.removeEventListener('orientationchange', clearPick);
       document.removeEventListener('visibilitychange', onHide);
