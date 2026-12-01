@@ -10,6 +10,8 @@ test.use({ serviceWorkers: 'block' });
 interface Api {
   records: Map<string, { progress: string; version: number }>;
   requests: { method: string; url: string; body: string | null }[];
+  /** When set, single-code lookups (adding a student) wait for it: holds the "Checking the code…" moment open. */
+  gate?: Promise<void>;
 }
 
 async function mockApi(api: Api, context: BrowserContext): Promise<void> {
@@ -24,6 +26,7 @@ async function mockApi(api: Api, context: BrowserContext): Promise<void> {
       return json(route, 200, { records: codes.map((c) => (api.records.has(c) ? { ...api.records.get(c), updatedAt: Date.now() } : null)) });
     }
     if (url.pathname === '/api/sync' && req.method() === 'GET') {
+      await api.gate;
       const rec = api.records.get(req.headers()['x-sync-code'] ?? '');
       return rec ? json(route, 200, { ...rec, updatedAt: Date.now() }) : json(route, 404, { error: 'not_found' });
     }
@@ -111,6 +114,27 @@ test('the browser Back button returns to the list instead of leaving the page', 
   await page.waitForTimeout(100);
   expect(page.url()).toBe(url);
   await expect(rows(page)).toHaveCount(1);
+});
+
+test('typing the next student while the last one is still being checked is not wiped when the check finishes', async ({ page, context }) => {
+  const api = newApi();
+  api.records.set(fakeCode(1), { progress: progress(3), version: 1 });
+  api.records.set(fakeCode(2), { progress: progress(2), version: 1 });
+  let release!: () => void;
+  api.gate = new Promise<void>((r) => (release = r));
+  await open(page, api, context);
+  await addStudent(page, 'Ava', fakeCode(1));
+  await expect(page.getByTestId('form-message')).toContainText('Checking');
+  // The teacher keeps typing while the server answers (a slow connection, a throttled CPU).
+  await page.getByTestId('student-name').fill('Ben');
+  await page.getByTestId('student-code').fill(fakeCode(2));
+  release();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByTestId('student-name')).toHaveValue('Ben');
+  await expect(page.getByTestId('student-code')).toHaveValue(fakeCode(2));
+  await page.getByTestId('add-student').click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByTestId('student-name')).toHaveValue('');
 });
 
 test('a code the server does not know opens to a plain message, with no maps', async ({ page, context }) => {
