@@ -134,6 +134,15 @@ export class ProfileStore {
     return typeof gen === 'string' && gen !== this.gen;
   }
 
+  /**
+   * The generation this tab's progress belongs to. It changes when this tab replaces the progress itself (a load, a
+   * restore, a reset) or takes up another tab's replacement, which `isStale` cannot see (it only compares with storage).
+   * A sync round remembers it when it reads the progress and gives up if it differs before a send (#175).
+   */
+  get generation(): string | null {
+    return this.gen;
+  }
+
   /** Has anything been saved by another tab since this one last read or wrote (or was the progress replaced)? */
   behind(): boolean {
     if (this.isStale()) return true;

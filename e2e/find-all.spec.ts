@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test';
 import { budget } from './support/budget';
+import { gameTile, openGame } from './support/menu';
 
 // Find All: tap every key with the named letter on the one C2-C6 keyboard.
 
@@ -13,8 +14,7 @@ const key = (page: Page, note: string) => piano(page).locator(`[data-note="${not
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.getByRole('radio', { name: /Find All/ }).click();
-  await page.getByRole('button', { name: /Start/ }).click();
+  await openGame(page, 'find');
 }
 
 /** The letter asked, once the question is answerable; its keys (a fresh profile is in stage 1: the two octaves C3-B4). */
@@ -28,7 +28,7 @@ async function asked(page: Page): Promise<{ letter: string; targets: string[] }>
 test('the home screen offers Find All under Find keys', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Find keys' })).toBeVisible();
-  await expect(page.locator('.mode-card[data-mode="find"]')).toContainText('Find every key with that name');
+  await expect(gameTile(page, 'find')).toHaveAttribute('aria-label', /Find every key with that name/);
 });
 
 test('a perfect session: find every key for each letter, the counter counts', async ({ page }) => {

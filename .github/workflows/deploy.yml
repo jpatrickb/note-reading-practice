@@ -101,6 +101,15 @@ jobs:
             sleep 10
           done
           echo "Site did not come up at $URL" && exit 1
+      # The site answers, but a deploy takes a while to reach every edge, and new HTML can arrive before its
+      # files (#174). Wait until the page, sw.js and every built file it names are served byte-identical with
+      # the right content type (bounded; the time taken is printed). A real blank page fails here, with the
+      # reason, instead of being retried away. Requests carry a throwaway ?wait= query, so this step can never
+      # leave a wrong answer cached under a real URL.
+      - name: Wait until this build is served
+        env:
+          URL: ${{ steps.tf.outputs.url }}
+        run: node scripts/wait-for-deploy.mjs "$URL" --timeout 300 --headers-out deploy-headers.txt
       # Only once the sync Functions exist in the repo. Needs the custom hostname (SYNC_HOST), not pages.dev.
       - name: API health smoke test
         if: hashFiles('functions/**') != ''
@@ -116,6 +125,22 @@ jobs:
         env:
           E2E_BASE_URL: ${{ steps.tf.outputs.url }}
         run: npx playwright test --grep @smoke --project=desktop-chromium
+      - name: Save response headers for the failure report
+        if: failure()
+        env:
+          URL: ${{ steps.tf.outputs.url }}
+        run: |
+          { for p in / /sw.js /manifest.webmanifest /app-assets/does-not-exist-$GITHUB_SHA.js; do echo "== GET $p"; curl -sS -D - -o /dev/null "$URL$p?diag=$GITHUB_SHA"; done; } > deploy-headers-after-failure.txt 2>&1 || true
+      - name: Upload failure evidence (traces, screenshots, response headers)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-failure-${{ github.sha }}
+          path: |
+            test-results/
+            deploy-headers*.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Tag the release
         if: env.ENVIRONMENT == 'production'

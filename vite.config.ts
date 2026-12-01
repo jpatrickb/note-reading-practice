@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { loadRecoveryScript } from './src/ui/loadRecoveryScript.ts';
 import { themeBootScript } from './src/ui/themeBootScript.ts';
 import { buildServiceWorker, precacheList } from './src/pwa/precache.ts';
 
@@ -21,6 +22,15 @@ function commitTime(): number {
     // No git, or not a checkout.
   }
   return Date.now();
+}
+
+/** Short git hash of this build (shown on the Save / load screen; same as the sound check page's). */
+function buildCommit(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'unknown';
+  } catch {
+    return process.env.GITHUB_SHA?.slice(0, 7) ?? 'unknown';
+  }
 }
 
 /** All files under `dir`, as paths relative to it. */
@@ -58,17 +68,20 @@ function serviceWorker(): Plugin {
 function themeBoot(): Plugin {
   return {
     name: 'nrp-theme-boot',
-    transformIndexHtml: (html) => html.replace('<!--theme-boot-->', `<script>${themeBootScript()}</script>`),
+    transformIndexHtml: (html) =>
+      html.replace('<!--theme-boot-->', `<script>${themeBootScript()}</script>`).replace('<!--load-recovery-->', `<script>${loadRecoveryScript()}</script>`),
   };
 }
 
 export default defineConfig({
   base: './',
   // The commit date (else build time): sync trusts a server date only from 30 days before it to 5 years after.
-  define: { __BUILD_TIME__: JSON.stringify(commitTime()) },
+  define: { __BUILD_TIME__: JSON.stringify(commitTime()), __BUILD_COMMIT__: JSON.stringify(buildCommit()) },
   plugins: [themeBoot(), serviceWorker()],
+  // Built files live in app-assets/, not Vite's default assets/ (#174): once, so no old name that an edge may have
+  // cached wrongly during an earlier deploy is ever reused. Keep this name in _headers, precache.ts and the sound-check build.
   // Two pages: the kids' app and the teacher page (teacher.html, #42). The teacher's own files are not precached (src/pwa/precache.ts).
-  build: { rollupOptions: { input: { index: fileURLToPath(new URL('./index.html', import.meta.url)), teacher: fileURLToPath(new URL('./teacher.html', import.meta.url)) } } },
+  build: { assetsDir: 'app-assets', rollupOptions: { input: { index: fileURLToPath(new URL('./index.html', import.meta.url)), teacher: fileURLToPath(new URL('./teacher.html', import.meta.url)) } } },
   server: { allowedHosts: ['.trycloudflare.com'] },
   test: {
     include: ['tests/**/*.test.ts'],

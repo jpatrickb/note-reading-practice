@@ -33,6 +33,7 @@ export default defineConfig({
   publicDir: false, // the main build already copied public/ into dist/
   define: { __BUILD_COMMIT__: JSON.stringify(buildCommit()) },
   build: {
+    assetsDir: 'app-assets', // see vite.config.ts
     emptyOutDir: false, // keep the main build's files
     rollupOptions: { input: { 'sound-check': fileURLToPath(new URL('./sound-check.html', import.meta.url)) } },
   },

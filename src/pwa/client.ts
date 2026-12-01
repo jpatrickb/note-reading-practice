@@ -13,6 +13,7 @@ let waiting: ServiceWorker | null = null;
 let installEvent: BeforeInstallPromptEvent | null = null;
 let interacted = false;
 let reloading = false;
+let updateFailed = false;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
 
@@ -21,6 +22,10 @@ export const pwa = {
   /** A new version has downloaded and is waiting for the kid to tap "refresh". */
   get updateReady(): boolean {
     return waiting !== null;
+  },
+  /** A newer offline copy was downloaded and could not install (#174); the old one keeps working. */
+  get updateFailed(): boolean {
+    return updateFailed;
   },
   /** Chromium offered to install the app (`beforeinstallprompt`). */
   get canPrompt(): boolean {
@@ -67,9 +72,15 @@ async function registerServiceWorker(screen: () => string | undefined): Promise<
   const reg = await sw.register('./sw.js', { scope: './', updateViaCache: 'none' });
   const track = (w: ServiceWorker | null) => {
     if (!w) return;
+    let installed = false;
     const check = () => {
+      if (w.state === 'installed') installed = true;
       // "installed" with an existing controller = an update (not the very first install).
       if (w.state === 'installed' && sw.controller) setWaiting(w, screen);
+      // "redundant" without ever installing = the install failed (a file was missing or the wrong type, see
+      // sw.js). The old version keeps working; this only leaves a trace for whoever looks at the console (#174).
+      if (w.state === 'redundant' && !installed) updateFailed = true;
+      if (w.state === 'redundant' && !installed) console.warn('Note Reader: the offline update could not install; the old version keeps working.');
     };
     w.addEventListener('statechange', check);
     check();
@@ -86,6 +97,31 @@ async function registerServiceWorker(screen: () => string | undefined): Promise<
     if (document.visibilityState !== 'visible' || !updateCheckDue(lastCheck, Date.now())) return;
     lastCheck = Date.now();
     reg.update().catch(() => {});
+  });
+}
+
+/** The version of the service worker controlling this page (what the offline copy is), or null if none answers within a second. */
+export function serviceWorkerVersion(): Promise<string | null> {
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+  const controller = sw?.controller;
+  if (!sw || !controller) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const finish = (v: string | null) => {
+      clearTimeout(timer);
+      sw.removeEventListener('message', onMessage);
+      resolve(v);
+    };
+    const onMessage = (e: MessageEvent) => {
+      const v = (e.data as { nrpVersion?: unknown } | null)?.nrpVersion;
+      if (typeof v === 'string') finish(v);
+    };
+    const timer = setTimeout(() => finish(null), 1000);
+    sw.addEventListener('message', onMessage);
+    try {
+      controller.postMessage('version');
+    } catch {
+      finish(null);
+    }
   });
 }
 

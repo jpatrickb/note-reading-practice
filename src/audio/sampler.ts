@@ -135,6 +135,19 @@ export class Sampler {
     return this.midis.length > 0;
   }
 
+  /** After the Synth built a new context: a failed or half-finished load may start again at once. Decoded buffers are kept. */
+  retryNow(): void {
+    this.lastAttempt = -Infinity;
+  }
+
+  /** Forget the decoded samples so the next load decodes them again (for the context in use then). */
+  private invalidate(): void {
+    this.buffers.clear();
+    this.midis = [];
+    this.done = false;
+    this.lastAttempt = -Infinity;
+  }
+
   /**
    * Can the piano play all of these notes as well as the complete set would? The Synth asks this once per
    * note, chord or sequence and uses the piano for all of it or none, so a tune never mixes timbres.
@@ -221,7 +234,13 @@ export class Sampler {
       out.gain.setValueAtTime(level, end - release);
       out.gain.linearRampToValueAtTime(0, end);
       const src = ctx.createBufferSource();
-      src.buffer = buffer;
+      try {
+        src.buffer = buffer;
+      } catch {
+        // This context refuses a buffer decoded for another one (an older browser): decode again for this one.
+        this.invalidate();
+        return null;
+      }
       src.playbackRate.value = pick.rate;
       let tone: BiquadFilterNode | null = null;
       const boost = lowBoostDb(freqToMidi(freq));
