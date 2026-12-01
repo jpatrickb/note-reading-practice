@@ -3,15 +3,16 @@
 // signature geometry, the items, the order they unlock in, the answers, and the kind words and hints.
 //
 // SIGNATURES ARE SIGNED COUNTS: +3 is three sharps (A major), -2 two flats (B♭ major), 0 none (C major).
-// Only up to six accidentals are drawn and asked: the seventh sharp/flat is a different engraving per clef
-// (the 7th flat sits on a different line in bass and treble) and C♯/C♭ major are rare; both can wait.
+// Up to SEVEN accidentals are drawn (#163). The seventh sharp is B on the middle line of treble and the 2nd line of bass,
+// the seventh flat is F: the bottom space of treble, and in bass the space BELOW the staff (usual engraving; a few
+// scores put it on the 4th line instead). Both are just the pattern two octaves lower, so one transform serves both clefs.
 //
 // SPELLING (decision for #10's policy): every key is named by the spelling the signature itself implies. Six
 // sharps is F♯ and six flats is G♭: they sound the same, but the SIGNATURE is different, so each has exactly one
 // right name and a kid who counts correctly can never be "wrong but right". The pad is graded on the written
 // spelling (G♭ for six sharps is wrong, with a gentle "same key, different name" explanation).
 
-import { createEngine } from './engine';
+import { type StudentState, createEngine, level } from './engine';
 import { defineItemSet } from './itemset';
 import {
   type Accidental,
@@ -36,16 +37,16 @@ export const SHARP_ORDER: readonly Letter[] = ['F', 'C', 'G', 'D', 'A', 'E', 'B'
 export const FLAT_ORDER: readonly Letter[] = ['B', 'E', 'A', 'D', 'G', 'C', 'F'];
 
 /** The most accidentals this mode draws or asks (see the note at the top). */
-export const MAX_ACCIDENTALS = 6;
+export const MAX_ACCIDENTALS = 7;
 
 /**
  * Where each accidental sits in TREBLE, written as the note whose line or space it marks. These are the
  * standard engraving positions (the zig-zag that keeps the signature inside the staff): sharps F5 C5 G5 D5 A4
- * E5 B4, flats B4 E5 A4 D5 G4 C5. BASS is the same shape two octaves lower: F3 C3 G3 D3 A2 E3 B2 and
- * B2 E3 A2 D3 G2 C3. The 7th flat (F) is left out on purpose (it differs between clefs).
+ * E5 B4, flats B4 E5 A4 D5 G4 C5 F4. BASS is the same shape two octaves lower: F3 C3 G3 D3 A2 E3 B2 and
+ * B2 E3 A2 D3 G2 C3 F2 (that last flat sits in the space under the bottom line, no ledger line).
  */
 const TREBLE_SHARP_NOTES = ['F5', 'C5', 'G5', 'D5', 'A4', 'E5', 'B4'] as const;
-const TREBLE_FLAT_NOTES = ['B4', 'E5', 'A4', 'D5', 'G4', 'C5'] as const;
+const TREBLE_FLAT_NOTES = ['B4', 'E5', 'A4', 'D5', 'G4', 'C5', 'F4'] as const;
 
 /** The accidentals of a signature, in the order they are written (left to right), each as the lined/spaced note it marks. */
 export function signatureNotes(count: number, clef: Clef): Note[] {
@@ -79,12 +80,14 @@ export const KEYS: readonly MajorKey[] = [
   { name: 'E', count: 4 },
   { name: 'B', count: 5 },
   { name: 'F#', count: 6 },
+  { name: 'C#', count: 7 },
   { name: 'F', count: -1 },
   { name: 'Bb', count: -2 },
   { name: 'Eb', count: -3 },
   { name: 'Ab', count: -4 },
   { name: 'Db', count: -5 },
   { name: 'Gb', count: -6 },
+  { name: 'Cb', count: -7 },
 ];
 
 export const keyOf = (name: string): MajorKey => {
@@ -101,6 +104,17 @@ export function shown(name: string): string {
 
 /** "G major". */
 export const keyTitle = (key: MajorKey) => `${shown(key.name)} major`;
+
+/**
+ * The relative minor of a major key: it shares the signature and starts a minor third (three half steps) lower, which
+ * is the letter two below the major's, spelled by the signature (A major, F♯ minor; D♭ major, B♭ minor).
+ */
+export function relativeMinor(key: MajorKey): AnswerName {
+  const p = parseAnswerName(key.name)!;
+  const letter = shiftLetter(p.letter, -2);
+  return answerName(written(letter, 4, accidentalFor(key.count, letter)));
+}
+export const minorTitle = (name: string) => `${shown(name)} minor`;
 
 /** The letters a signature sharpens or flattens. */
 export const alteredLetters = (count: number): Letter[] => (count > 0 ? SHARP_ORDER : FLAT_ORDER).slice(0, Math.abs(count));
@@ -128,12 +142,13 @@ const written = (letter: Letter, octave: number, acc: Accidental): Note => (acc 
 
 // ───────────────────────── items ─────────────────────────
 
-export type KeyRung = 'name' | 'inKey';
+export type KeyRung = 'name' | 'inKey' | 'minor';
 
 export interface KeySigItem {
   id: string;
   clef: Clef;
   rung: KeyRung;
+  /** The signature's MAJOR key (for a 'minor' item too: its answer is this key's relative minor). */
   key: MajorKey;
   /** 'inKey' only: the three notes shown, in order (each written with no accidental of its own). */
   notes?: Note[];
@@ -188,12 +203,48 @@ const inKeyItem = (clef: Clef, key: string, notes: string): KeySigItem => ({
   notes: notes.split(' ').map(parseNote),
 });
 
-/** A clef's teaching lane: the nine easy keys, then spelling notes in them, then the keys with 5 and 6 accidentals. */
+/**
+ * MINOR KEYS (#163): the same signatures, asked "Which minor key is this?". They are appended after everything above, in
+ * two bundles that open TOGETHER (bundleOf), so the first minor question already has seven different answers and a
+ * guesser can't win by noticing that only one minor is open. They open only once every major key up to six accidentals
+ * is silver (canUnlock), so major and minor never mix before the majors are solid. Named by the major whose signature they
+ * share: 'A' minor is C major's.
+ */
+const MINOR_FIRST = ['C', 'G', 'D', 'A', 'F', 'Bb', 'Eb'] as const; // A, E, B, F♯, D, G, C minor (up to three accidentals)
+const MINOR_SECOND = ['E', 'B', 'F#', 'Ab', 'Db', 'Gb'] as const; // C♯, G♯, D♯, F, B♭, E♭ minor (four to six)
+const minorItem = (clef: Clef, major: string): KeySigItem => {
+  const key = keyOf(major);
+  return { id: `ks:${clef}:min:${relativeMinor(key)}`, clef, rung: 'minor', key };
+};
+/** The relative minors of 7 sharps and 7 flats (A♯ and A♭ minor), and the two seven-accidental majors, open last. */
+const SEVENTHS = ['C#', 'Cb'] as const;
+const MINOR_FIRST_IDS = new Set<string>(MINOR_FIRST.map((k) => relativeMinor(keyOf(k))));
+const MINOR_SECOND_IDS = new Set<string>(MINOR_SECOND.map((k) => relativeMinor(keyOf(k))));
+
+/** Items that open together: the first seven minors, the next six, then the four seven-accidental items. */
+function bundleOf(i: KeySigItem): string | undefined {
+  if (i.rung === 'minor') return MINOR_FIRST_IDS.has(keySigAnswer(i)) ? 'min1' : MINOR_SECOND_IDS.has(keySigAnswer(i)) ? 'min2' : 'seven';
+  return Math.abs(i.key.count) === 7 ? 'seven' : undefined;
+}
+
+/** The majors up to six accidentals are all silver or better in this clef (and so are the minors, for the seven-accidental keys). */
+function majorsSolid(state: StudentState, clef: Clef, minorsToo: boolean): boolean {
+  return KEY_SIGNATURES.groups[clef]!.every((i) => {
+    const needed = i.rung === 'name' ? Math.abs(i.key.count) <= 6 : i.rung === 'minor' && minorsToo && Math.abs(i.key.count) <= 6;
+    return !needed || ['silver', 'gold'].includes(level(state.items[i.id]!));
+  });
+}
+
+/** A clef's teaching lane: the nine easy keys, then spelling notes in them, then the keys with 5 and 6 accidentals, then minors, then seven accidentals. */
 function lane(clef: Clef): KeySigItem[] {
   return [
     ...NAME_ORDER.map((k) => nameItem(clef, k)),
     ...IN_KEY[clef].map(([key, notes]) => inKeyItem(clef, key, notes)),
     ...NAME_ORDER_LATE.map((k) => nameItem(clef, k)),
+    ...MINOR_FIRST.map((k) => minorItem(clef, k)),
+    ...MINOR_SECOND.map((k) => minorItem(clef, k)),
+    ...SEVENTHS.map((k) => nameItem(clef, k)),
+    ...SEVENTHS.map((k) => minorItem(clef, k)),
   ];
 }
 
@@ -212,6 +263,14 @@ export const CANONICAL_ORDER: readonly string[] = [
   'ks:bass:G', 'ks:bass:F', 'ks:bass:D', 'ks:bass:Bb', 'ks:bass:C', 'ks:bass:A', 'ks:bass:Eb', 'ks:bass:E', 'ks:bass:Ab',
   'ks:bass:in:G', 'ks:bass:in:F', 'ks:bass:in:D', 'ks:bass:in:Bb', 'ks:bass:in:A', 'ks:bass:in:Eb', 'ks:bass:in:E', 'ks:bass:in:Ab',
   'ks:bass:B', 'ks:bass:Db', 'ks:bass:F#', 'ks:bass:Gb',
+  // #163, appended: seven accidentals and the minor keys (treble, then bass; each is a major-name item then the minors)
+  'ks:treble:C#', 'ks:treble:Cb', 'ks:bass:C#', 'ks:bass:Cb',
+  'ks:treble:min:A', 'ks:treble:min:E', 'ks:treble:min:B', 'ks:treble:min:F#', 'ks:treble:min:D', 'ks:treble:min:G', 'ks:treble:min:C',
+  'ks:treble:min:C#', 'ks:treble:min:G#', 'ks:treble:min:D#', 'ks:treble:min:F', 'ks:treble:min:Bb', 'ks:treble:min:Eb',
+  'ks:treble:min:A#', 'ks:treble:min:Ab',
+  'ks:bass:min:A', 'ks:bass:min:E', 'ks:bass:min:B', 'ks:bass:min:F#', 'ks:bass:min:D', 'ks:bass:min:G', 'ks:bass:min:C',
+  'ks:bass:min:C#', 'ks:bass:min:G#', 'ks:bass:min:D#', 'ks:bass:min:F', 'ks:bass:min:Bb', 'ks:bass:min:Eb',
+  'ks:bass:min:A#', 'ks:bass:min:Ab',
 ];
 
 /** One shown note with the signature applied, as an answer name: F with one sharp is 'F#'. */
@@ -222,7 +281,7 @@ export const inKeyAnswers = (item: KeySigItem): AnswerName[] => item.notes!.map(
 
 /** The answer: the key's name ('name'), or the three notes as they sound in the key, space-separated ('inKey'): 'F# C G#'. */
 export function keySigAnswer(item: KeySigItem): string {
-  return item.rung === 'name' ? item.key.name : inKeyAnswers(item).join(' ');
+  return item.rung === 'name' ? item.key.name : item.rung === 'minor' ? relativeMinor(item.key) : inKeyAnswers(item).join(' ');
 }
 
 export const KEY_SIGNATURES = defineItemSet<KeySigItem, string>({
@@ -231,6 +290,9 @@ export const KEY_SIGNATURES = defineItemSet<KeySigItem, string>({
   order: CANONICAL_ORDER,
   groupOf: (i) => i.clef,
   answerOf: keySigAnswer,
+  bundleOf,
+  // Minors wait until every major up to six accidentals is silver; seven accidentals wait for the minors too.
+  canUnlock: (i, state) => (i.rung === 'minor' || Math.abs(i.key.count) === 7 ? majorsSolid(state, i.clef, Math.abs(i.key.count) === 7) : true),
   // All nine easy keys open from the start (not the usual three), each with a different answer. A kid can see the
   // KIND of signature (sharps, flats or none), so a guesser who reads only that picks among the open keys of that kind:
   // with five open that is 2 keys (G or D, F or B♭) and earned 1.2 medals per 10 sessions; with nine it is 4 and earns
@@ -263,14 +325,19 @@ export function keySigAnswerSpace(): string[] {
 export function keySigLabel(id: string): string {
   const item = keySigItem(id);
   const clef = item.clef === 'treble' ? 'treble clef' : 'bass clef';
-  return item.rung === 'name' ? `${keyTitle(item.key)} (${clef})` : `notes in ${keyTitle(item.key)} (${clef})`;
+  return item.rung === 'name'
+    ? `${keyTitle(item.key)} (${clef})`
+    : item.rung === 'minor'
+      ? `${minorTitle(keySigAnswer(item))} (${clef})`
+      : `notes in ${keyTitle(item.key)} (${clef})`;
 }
 
 export const sharpsOrFlats = (count: number): string =>
   count === 0 ? 'no sharps or flats' : `${Math.abs(count)} ${count > 0 ? 'sharp' : 'flat'}${Math.abs(count) === 1 ? '' : 's'}`;
 
 /** The question, no clues in it. */
-export const keySigPrompt = (item: KeySigItem) => (item.rung === 'name' ? 'Which major key is this?' : 'Spell these notes, in this key.');
+export const keySigPrompt = (item: KeySigItem) =>
+  item.rung === 'name' ? 'Which major key is this?' : item.rung === 'minor' ? 'Which minor key is this?' : 'Spell these notes, in this key.';
 
 /** The same key under another spelling? (F♯ for G♭.) */
 const sameKey = (a: string, b: string) => {
@@ -284,10 +351,20 @@ export function keySigMistake(item: KeySigItem, answer: string | null): string |
   if (answer === null) return null;
   const target = keySigAnswer(item);
   if (answer === target) return null;
-  if (item.rung === 'name') {
-    return parseAnswerName(answer) && sameKey(answer, target)
-      ? `${shown(answer)} and ${shown(target)} are the same piano key. This signature has ${sharpsOrFlats(item.key.count)}, so we call it ${shown(target)}.`
-      : null;
+  if (item.rung === 'name' || item.rung === 'minor') {
+    const title = item.rung === 'name' ? shown(target) : minorTitle(target);
+    if (!parseAnswerName(answer)) return null;
+    if (sameKey(answer, target)) {
+      return `${shown(answer)} and ${shown(target)} are the same piano key. This signature has ${sharpsOrFlats(item.key.count)}, so we call it ${title}.`;
+    }
+    // The other key that shares this signature: kind, and it names both.
+    const other = item.rung === 'name' ? relativeMinor(item.key) : item.key.name;
+    if (answer === other) {
+      return item.rung === 'name'
+        ? `${shown(answer)} is the minor key that shares this signature. The major key is a minor third higher: ${title} major.`
+        : `${shown(answer)} is the major key that shares this signature. The minor key is a minor third lower: ${title}.`;
+    }
+    return null;
   }
   // The first note that is wrong, named kindly (the right letter with the wrong accidental is the common slip).
   const want = inKeyAnswers(item);
@@ -318,6 +395,16 @@ export function keySigHint(item: KeySigItem): KeyHint {
   const key = keyTitle(item.key);
   const altered = alteredLetters(count);
   const names = altered.map((l) => `${l}${count > 0 ? '♯' : '♭'}`);
+  if (item.rung === 'minor') {
+    const minor = minorTitle(keySigAnswer(item));
+    return {
+      lines: [
+        count === 0 ? 'No sharps and no flats.' : `${sharpsOrFlats(count)}: ${names.join(' ')}.`,
+        `${key} and ${minor} share this signature, so ${minor} is the relative minor of ${key}.`,
+        `Start on ${shown(item.key.name)} and go down a minor third (three half steps): ${shown(keySigAnswer(item))}.`,
+      ],
+    };
+  }
   if (item.rung === 'inKey') {
     return {
       lines: [
@@ -349,10 +436,10 @@ export function keySigHint(item: KeySigItem): KeyHint {
 }
 
 /** The tonic triad as MIDI numbers (root, third, fifth), heard by ear only: relative pitch, never named (D3, D4). */
-export function tonicTriad(key: MajorKey): [number, number, number] {
-  const p = parseAnswerName(key.name)!;
+export function tonicTriad(key: MajorKey, minor = false): [number, number, number] {
+  const p = parseAnswerName(minor ? relativeMinor(key) : key.name)!;
   const root = midi({ letter: p.letter, octave: 4, acc: p.acc });
-  return [root, root + 4, root + 7];
+  return [root, root + (minor ? 3 : 4), root + 7];
 }
 
 /** The pitches (MIDI) an 'inKey' item's answer sounds at, in order: the shown notes with the signature applied. */

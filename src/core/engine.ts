@@ -520,10 +520,18 @@ export function createEngine<I extends PracticeItem, A extends string = Letter>(
       return it.n < pacing.minSeen && !credited && !(it.n === 0 && cruising);
     });
     if (weak.length > Math.min(pacing.maxWeak, Math.floor(open.length / PARAMS.weakAllowancePer))) return null;
-    const it = state.items[next.id]!;
-    it.unlocked = true;
-    if (it.n === 0 && Number.isFinite(pacing.transferK0)) {
-      it.m = Math.max(it.m, logit(transferPrior(state, next, now)));
+    // A bundle (ItemSet.bundleOf) opens whole: its adjacent siblings open with it.
+    const bundle = set.bundleOf?.(next);
+    const opening = [next];
+    if (bundle !== undefined) {
+      for (let k = items.indexOf(next) + 1; k < items.length && set.bundleOf!(items[k]!) === bundle; k++) opening.push(items[k]!);
+    }
+    for (const o of opening) {
+      const oi = state.items[o.id]!;
+      oi.unlocked = true;
+      if (oi.n === 0 && Number.isFinite(pacing.transferK0)) {
+        oi.m = Math.max(oi.m, logit(transferPrior(state, o, now)));
+      }
     }
     return next.id;
   }

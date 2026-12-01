@@ -390,11 +390,9 @@ describe('guardrails: only new mastery is rewarded (D12, D14)', () => {
 // ───────────── single clef: the shared cases above use both clefs (the blind spot of #141) ─────────────
 
 /**
- * With ONE clef chosen a lane starts with its own initial notes: 3 in Name It, Place It, Key to Staff, Note Catcher and Word
- * Decoder, against 5 answers D104 asks for. An informed guesser then earns ~0.18 silver per 10-session run (0.57 over 60), 5x Name It.
- * Both clefs get the five via `openGentleStart`; an explicit Treble or Bass does not (OWNER DECISION PENDING, #141: opening five costs
- * the first silver about one session, every other milestone gets earlier). Those modes are `it.fails` below, with a reference proving
- * the fix works and a ceiling so the gap cannot grow.
+ * With ONE clef chosen a lane used to start with its own initial notes (3 in Name It, Place It, Key to Staff, Note Catcher and Word
+ * Decoder), and an informed guesser earned ~0.18 silver per 10-session run (5x Name It). Owner decision (#141): a fresh single-clef
+ * lane opens five notes, as Both does (`openGentleStart`, called by the app for every one-clef start). The runs below do the same.
  */
 const SINGLE_CLEF_MODES: [string, SessionMode<string>][] = [
   ['Name It', NAME_IT_MODE],
@@ -406,7 +404,7 @@ const SINGLE_CLEF_MODES: [string, SessionMode<string>][] = [
   ['Key Signatures', KEY_SIG_MODE],
   ['Melody Boss', MELODY_MODE],
 ];
-/** 80 seeds: SE ~0.015 at the 0.18 an unfixed lane shows, ~0.01 at the bar (the shared 150 would add ~10s here). */
+/** 80 seeds: SE ~0.01 at the bar (the shared 150 would add ~10s here). */
 const SINGLE_SEEDS = 80;
 const informedRate = (mode: SessionMode<string>, groups: string[], opener?: Clef) => {
   let silver = 0;
@@ -417,17 +415,9 @@ describe('guardrails: an informed guesser with ONE clef chosen (#141)', () => {
   for (const [name, mode] of SINGLE_CLEF_MODES) {
     // Bass differs from treble only in Word Decoder (12 words against 21); the other lanes are the same size.
     for (const clef of name === 'Word Decoder' ? (['treble', 'bass'] as const) : (['treble'] as const)) {
-      const opens = mode.engine.set.laneInitialUnlock?.[clef] ?? mode.engine.set.initialUnlock ?? PARAMS.initialUnlock;
-      const unfixed = opens < 5;
-      (unfixed ? it.fails : it)(`${name} (${clef} only): silver per run stays at the Name It rate${unfixed ? ' (UNFIXED, owner decides #141)' : ''}`, { timeout: 30000 }, () => {
-        expect(informedRate(mode, [clef])).toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
+      it(`${name} (${clef} only): silver per run stays at the Name It rate`, { timeout: 30000 }, () => {
+        expect(informedRate(mode, [clef], clef)).toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
       });
-      if (unfixed) {
-        it(`${name} (${clef} only) reference: now under its measured ceiling; with five opening notes it meets the bar`, { timeout: 30000 }, () => {
-          expect(informedRate(mode, [clef]), 'today').toBeLessThanOrEqual(0.3);
-          expect(informedRate(mode, [clef], clef), 'with openGentleStart').toBeLessThanOrEqual(MAX_SILVER_PER_RUN);
-        });
-      }
     }
   }
 });
@@ -436,8 +426,7 @@ describe('guardrails: an informed guesser with ONE clef chosen (#141)', () => {
 
 /**
  * A child who answers every question right, fast, should earn something in the first session. Share of seeded first sessions
- * with no silver, per mode (measured over 3,000 seeds: Letter Math 3.3%; every other mode 0 to 0.5%, 0 with the end-of-session revisit).
- * Letter Math's owner-tuned pacing (#25) is not changed here: it is `it.fails` with a reference ceiling.
+ * with no silver, per mode (measured over 3,000 seeds: 0 everywhere with the end-of-session revisit, Letter Math included since #147).
  */
 const PERFECT_SEEDS = 150;
 const perfectNoSilver = (mode: SessionMode<string>, groups: string[]) => {
@@ -456,12 +445,8 @@ describe('guardrails: a perfect learner earns silver in the first session (#147)
   ];
   const cases = all.filter(([, m, g], i) => all.findIndex(([, m2, g2]) => m2 === m && g2.join() === g.join()) === i);
   for (const [name, mode, groups] of cases) {
-    const letterMath = name === 'Letter Math';
-    (letterMath ? it.fails : it)(`${name}: at most 2% of perfect first sessions earn no silver${letterMath ? ' (owner exception, #25: measured 3.3%)' : ''}`, () => {
+    it(`${name}: at most 2% of perfect first sessions earn no silver`, () => {
       expect(perfectNoSilver(mode, groups)).toBeLessThanOrEqual(0.02);
     });
   }
-  it('Letter Math reference: stays under its measured ceiling', () => {
-    expect(perfectNoSilver(LETTER_MATH_MODE, [LETTER_GROUP])).toBeLessThanOrEqual(0.08);
-  });
 });
