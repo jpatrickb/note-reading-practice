@@ -19,7 +19,7 @@ const shift = (l: string, n: number) => LETTERS[(((LETTERS.indexOf(l) + n) % 7) 
 async function seed(page: Page, settings: Record<string, unknown>) {
   await page.addInitScript((s) => {
     if (!sessionStorage.getItem('seeded')) {
-      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: true, ...s }));
+      localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], lanes: { name: ['treble'] }, muted: true, ...s }));
       sessionStorage.setItem('seeded', '1');
     }
   }, settings);
