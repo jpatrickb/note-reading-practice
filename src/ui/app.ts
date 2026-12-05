@@ -15,6 +15,7 @@ import { PlayGate } from '../core/playGate';
 import { PLAY_KEY, PlayLock } from '../core/playLock';
 import { ProfileStore, progressKeys } from '../core/profileStore';
 import { restoreBackup, restoreOffer } from '../core/syncRestore';
+import { keepUndoCopy, readUndoCopy, undoLoad } from '../core/undoLoad';
 import {
   DEFAULT_MODE,
   type Settings,
@@ -54,7 +55,7 @@ import { setCalm, setWorldMode } from './world/world';
 
 const BUILD_TIME = typeof __BUILD_TIME__ === 'number' ? __BUILD_TIME__ : 0;
 
-type Screen = 'compose' | 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'join' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
+type Screen = 'compose' | 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'undo' | 'join' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
 type ClefChoice = 'treble' | 'bass' | 'both';
 
 const OFFSET_KEY = 'nrp:debug:clockOffset';
@@ -456,6 +457,7 @@ export class App {
       map: () => this.renderMap(),
       save: () => this.renderSave(),
       import: () => this.renderImport(),
+      undo: () => this.renderUndo(),
       join: () => this.renderJoin(),
       debug: () => this.renderDebug(),
       offer: () => this.renderOffer(),
@@ -988,6 +990,7 @@ export class App {
           this.go('save');
         },
       }),
+      this.renderUndoCard(),
       h(
         'section',
         { class: 'card' },
@@ -1060,6 +1063,95 @@ export class App {
       default:
         return { ok: false, message: 'That copy could not be used, so nothing was changed. Your progress is safe on this device.' };
     }
+  }
+
+  private undoDate(at: number): string {
+    return new Date(at).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+  }
+
+  /** "Loaded by mistake?" on Save / load, only while a current undo copy exists (#186). */
+  private renderUndoCard(): HTMLElement | null {
+    const copy = readUndoCopy(localStorage, this.profile, this.now());
+    if (!copy) return null;
+    return h(
+      'section',
+      { class: 'card card--slim', 'data-testid': 'undo-card' },
+      h('h2', {}, 'Loaded by mistake?'),
+      h('p', { class: 'muted' }, `Undo the load. It puts back what was here before, from ${this.undoDate(copy.at)}.`),
+      h('button', { class: 'secondary', 'data-testid': 'undo-start', onClick: () => this.go('undo') }, 'Undo the load…'),
+    );
+  }
+
+  private renderUndo(): HTMLElement {
+    const copy = readUndoCopy(localStorage, this.profile, this.now());
+    const back = h('button', { class: 'secondary', 'data-testid': 'undo-cancel', onClick: () => this.go('save') }, 'Cancel');
+    if (!copy) {
+      return h(
+        'main',
+        { class: 'screen import' },
+        h('header', { class: 'topbar' }, h('h1', { class: 'title' }, icon('save', 'title__icon'), 'Undo the load')),
+        h('section', { class: 'card' }, h('p', { 'data-testid': 'undo-none' }, 'There is nothing to undo any more.'), back),
+      );
+    }
+    const ms = this.modes.filter((m) => copy.decoded.present.includes(m.core.id));
+    const lower = ms.filter((m) => {
+      const c = m.counts(copy.decoded.profile[m.core.id]!);
+      const d = m.counts(this.profile[m.core.id]!);
+      return c.gold < d.gold || (c.gold === d.gold && c.silver < d.silver);
+    });
+    return h(
+      'main',
+      { class: 'screen import' },
+      h('header', { class: 'topbar' }, h('h1', { class: 'title' }, icon('save', 'title__icon'), 'Undo the load')),
+      h(
+        'section',
+        { class: 'card' },
+        h('p', {}, `This puts back the progress that was here before the load, from ${this.undoDate(copy.at)}:`),
+        h(
+          'ul',
+          { class: 'import-modes', 'data-testid': 'undo-modes' },
+          ...ms.map((m) => {
+            const c = m.counts(copy.decoded.profile[m.core.id]!);
+            return h('li', { 'data-mode': m.id }, `${m.title}: 🥇 ${c.gold} gold and 🥈 ${c.silver} silver`);
+          }),
+        ),
+        h('p', { class: 'warn', 'data-testid': 'undo-effect' }, `This swaps your ${ms.map((m) => m.title).join(' and ')} progress for that. Anything you practiced since the load in ${ms.length > 1 ? 'those games' : 'that game'} goes away.`),
+        ...lower.map((m) => {
+          const c = m.counts(copy.decoded.profile[m.core.id]!);
+          const d = m.counts(this.profile[m.core.id]!);
+          return h('p', { class: 'muted', 'data-testid': 'undo-less', 'data-mode': m.id }, `Careful: that copy has ${c.gold} gold and ${c.silver} silver in ${m.title}; this device has ${d.gold} and ${d.silver}.`);
+        }),
+        lower.length > 0 && this.sync.code !== null
+          ? h('p', { class: 'muted', 'data-testid': 'undo-sync-note' }, 'Sync is on: the next sync brings back any higher levels already saved with your sync code, because sync never lowers a level.')
+          : null,
+        h('p', { class: 'muted' }, 'You can only undo once. To use the loaded progress again, load its code again.'),
+        h(
+          'div',
+          { class: 'row' },
+          h(
+            'button',
+            {
+              class: 'primary',
+              'data-testid': 'undo-confirm',
+              onClick: () => {
+                this.takeUpStorage();
+                const out = undoLoad(localStorage, this.ps, this.profile, this.now());
+                if (out.kind === 'undone') {
+                  this.profile = out.profile;
+                  this.toast('Undone: your earlier progress is back.', 'unlock');
+                  this.go('home');
+                } else {
+                  this.toast(out.kind === 'none' ? 'There is nothing to undo any more.' : 'Couldn’t undo just now. Your progress is safe. Please try again.', 'unlock');
+                  this.go('save');
+                }
+              },
+            },
+            'Yes, undo the load',
+          ),
+          back,
+        ),
+      ),
+    );
   }
 
   private renderJoin(): HTMLElement {
@@ -1140,11 +1232,14 @@ export class App {
                     onClick: () => {
                       // Loading a code replaces those modes on purpose: it must win over other tabs, not be merged with them.
                       this.takeUpStorage();
+                      const before = this.profile;
                       const next = mergeImport(this.profile, incoming!);
                       if (this.ps.replace(next, incoming!.present) !== 'replaced') {
                         this.toast('Couldn’t load that just now. Your progress is safe. Please try again.', 'unlock');
                         return;
                       }
+                      // What the load replaced is kept for a week (or until the next load) so a mistaken load can be undone (#186).
+                      keepUndoCopy(localStorage, before, swaps.map((m) => m.core.id), this.ps.generation, this.now());
                       this.profile = next;
                       this.toast(inCode.length > 0 ? `Progress loaded: ${inCode.map((m) => m.title).join(', ')}` : 'Progress loaded!', 'unlock');
                       this.go('home');
