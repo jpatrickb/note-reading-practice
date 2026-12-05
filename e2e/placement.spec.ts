@@ -32,9 +32,11 @@ const openKeys = (page: Page) => page.locator('.key:not([data-level="locked"])')
 test('a fresh lane offers placement, and a kid who knows their notes starts higher', async ({ page }) => {
   await startNameIt(page);
   await expect(page.getByTestId('placement-offer')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Show me what you know' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quick check' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start from the beginning' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show me what you know' }).click();
+  await expect(page.getByTestId('placement-offer')).toContainText("I won't say right or wrong");
+  await page.getByRole('button', { name: 'Quick check' }).click();
+  await expect(page.getByTestId('placement-hint')).toContainText('Quick check · no marks');
   await expect(page.getByTestId('placement-hint')).toContainText('Tap ?');
   await runRound(page, 'right');
   await expect(page.getByTestId('placement-line')).toContainText("You're starting at");
@@ -54,7 +56,7 @@ test('a fresh lane offers placement, and a kid who knows their notes starts high
 
 test('"?" all the way places at the start', async ({ page }) => {
   await startNameIt(page);
-  await page.getByRole('button', { name: 'Show me what you know' }).click();
+  await page.getByRole('button', { name: 'Quick check' }).click();
   await runRound(page, 'idk');
   await expect(page.getByTestId('placement-line')).toContainText("Let's start with the first ones");
   await page.getByRole('button', { name: /Let's play/ }).click();
@@ -82,7 +84,7 @@ test('"Start from the beginning" skips placement', async ({ page }) => {
 
 test('quitting the round leaves the lane fresh, so the offer comes back', async ({ page }) => {
   await startNameIt(page);
-  await page.getByRole('button', { name: 'Show me what you know' }).click();
+  await page.getByRole('button', { name: 'Quick check' }).click();
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   await page.locator('[data-answer="?"]').click();
   await page.getByRole('button', { name: 'Stop and go home' }).click();
@@ -94,7 +96,7 @@ test('Letter Math offers placement too, and "?" all the way starts at the beginn
   test.setTimeout(budget(90_000));
   await page.goto('/');
   await openGame(page, 'letters');
-  await page.getByRole('button', { name: 'Show me what you know' }).click();
+  await page.getByRole('button', { name: 'Quick check' }).click();
   for (let i = 0; i < 20 && !(await result(page).isVisible()); i++) {
     await expect(page.locator('.pad__key:not([disabled])').first().or(result(page))).toBeVisible();
     if (await result(page).isVisible()) break;
@@ -106,7 +108,7 @@ test('Letter Math offers placement too, and "?" all the way starts at the beginn
 
 test('after quitting the round, "Start from the beginning" is a normal session with normal feedback', async ({ page }) => {
   await startNameIt(page);
-  await page.getByRole('button', { name: 'Show me what you know' }).click();
+  await page.getByRole('button', { name: 'Quick check' }).click();
   await expect(page.locator('.pad__key:not([disabled])').first()).toBeVisible();
   await page.locator('[data-answer="?"]').click();
   await page.getByRole('button', { name: 'Stop and go home' }).click();
@@ -181,7 +183,9 @@ for (const [mode, name, answer, cells] of [
   test(`${name}: a knower places high, with a neutral round`, async ({ page }) => {
     await startMode(page, mode);
     await expect(page.getByTestId('placement-offer')).toBeVisible();
-    await page.getByRole('button', { name: 'Show me what you know' }).click();
+    await expect(page.getByTestId('placement-offer')).toContainText("I won't say right or wrong");
+    await page.getByRole('button', { name: 'Quick check' }).click();
+    await expect(page.getByTestId('placement-hint')).toContainText('Quick check · no marks');
     await runModeRound(page, answer, 'right');
     await expect(page.getByTestId('placement-line')).toContainText("You're starting at");
     await expect(page.getByTestId('placement-line')).toContainText('in the treble clef');
