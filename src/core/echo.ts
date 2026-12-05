@@ -144,7 +144,7 @@ export const ECHO_MODE: SessionMode<string> = { engine: echoEngine };
 
 /** One sounding note of a question. `role` says what it is, so a test (or the UI) can check the order. */
 export interface PlanNote {
-  role: 'reference' | 'target';
+  role: 'reference' | 'target' | 'yours';
   note: Note;
   /** Start and length, in beats. */
   beat: number;
@@ -168,6 +168,36 @@ export function playPlan(item: EchoItem, lead = 0): PlanNote[] {
     { role: 'target', note: item.target, beat: lead + REF_BEATS + PAIR_GAP_BEATS, beats: TARGET_BEATS },
   ];
 }
+
+// ───────────────────────── the slow replay after a miss (#171) ─────────────────────────
+
+/** Tempo of the replay after a miss: slower than the question (ECHO_BPM), so each interval can be heard. */
+export const SLOW_BPM = 60;
+/** The gap between a reference and the note that follows it in the replay, and the longer pause between the two pairs (beats). */
+export const SLOW_GAP_BEATS = 0.8;
+export const SLOW_PAUSE_BEATS = 1.5;
+
+/**
+ * After a WRONG answer: the reference and the right note, a pause, then the reference and the child's own note, so both
+ * intervals are heard side by side. Played at SLOW_BPM. `lead` (beats) lets the tapped key ring first. Nothing here is
+ * known before the answer, and it never changes scoring.
+ */
+export function slowReplayPlan(item: EchoItem, answer: Note, lead = 0): PlanNote[] {
+  const second = lead + REF_BEATS + SLOW_GAP_BEATS + TARGET_BEATS + SLOW_PAUSE_BEATS;
+  return [
+    { role: 'reference', note: item.reference, beat: lead, beats: REF_BEATS },
+    { role: 'target', note: item.target, beat: lead + REF_BEATS + SLOW_GAP_BEATS, beats: TARGET_BEATS },
+    { role: 'reference', note: item.reference, beat: second, beats: REF_BEATS },
+    { role: 'yours', note: answer, beat: second + REF_BEATS + SLOW_GAP_BEATS, beats: TARGET_BEATS },
+  ];
+}
+
+/** How long the replay lasts in seconds, from the first note's start to the last note's end. */
+export const slowReplaySeconds = (item: EchoItem, answer: Note): number => {
+  const plan = slowReplayPlan(item, answer);
+  const last = plan[plan.length - 1]!;
+  return ((last.beat + last.beats) * 60) / SLOW_BPM;
+};
 
 // ───────────────────────── wrong answers ─────────────────────────
 
