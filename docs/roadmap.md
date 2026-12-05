@@ -1,9 +1,8 @@
 # Roadmap
 
-Status as of 2026-12-01, from `develop` at df4725c (after PR #168). "Done" means merged to `develop`; it does not
+Status as of 2026-12-05, from `develop` at b591cf3 (after PR #187). "Done" means merged to `develop`; it does not
 mean released. Every item with an issue or a decision to build it is built on `develop`. What remains is the list of human-only issues below
-(owner, teacher or device checks, and the first release), plus small open issues that are not human-only (#161, #171,
-#172, #173, #178). Items with no open issue are listed under "Not built and not scheduled".
+(owner, teacher or device checks, and the first release), plus one small open issue that is not human-only (#178). Items with no open issue are listed under "Not built and not scheduled".
 
 ## Phase 0: Prototype v0 (built 2026-11-24, awaiting play-testing)
 
@@ -29,6 +28,8 @@ notes (#165, D229); the owner's decision to leave Letter Math 2nds and 3rds as t
 page (#164, D228); audio self-repair and the build line on Save / load (#169, D239); a real 404, `app-assets`, and a
 deploy that waits (#177, D242); five iPad shards and kept reports (#170, #179, D240).
 
+Done 2026-12-02 to 2026-12-05: two e2e races fixed (#181, D243); the first-visit reload fixed, with a loop guard (#182, D244, closes #173); placement now says "Quick check" (#183, D245); Echo's slow replay after a miss, the owner's choice for #171 (#184, D246); play from memory when storage is blocked (#185, D247, closes #172); undo a progress load (#187, D248, closes #186); #161 accepted as an exception (D250); middle C stays early (owner, D249).
+
 Remaining (human-only):
 
 - First production release, `release/0.1.0` (#37)
@@ -49,7 +50,7 @@ works, two windows ask, switching apps works.
 Remaining (human-only):
 
 - The `/api/*` WAF rate-limit status: confirm it is live (#112)
-- Teacher check of the song arrangements and hint wording (#100, #127)
+- Teacher check of the song arrangements and hint wording (#100, #127); middle C early is decided (D249)
 
 ## Phase 3: Theory & musicianship (done on `develop`; trial pending)
 
@@ -67,11 +68,9 @@ Remaining (human-only):
 
 ## Other open work (not human-only)
 
-- Reloading an old progress code can erase bad sessions, a small guesser gain (#161). Options are in the issue;
-  honest restore and device moves must not get worse.
-- The app crashes when the browser blocks storage (#172).
-- Echo: 80 to 85% listeners take very long to finish the original 40 questions (#171).
-- Intermittent iPad WebKit failure in `menu-new.spec` (#173), and tests that pass only on retry (#178).
+- Tests that pass only on retry (#178, D251): `find-all.spec.ts:34` (once) is unexplained; the rest have causes.
+- Echo: the slow replay (D246) is not shown to help; watch real students before any rule change (c1, D246).
+- #161 is accepted as a documented exception (D250); #171, #172, #173 and #186 are closed.
 - Remove the old menu (`?menu=old`) after v0.1.0. Nothing is filed yet.
 - Optional: Cloudflare Browser Cache TTL "Respect Existing Headers" (D242, `infra/README.md`); not needed.
 

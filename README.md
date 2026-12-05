@@ -9,7 +9,7 @@ through a website.
 
 ## Status
 
-**Phase: Phases 1 to 3 built on `develop`** (as of 2026-12-01); the first production release (v0.1.0) is still
+**Phase: Phases 1 to 3 built on `develop`** (as of 2026-12-05); the first production release (v0.1.0) is still
 pending, and the owner's and teacher's checks are open. The new home menu is the default (`?menu=old` brings the
 old one back for now). `/sound-check.html` is an owner-only page for diagnosing "no sound" on an iPad. The game has a "Name It" drill (staff → note name), an
 in-browser adaptive engine, a mastery keyboard, progress codes, optional anonymous sync with a teacher page, and
