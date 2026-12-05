@@ -84,6 +84,108 @@ test('with sound off, Echo says it needs sound and nothing can be answered', asy
   await expect(page.locator('.echo__idk')).toBeEnabled();
 });
 
+// ── the slow replay after a miss (#171) ──
+
+/** Counts every note the synth starts and logs which key glows as it changes (the reference, then each replayed note). */
+async function spy(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __starts: number; __glow: string[] };
+    w.__starts = 0;
+    w.__glow = [];
+    for (const proto of [OscillatorNode.prototype, AudioBufferSourceNode.prototype]) {
+      const start = proto.start as (this: unknown, ...a: unknown[]) => void;
+      (proto as { start: unknown }).start = function (this: unknown, ...a: unknown[]) {
+        w.__starts++;
+        return start.apply(this, a);
+      };
+    }
+    addEventListener('DOMContentLoaded', () => {
+      new MutationObserver(() => {
+        const g = document.querySelector('.piano__key--glow')?.getAttribute('data-note') ?? '';
+        if (g && w.__glow[w.__glow.length - 1] !== g) w.__glow.push(g);
+      }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true });
+    });
+  });
+}
+const starts = (page: Page) => page.evaluate(() => (window as unknown as { __starts: number }).__starts);
+const glowLog = (page: Page) => page.evaluate(() => (window as unknown as { __glow: string[] }).__glow.slice());
+const wrongKey = (id: string) => ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4'].find((n) => n !== targetOf(id) && n !== `${id.split(':')[2]}4`)!;
+
+test('a wrong answer replays the reference with the right note, then with the child\'s own, lighting each key', async ({ page }) => {
+  test.setTimeout(budget(60_000));
+  await spy(page);
+  await start(page);
+  const id = await itemId(page);
+  const ref = `${id.split(':')[2]}4`;
+  const wrong = wrongKey(id);
+  await key(page, wrong).click();
+  await expect(page.getByTestId('continue')).toBeVisible();
+  await expect.poll(async () => (await glowLog(page)).slice(-4).join(), { timeout: 20_000 }).toBe([ref, targetOf(id), ref, wrong].join());
+  await expect(page.locator('.piano__key--glow')).toHaveAttribute('data-note', ref, { timeout: 5000 }); // back to the reference at the end
+  // "Hear it again" replays it slowly, from the start
+  const n = await starts(page);
+  await page.getByTestId('echo-replay').click();
+  await expect.poll(() => starts(page), { timeout: 5000 }).toBeGreaterThan(n);
+});
+
+test('Got it stops the replay at once and the next question carries on', async ({ page }) => {
+  await spy(page);
+  await start(page);
+  const id = await itemId(page);
+  await key(page, wrongKey(id)).click();
+  await expect.poll(async () => (await glowLog(page)).includes(targetOf(id)), { timeout: 8000 }).toBe(true);
+  await page.getByTestId('continue').click();
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+  await page.waitForTimeout(300); // the fade
+  const n = await starts(page);
+  await page.waitForTimeout(2500); // the replay's later notes would have started in this time
+  expect(await starts(page)).toBeLessThanOrEqual(n + 2); // only the new question's own pair may sound
+  await expect(page.getByTestId('echo-question')).toBeVisible();
+});
+
+test('a right answer is never replayed: only references ever glow', async ({ page }) => {
+  test.setTimeout(budget(40_000));
+  await spy(page);
+  await start(page);
+  const id = await itemId(page);
+  await key(page, targetOf(id)).click();
+  await expect.poll(async () => (await page.getByTestId('echo-question').getAttribute('data-item')) !== id, { timeout: 8000 }).toBe(true);
+  const next = (await page.getByTestId('echo-question').getAttribute('data-item'))!.split(':')[2];
+  expect(await glowLog(page)).toEqual([...new Set([`${id.split(':')[2]}4`])].concat(`${next}4` === `${id.split(':')[2]}4` ? [] : [`${next}4`]));
+});
+
+test('with sound off after a miss, "Hear it again" plays nothing and Got it works at once', async ({ page }) => {
+  await spy(page);
+  await start(page);
+  const id = await itemId(page);
+  await key(page, wrongKey(id)).click();
+  await page.getByRole('button', { name: 'Turn sound off' }).click();
+  await page.waitForTimeout(300);
+  const n = await starts(page);
+  await page.getByTestId('echo-replay').click();
+  await page.waitForTimeout(500);
+  expect(await starts(page)).toBe(n);
+  await page.getByTestId('continue').click();
+  await expect(page.getByTestId('continue')).toHaveCount(0);
+});
+
+for (const [w, h] of [[390, 844], [820, 1180], [1180, 820]] as const) {
+  test(`the miss feedback and replay fit at ${w}x${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await spy(page);
+    await start(page);
+    const id = await itemId(page);
+    await key(page, wrongKey(id)).click();
+    await expect(page.getByTestId('continue')).toBeInViewport();
+    await expect(page.getByTestId('echo-replay')).toBeInViewport();
+    await expect(page.locator('.hint__lead')).toContainText(/too (high|low)/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const box = await page.getByTestId('echo-replay').boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: `/tmp/claude-1000/-home-jpatrickb-Projects-note-reading-practice/096e9c16-44e2-431b-8772-e5bda4060117/scratchpad/builder-171/echo-miss-${w}x${h}.png` });
+  });
+}
+
 // ── later rungs (#163): leaps of three and five keys, black-key half steps ──
 
 const ORIGINALS = ['stepUp:C', 'stepDown:G', 'skipUp:F', 'skipDown:D', 'fifthUp:A', 'fifthDown:C', 'octaveUp:G', 'octaveDown:F'];

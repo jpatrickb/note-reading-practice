@@ -6,9 +6,9 @@
 import type { NoteEvent } from '../audio/sequence';
 import type { Synth } from '../audio/synth';
 import { type StudentState, isDusty, level, recall } from '../core/engine';
-import { BLACK_KEY_CONFIRM, BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, blackKeysOpen, missText, playPlan, targetName } from '../core/echo';
+import { BLACK_KEY_CONFIRM, BLACK_KEY_TIP, ECHO, ECHO_BPM, ECHO_MODE, SLOW_BPM, ECHO_RANGE, type EchoItem, type EchoRung, echoItem, echoLabel, foundWords, blackKeysOpen, missText, playPlan, slowReplayPlan, targetName } from '../core/echo';
 import { coreMode } from '../core/modes';
-import { frequency, midi, parseNote } from '../core/music';
+import { type Note, frequency, midi, parseNote } from '../core/music';
 import { clear, h } from './dom';
 import type { AnswerInput } from './letterPad';
 import { defineMode, medalCounts } from './mode';
@@ -37,9 +37,16 @@ export function planEvents(item: EchoItem, lead = 0): NoteEvent[] {
   return playPlan(item, lead).map((p) => ({ midi: midi(p.note), beat: p.beat, beats: p.beats, voice: 'melody', vel: 0.9 }));
 }
 
+/** The note events of the replay after a miss: the reference and the right note, then the reference and the child's own. */
+export function slowReplayEvents(item: EchoItem, answer: Note, lead = 0): NoteEvent[] {
+  return slowReplayPlan(item, answer, lead).map((p) => ({ midi: midi(p.note), beat: p.beat, beats: p.beats, voice: 'melody', vel: 0.8 }));
+}
+
 export interface EchoInput extends AnswerInput<string> {
   /** Show the question: rebuild the piano around the reference. */
   show(item: EchoItem): void;
+  /** Light one key as it sounds in the replay (null: back to the reference, the glow the whole question has). */
+  light(m: number | null): void;
   /** The key tapped for the current question (null: none, or "?"). */
   given(): string | null;
 }
@@ -179,6 +186,9 @@ export function echoInput(synth: Synth, onAnswer: (a: string | null) => void, re
   return {
     el,
     given: () => given,
+    light(m) {
+      piano?.highlight(m ?? (item ? midi(item.reference) : null));
+    },
     show(it) {
       item = it;
       piano?.dispose();
@@ -244,6 +254,9 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
   let handle: { stop(): void } | null = null;
   let input: EchoInput | null = null;
   let replayAnswer = true;
+  /** Set only after a wrong answer: "Hear it again" and the replay then use the slow version, until the next question. */
+  let miss: Note | null = null;
+  let slowSeq = 0;
 
   /** Play the reference, then the second note (always in that order). `lead` is beats to wait first. */
   const playPair = (lead = 0) => {
@@ -253,13 +266,34 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     handle = synth.playSequence(planEvents(current, lead), { bpm: ECHO_BPM });
   };
 
+  /** After a miss: the reference and right answer, then the reference and the child's own answer, slowly, lighting each key as it sounds. */
+  const playSlow = (lead = 0) => {
+    handle?.stop();
+    handle = null;
+    if (!current || !miss || synth.muted) return;
+    const item = current;
+    const events = slowReplayEvents(item, miss, lead);
+    const lit = [item.target, miss];
+    const mine = ++slowSeq;
+    const seq = synth.playSequence(events, {
+      bpm: SLOW_BPM,
+      onNote: (i) => {
+        if (mine === slowSeq && current === item) input?.light(midi(i === 1 ? lit[0]! : i === 3 ? lit[1]! : item.reference));
+      },
+    });
+    handle = seq;
+    void seq.done.then(() => {
+      if (mine === slowSeq && current === item) input?.light(null);
+    });
+  };
+
   return new PlayShell<string>(host, {
     unit: 'keys',
     earGroups: ['echo'],
     screenClass: 'echo',
     cardClass: 'staff-card lm-card',
     promptEl,
-    input: (onAnswer) => (input = echoInput(synth, onAnswer, () => playPair(0), (id) => host.session.mode.engine.answerOf(id), () => blackKeysOpen(host.state))),
+    input: (onAnswer) => (input = echoInput(synth, onAnswer, () => (miss ? playSlow(0) : playPair(0)), (id) => host.session.mode.engine.answerOf(id), () => blackKeysOpen(host.state))),
     newBadge: '✨ New sound! Know the key? If not, tap ?',
     correctMs: 900,
     mastered: (state) => {
@@ -268,6 +302,8 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     },
     renderPrompt: (id) => {
       current = echoItem(id);
+      miss = null;
+      slowSeq++;
       promptEl.dataset.item = id;
       clear(prompt);
       const where = current.reference.octave < 4 ? 'a low ' : current.reference.octave > 4 ? 'a high ' : '';
@@ -279,9 +315,12 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
     // A right answer is not replayed: the tapped key's own sound confirms it (and the next question moves on fast).
     reveal: (_id, outcome) => {
       replayAnswer = outcome !== 'correct';
+      const tapped = input?.given();
+      miss = outcome === 'wrong' && tapped ? parseNote(tapped) : null;
     },
     play: (_id, when) => {
       if (when === 'answer' && !replayAnswer) return;
+      if (miss) return playSlow(TAPPED_KEY_LEAD_BEATS);
       playPair(when === 'ask' ? 0 : input?.given() ? TAPPED_KEY_LEAD_BEATS : 0);
     },
     feedback: ({ itemId, outcome, answer, isNew }) => {
@@ -292,7 +331,7 @@ export function echoPlay(host: PlayHost<string>, synth: Synth): PlayShell<string
         'div',
         { class: `hint hint--${outcome}` },
         h('p', { class: 'hint__lead' }, lead),
-        h('p', {}, outcome === 'wrong' ? '👂 Listen to both notes again.' : '👂 Listen to both notes again. Higher notes are to the right on the piano; lower notes are to the left.'),
+        h('p', {}, outcome === 'wrong' ? '👂 Listen to the right note, then to yours. Tap "Hear it again" to hear it once more.' : '👂 Listen to both notes again. Higher notes are to the right on the piano; lower notes are to the left.'),
       );
     },
   });
