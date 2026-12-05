@@ -86,7 +86,7 @@ Every link is practiced **in both directions**, with naming at the center.
 | **Word Decoder** | staff → names (sequence) | Notes spell words (CABBAGE, BAGGAGE). |
 | **Step or Skip?** | intervals | See it, hear it, name it. Bridge to theory. |
 | **Snowman Chords** | triads | Build and hear major vs minor. |
-| **Echo** | reference + sound → key | Relative pitch only (see hard rule). Later rungs (leaps, black keys, wider references) shut until the original forty are silver (D235). |
+| **Echo** | reference + sound → key | Relative pitch only (see hard rule). Later rungs (leaps, black keys, wider references) shut until the original forty are silver (D235). After a wrong answer the pair replays slowly (D246). |
 | **Melody Boss** | phrase reading | When they get it, it plays back as music with accompaniment. |
 
 ---
@@ -172,7 +172,7 @@ Do as much as possible **in the browser**. Target **$0 hosting**. **No accounts.
 
 | Tier | What | Infra |
 |---|---|---|
-| **0. Local** | Progress stored on the device (IndexedDB). Works offline as an installable web app (PWA). | Static hosting (Cloudflare Pages) |
+| **0. Local** | Progress stored on the device (localStorage, D49; if the browser blocks it, in memory for the visit with one notice, D247). Works offline as an installable web app (PWA). | Static hosting (Cloudflare Pages) |
 | **1. Progress code** | Export/import progress as a short code or QR code, for moving between devices and as a backup. | None |
 | **2. Optional sync** | A random sync code (four words and two digits, for example `plum-tiger-river-kite-42`) is the only credential. Pages Functions with D1 store a hash of the code and the progress code. No passwords, no email, no personal info. See §6a. | Cloudflare free tier |
 | **3. Teacher page** | The teacher views synced students' progress, built on tier 2. Student names live only on the teacher's device. | Same Worker |

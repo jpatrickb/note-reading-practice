@@ -1,6 +1,6 @@
 # Open Questions, Parked Ideas & Risks
 
-Status as of 2026-12-01. The owner decisions still pending are listed first. Each one names the issue
+Status as of 2026-12-05. The owner decisions still pending are listed first. Each one names the issue
 that holds it and the decision entry that records the measurements.
 
 ## Pending owner decisions
@@ -12,12 +12,14 @@ that holds it and the decision entry that records the measurements.
   (`?menu=old`) after v0.1.0.
 - **Lead decisions the owner may veto.** These exceptions to D174 and related rules are recorded as "lead decision,
   owner informed, may veto": the Step or Skip contour-listener residual (D221), the Snowman pair residual (D222), the
-  Snowman single-chord introduction (D223; with D196), the minor-key coin guesser (D234), and the sync limits (D241: a
+  Snowman single-chord introduction (D223; with D196), the minor-key coin guesser (D234), reloading an earlier code (#161, D250), and the sync limits (D241: a
   PUT on the wire cannot be recalled, and a lower code loaded with sync on comes back at the next sync).
 - **Frère Jacques eighths and song arrangements (#127, #100).** The teacher's check of the song arrangements
   and of the hint wording. The proposed eighth-note Frère Jacques line (D211) waits for this check.
 - **Cloudflare Browser Cache TTL (D242), optional.** "Respect Existing Headers" (`infra/README.md`) would stop hashed
   files getting `max-age=14400`; harmless, so not needed (`sw.js` is already `no-store`).
+
+Decided on 2026-12-05: middle C stays early in the treble order (#100, D249); Echo's slow replay after a miss rather than rule changes (#171, D246); #161 accepted as an exception (D250, lead; owner may veto).
 
 Decided on 2026-12-01 and no longer pending: one-clef opening of 5 notes (#141, D229), the end-of-session revisit for
 Letter Math (#147, D230), Letter Math 2nds and 3rds left as they are (#25, D231; D210's open conflict is settled), and
@@ -38,7 +40,7 @@ apps works, Compose works, the menu is approved.
 - **iPad hand-checks:** Add to Home Screen icon/name; offline play in airplane mode; the update banner never
   appears mid-session; whether Safari progress carries over to the installed app (believed separate); Share
   button location wording; Save screen ✅/⚠️.
-- **Teacher:** song arrangements and hint wording (#127, #100); tell the teacher that a treble-only student may now
+- **Teacher:** song arrangements and hint wording (#127, #100), and whether the new "Quick check" wording (D245) reads right; tell the teacher that a treble-only student may now
   see Both and a Bass placement check at the first game (D238).
 
 ## Open questions
@@ -55,14 +57,15 @@ apps works, Compose works, the menu is approved.
 - **Snowman guessers that remain above the bar:** a context-aware guesser on the single-chord quality lane
   earns 0.07 to 0.09 (D196), and one who knows every fifth exactly earns 0.07 to 0.08 on the pair lane
   (D222). Both are documented; the pair lane's three-chord option would close the second (D222).
-- **Reloading an old progress code (#161):** a guesser who reloads earlier progress after bad sessions earns
-  0.080 silver per run against 0.028. Low priority. Options are in the issue. Honest restore and device
-  moves must not get worse.
+- **Reloading an old progress code (#161, D250):** a guesser who reloads earlier progress after bad sessions earns
+  0.045 silver per run at 10 sessions (bar 0.05) and 0.113 at 60 (bar about 0.087). Accepted as an exception. A
+  mistaken load can now be undone for a week (D248).
+- **Echo for 75 to 80% listeners (#171, D246):** the slow replay is built, but its effect is unmeasured; they may still
+  not finish the original forty in 100 sessions. Revisit "up to 4 weak" (c1) only after real students have played.
 - **Reload of lower progress with sync on (D241):** the next sync brings back the higher record (sync never lowers a
   level). The Load screen could say so when sync is on; not built.
-- **Tests that pass only on retry (#178, D240):** kept as traces, not called flakes. Related: #173 and #171 (Echo
-  80 to 85% listeners finish the original forty very late).
-- **Blocked browser storage (#172):** the app throws and shows nothing.
+- **Tests that pass only on retry (#178, D240, D251):** kept as traces, not called flakes. Unexplained: `find-all.spec.ts:34`
+  (once). #173 was a real reload (D244); whether it is gone shows in later iPad WebKit runs.
 - **Mixed-persona peak:** under fast pacing, one seed of a kid who knows next-letter/skips but not intervals peaked at 16 open-but-weak items (median ~5). Capping open-unseen items at 7 cut it to 9 but slowed knowers a lot; not adopted. Revisit with real play data.
 
 ## Parked
@@ -75,6 +78,7 @@ apps works, Compose works, the menu is approved.
 
 ## Risks
 
+- **Echo slow replay (D246):** its effect on honest listeners is assumed, not measured.
 - **iPad 7-day storage eviction:** see design §6. Mitigation required, not optional.
 - **Losing progress when switching devices** without sync. Accepted for tier 0; mitigated by the
   progress code and optional sync.

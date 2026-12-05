@@ -1257,3 +1257,147 @@ is `no-store`, BYPASS). Setting Browser Cache TTL to "Respect Existing Headers" 
 edge copy under a plain URL is not healed by the recovery script, only avoided by the rename and the worker's `?v=` fetch;
 `/audio/piano/nope.mp3`, a made-up name asked during testing, still answers from the old cache; without the worker, a repeat
 visit costs a revalidation round trip (0.26 s against 0.30 to 0.35 s for a full file).
+
+**D243. Two e2e races on the iPad engine were test races, fixed in the tests (lead, #181, part of #178).** Causes from the
+recordings of #168's run (iPad WebKit shard 1 of 5). `openTool` asked `isVisible` for Menu once, got false, and then waited
+75 s for a tool folded behind it, although Menu is in the screenshots from about that time and at the end. Why the first
+look said false is not established. The helper now waits for Menu or the tool and presses Menu at most once, so a menu that
+closes by itself still fails. The Echo stutter test (D236) sent its two "instant" taps after a real tap; on that run they
+came about 1.5 s after it, more than the 400 ms guard, so the first rightly counted as the answer. It now makes a fresh pick
+and the stutter in one task. Checked on Chromium: with a 700 ms delay before the stutter the old test failed 4 of 4 and the
+new one passed 4 of 4; with the 400 ms guard set to 0 the new one failed 4 of 4; both specs passed 12 repeats on Chromium
+and emulated iPad. No app code changed.
+*Why:* a retried test is a trace of a real cause (D240); these two had causes in the tests, not the app.
+*Limits:* the first-look `isVisible` false on Menu is unexplained; the app was not shown to be at fault.
+
+**D244. An update is a worker that installed while another was active, never "a controller exists now"; one automatic apply
+per waiting worker (lead, #182, closing #173; amends D47).** A trace of #181's iPad WebKit run (menu-new.spec.ts:617) showed,
+on a first visit and with no taps, `GET /` at 09.232, `sw.js` at 09.844, then a second `GET /`, the manifest and all four
+built files at 09.993. Every response was 200, the URL had no `_r=` and no file failed, so #177's recovery script (D242) is
+ruled out; `sw.js` has no reload code; the page's only `location.reload()` calls are in `applyUpdate()`. The first worker
+installs, activates and claims the page within milliseconds; if the page handled its `installed` event after the claim,
+"installed and a controller exists" was true, so the first worker looked like an update and the untouched home page reloaded
+(the 150 ms gap is the precache). A child could have seen one extra load in the first second, or, after a tap, a false "A new
+version is ready" banner and one more reload when tapped. Never mid-session, and no data was lost. Now (`src/pwa/client.ts`):
+`hadActive` is read before `register()`; at `updatefound` `reg.active` must exist and differ from the new worker; a worker at
+launch must be `reg.waiting` and differ from `reg.active` and the controller; `watchRegistration` offers a worker only if it
+is still `reg.waiting` at `installed`; `applyUpdate` and the banner need `mayApplyUpdate` (the registration's waiting worker,
+installed, a different worker controls the page), so there is no dead banner. Review found that a waiting worker which never
+takes over made an untouched page reload every 3 s without end (also with the old code; no shipped `sw.js` does this). Loop
+guard: an automatic apply is allowed once per waiting worker (a mark in `sessionStorage`; blocked storage means the banner is
+offered instead), and the mark is cleared at startup when nothing is waiting or installing, i.e. after an apply evidently
+worked, because iPad tab sessions last weeks and "once per session" would stop later updates. The failed-install flag is set
+only for a real update that failed. Kept (D47): updates apply at home with no interaction; a child who tapped gets the
+banner, never a reload. Tests: 16 cases in `tests/pwa-client.test.ts` (every order of installed, activated and claim; late
+`register()`; real updates; two tabs; guard table), plus an e2e of successive updates in one tab; mutants of the old rule and
+of each check fail a test; `e2e/pwa.spec.ts` asserts one document load and no banner after 4 s on a first visit in every
+project, so on WebKit in CI. A two-build run on Chromium gave the same outcome before and after for every real update.
+*Why:* a first worker claims the page within milliseconds, so "a controller exists now" cannot tell a first install from an
+update.
+*Limits:* the mechanism is code-proven and a unit test reproduces the ordering; it was not reproduced in a real WebKit, and
+that it caused every past "Execution context was destroyed" failure is not proven. Later iPad WebKit runs will show whether
+#173 is gone. A worker activated by another tab before this tab looked is not offered; the page loads it next time.
+
+**D245. The placement round says "Quick check" and that it gives no marks (lead, #183; amends the wording of D148).** Teacher
+feedback of 2026-12-05: on the placement round she got answers wrong, nothing said so, and she thought the game was broken.
+D148 (no right or wrong marks) stands; only the words change. Offer text: "A quick check: I won't say right or wrong. Just
+do your best, and I'll start you in the right place. Not sure? Tap ?." Offer button "Quick check" (was "Show me what you
+know"); "Start from the beginning" is unchanged and both buttons stay the same size (D147). The steady label on every
+question: "Quick check · no marks · Not sure? Tap ?" (was "Warm-up: not sure? Tap ?"). "Thanks!" between questions and the
+result screen are unchanged; no right or wrong signal was added. Checked at 390x844, 820x1180 and 1180x820 in Name It, Place
+It and Key to Staff (the offer wraps to 3 lines at 390). e2e asserts both phrases for Name It, Place It, Note Catcher and Key
+to Staff.
+*Why:* a child or adult who is not told "no marks" can read the silence as a broken game.
+*Limits:* the builder chose the wording; the teacher has not seen it.
+
+**D246. Echo replays slowly after a wrong answer; no rule changed (owner, 2026-12-05, #171; built in #184).** #171: Echo
+listeners who are right 80 to 85% take very long to finish the original 40 questions (simulated listeners; so before #168
+too). Median sessions to all 40 silver, 60 seeds, no rules changed. Today: 75% and 80% over 150, 85% 83, 90% 46. Options
+measured: later rungs at 32 of 40 (85 at 85%, 49 at 90%; guesser 0.077 against the 0.05 bar, fails); c1, the next question
+opens with up to 4 weak ones (124, 64 and 39 at 80, 85 and 90%; direction-only guesser at stage 3, 60 sessions, 0.073 against
+0.057, a small miss); c2, up to 8 weak (84 at 80%, 51, 36; the same small miss; 17 to 30% of questions on stuck items); a miss
+costs half or a quarter (73 or 48 at 80%; fails clearly); slow replay (71 or 57 at 80%, with an ASSUMED effect of 3% or 6% of
+the gap per replay; guessers unchanged). The first report's summary said c passes; its own table shows the small miss. Main
+cause: a miss pulls a question back below silver; second, the next opens only when nearly all are solid. Under today's rules
+68% of the first 60 sessions of a 75% listener, and 50% at 80%, earn no new silver or gold. The lead recommended the slow
+replay; the owner chose it over the rule changes. After a wrong answer (not "?", not a right answer) the tapped key rings
+first as before, then, 1.2 beats later at 60 bpm (a question is 80 bpm): the reference, the right note (0.8 s gap, was 0.375
+s), a 1.5 s pause, the reference, the child's own note; total 8.7 s, 9.9 s from the tap; keys lit in turn, the glow returns to
+the reference. "Hear it again" and R replay that slow sequence after a miss; the words are "Listen to the right note, then to
+yours. Tap 'Hear it again' to hear it once more." The reference sounds before every second note (D3); nothing is revealed
+before the answer. Nothing waits on the replay ("Got it" stops it at once); a right answer, "?" and sound off are unchanged
+(D199). Added time for a child who listens to the end, per 20-question session: about 25 s expected (50 s at most) at 75%, 15
+s (30 s) at 85%, 5 s (10 s) at 95%. Scoring, selection, unlocking, pacing and stored data are untouched, so guessers are
+unchanged by construction; the guardrail tests pass.
+*Why:* hearing both intervals side by side is the cheapest help that changes no rule, and right answers and "?" stay brisk.
+*Limits:* the benefit is NOT measured; the table assumed it, and only real students can show it. Honest 75 to 80% listeners
+may still not finish the original forty in 100 sessions, so they never see D235's later rungs. The owner will revisit c1 only
+after real students have played; it needs an accepted guesser exception (0.073 against 0.057). This answers D235's note that
+#171 tracks the gate.
+
+**D247. When the browser blocks storage, play from memory and say so once (lead, #185, closing #172).** Reading
+`window.localStorage` throws when site data is blocked; `new ProfileStore(localStorage)` in App's field initializer was the
+first uncaught access and the page stayed blank. Quota-full and tiny-quota storage never crashed at start (the existing
+"couldn't be saved" note covers them). `src/core/safeStorage.ts` resolves the store once: the real `localStorage` object when
+reachable (nothing wrapped, saves byte-identical), else an in-memory store, so settings, progress merge, the generation, the
+play lock, sync and the menu switch all work for the visit. A calm notice says once that progress can't be saved in this
+browser (not private browsing, or save a progress code). The theme boot script, the sessionStorage guard, the teacher page,
+the sound check and the install tip were already guarded. Tests: `tests/safe-storage.test.ts`, and
+`e2e/storage-blocked.spec.ts` on Chromium and iPad WebKit. With #186 (D248) a guard test forbids a bare `localStorage` outside
+a short allowlist, after a reviewer reproduced a Save / load crash from exactly that slip.
+*Why:* children can still practise, and nothing is hidden.
+*Limits:* a blocked-storage visit keeps nothing when the tab closes, by design; the Save screen's progress code is then the
+only way to keep it.
+
+**D248. Undo a progress load: a raw local copy for 7 days, one level, tied to the load's generation (lead, #187, closing
+#186; follows #161).** #161's measurement: an honest child who loads a week-old code by mistake at session 10 drops from 10.9
+silver to 1.5. The Load screen warns, but a child may tap through. When a load replaces progress, the replaced modes are kept
+in `nrp:v1:load-undo` with the time and the generation the load created, and Save / load offers "Undo the load..." with a
+confirm screen ("Yes, undo the load") that lists what comes back and what goes away. Local only: never synced, never in a
+code. It is offered only while the stored generation still equals the one the load made, so any later deliberate replace
+(another load, sync restore, reset, undo) makes it stale even if the key could not be deleted (D241's mechanism); it also
+expires after 7 days, and a copy dated more than a day ahead, damaged, or over 200,000 characters is not offered. One level:
+a new load replaces it, undoing removes it, reset deletes it. Undo is a `ProfileStore.replace` with a new generation, so other
+windows and waiting sync rounds drop stale data. With sync on, the "sync never lowers a level" sentence shows when the copy is
+lower than the device (the D241 limit). Only modes the load swapped are restored; modes it added are left alone. Review
+changed two things. The copy was first stored in the progress-code format, which loses the per-lane clean `runs` (the next
+silver could need 3 right answers instead of 2), `confusions`, `recentErrors` and `lessonsSeen`; it now stores the raw state,
+read back through `parseState`/`normalize` like a normal load, verified deep-equal for fully played modes (126k characters of
+state, a 143k copy, far under the cap). The first version also read the global `localStorage`, which crashed Save / load
+with storage blocked (D247); it now uses the safe store. Reviewer's measured cost (100 seeds, Name It, both clefs, 10 sessions
+then a mistaken load of a 3-session code; silver in the original / in the loaded code: honest 12.7 / 5.3, 90% knower 29.0 /
+9.6): undo DISCARDS the practice done since the load, but almost all of it re-earns what the original already had. Silver
+earned after the load and not in the original, i.e. lost by undoing: 1 session, honest 0.00, 90% knower 0.54; 3 sessions,
+honest 0.00, 90% knower 2.17. A keep-both merge would recover only about half of that and would mix a sibling's loaded
+progress into this child's (why #161 refused merge-on-load), so a load still replaces.
+*Why:* a mistaken load can be undone for a week, and a generation, not a cleanup, invalidates the copy.
+*Limits:* joining a sync code merges and makes no new generation, so an undo afterwards swaps the loaded modes back over the
+merged ones and the next sync brings higher levels back (harmless). The practice done since the load is lost by an undo; the
+confirm screen says so.
+
+**D249. Middle C stays early in the treble order (owner, 2026-12-05, #100; keeps D33).** Teacher feedback of 2026-12-05, via
+the owner: Name It showed a ledger-line note in the first few questions. Her progress link unlocks everything, but a new
+student would see it too: the treble order is G4, then C4 (middle C, on a ledger line), A4, F4, E4 (D33); bass starts F3, G3,
+E3, A3, D3. The question to her was whether to keep middle C early or move it after the notes on the staff. The owner decided:
+it stays, no change. So a ledger line early in the treble lane is middle C by design (a landmark, design section 2), not a
+bug. The same feedback's other point, a placement round with no marks that confused her, is D245.
+*Why:* middle C is a guide note and the landmark of the ladder.
+*Limits:* only this question is settled; the rest of #100 (hint wording, other orders, word list) still waits for the teacher.
+
+**D250. #161 is accepted as a documented exception: reloading an earlier code after bad sessions (lead decision, owner
+informed, may veto; #161).** Measured (400 seeds, Name It both clefs, the real encode, decode and merge): a guesser who saves a
+code before every session and reloads it after any session with no new medal earns 0.045 ±0.010 silver per run at 10
+sessions (bar 0.05), 0.113 ±0.016 at 60 (bar about 0.087, roughly 1.5 SE over), gold 0.048 at 60, and never opens more items;
+never reloading, 0.033. A second confirmation would not stop a determined child. A sync-style per-item merge on load removes
+the gain but would mix siblings' progress on a shared iPad and block a deliberate restore. So no rule changes; this one path
+is an exception to the D174 bar. The same issue's honest-child finding led to D248.
+*Why:* it needs a determined child copying codes, guessing still earns little, and each fix hurts honest restore.
+*Limits:* at 60 sessions the guesser is over the bar by about 1.5 SE.
+
+**D251. Tests that pass only on retry: status (lead, #178; extends D240).** Since #179 every run keeps its report.
+Explained from recordings: the audio-repair build-line failure and the Echo stutter failure were test races (D243); the
+`key-signatures.spec.ts:34` failure was a confirmed test race, fixed in #168 (a right answer moves on at once); #173 was a
+real app reload, fixed in D244. Still unexplained: `find-all.spec.ts:34`, 150 s waiting to click E4, seen once and not
+reproduced in 40 throttled Chromium runs; the two-window "on the wire" test (D240) is not reproduced either. #178 stays open.
+*Why:* an unexplained retry is not called a flake (D240).
+*Limits:* one occurrence gives no rate; a new retry in a kept report reopens its cause.
