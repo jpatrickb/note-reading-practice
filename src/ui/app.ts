@@ -25,6 +25,7 @@ import {
   saveSettings,
   setLanes,
 } from '../core/storage';
+import { localStore } from '../core/safeStorage';
 import { parseShare } from '../core/compose';
 import { inferMenuClef, loadMenuClef, saveMenuClef } from '../core/menuClef';
 import { resolveMenuSwitch } from '../core/menuSwitch';
@@ -57,6 +58,7 @@ const BUILD_TIME = typeof __BUILD_TIME__ === 'number' ? __BUILD_TIME__ : 0;
 type Screen = 'compose' | 'home' | 'play' | 'summary' | 'map' | 'save' | 'import' | 'join' | 'debug' | 'theme' | 'offer' | 'placed' | 'songs' | 'song';
 type ClefChoice = 'treble' | 'bass' | 'both';
 
+const STORE = localStore();
 const OFFSET_KEY = 'nrp:debug:clockOffset';
 /** The screens of a game session (or a placement round): the window on one of these holds the play lock. */
 const PLAY_SCREENS = ['offer', 'play', 'placed'];
@@ -75,7 +77,7 @@ export class App {
   private synth = new Synth();
   private session: Session<string> | null = null;
   /** Progress shared with other tabs of this browser (#154): saves merge, replacements win. */
-  private readonly ps = new ProfileStore(localStorage);
+  private readonly ps = new ProfileStore(STORE.store);
   /** Another tab saved, and this one has not taken it up yet (it waits for a moment that is not mid-question). */
   private pendingRefresh = false;
   /** Progress was replaced in another tab while a session ran here: the session ends at its next safe point. */
@@ -113,11 +115,11 @@ export class App {
 
   constructor(private root: HTMLElement) {
     this.profile = this.ps.load();
-    this.settings = loadSettings(localStorage, undefined, this.profile);
+    this.settings = loadSettings(STORE.store, undefined, this.profile);
     this.synth.muted = this.settings.muted;
     setCalm(!!this.settings.calm);
     this.debug = new URLSearchParams(location.search).has('debug');
-    const menu = resolveMenuSwitch(location.search, localStorage);
+    const menu = resolveMenuSwitch(location.search, STORE.store);
     this.newMenu = menu.on;
     if (menu.cleaned !== null) history.replaceState(null, '', location.pathname + menu.cleaned + location.hash);
     this.modes = registeredModes(this.debug);
@@ -136,10 +138,10 @@ export class App {
       canApply: () => this.canSync() && this.sync.code !== null,
       isCurrent: () => !this.ps.isStale(),
       generation: () => this.ps.generation,
-      backup: (p) => backupProfile(localStorage, p, this.now()),
+      backup: (p) => backupProfile(STORE.store, p, this.now()),
     };
     this.sync = new SyncManager({
-      store: localStorage,
+      store: STORE.store,
       deps: this.syncDeps,
       canSync: () => this.canSync(),
       onChanged: () => {
@@ -152,7 +154,7 @@ export class App {
     this.lock = new PlayLock(
       {
         ...(typeof navigator !== 'undefined' && 'locks' in navigator ? { locks: navigator.locks as never } : {}),
-        store: localStorage,
+        store: STORE.store,
         now: () => Date.now(),
         setInterval: (fn, ms) => window.setInterval(fn, ms),
         clearInterval: (hd) => window.clearInterval(hd as number),
@@ -176,7 +178,7 @@ export class App {
       // Another tab turned sync off (or restored): follow it, so this tab never syncs a code that was turned off.
       if (e.key === null || e.key === SYNC_KEY) this.sync.reload();
       if (e.key === PLAY_KEY) this.lock.check();
-      if (e.storageArea !== localStorage || (e.key !== null && !watched.includes(e.key))) return;
+      if (!STORE.persistent || e.storageArea !== window.localStorage || (e.key !== null && !watched.includes(e.key))) return;
       this.pendingRefresh = true;
       if (!this.canRefresh()) return; // go() takes it up when the screen is not mid-decision
       // Only the numbers: nothing is rebuilt under a kid who is looking at this screen (no focus jump, no moment used up).
@@ -215,6 +217,8 @@ export class App {
       history.replaceState(null, '', location.pathname + location.search);
       this.go('import');
     } else this.go('home');
+    // The browser blocks storage (#172): the game plays from memory; say so once, kindly.
+    if (!STORE.persistent) this.noteOnce('blocked', 'Your progress can’t be saved in this browser, so it will be forgotten when you close it. Try a window that isn’t private browsing, or save a progress code to keep it.');
   }
 
   /** Sync never swaps progress under a game, a placement round or a screen that is mid-decision. */
@@ -236,7 +240,7 @@ export class App {
     this.pendingRefresh = false;
     const outcome = this.ps.refresh(this.profile);
     const before = JSON.stringify([this.settings.muted, this.settings.calm, this.settings.theme]);
-    const settingsChanged = refreshSettings(localStorage, this.settings);
+    const settingsChanged = refreshSettings(STORE.store, this.settings);
     if (settingsChanged && JSON.stringify([this.settings.muted, this.settings.calm, this.settings.theme]) !== before) {
       this.synth.muted = this.settings.muted;
       setCalm(!!this.settings.calm);
@@ -293,12 +297,12 @@ export class App {
 
   /** Save the settings (merged with what other tabs saved, see saveSettings) and apply what the merge brought in. */
   private saveSettings(): void {
-    saveSettings(localStorage, this.settings);
+    saveSettings(STORE.store, this.settings);
     this.synth.muted = this.settings.muted;
   }
 
   private now(): number {
-    return Date.now() + Number(localStorage.getItem(OFFSET_KEY) ?? 0);
+    return Date.now() + Number(STORE.store.getItem(OFFSET_KEY) ?? 0);
   }
 
   /** Save one mode's learner model (a play screen saves after every answer; only its own mode changed). */
@@ -489,7 +493,7 @@ export class App {
     return renderCompose({
       name: this.profile.name,
       synth: this.synth,
-      store: localStorage,
+      store: STORE.store,
       ...(this.sharedTune ? { shared: this.sharedTune } : {}),
       onBack: () => {
         if (this.sharedTune) history.replaceState(null, '', location.pathname + location.search);
@@ -628,7 +632,7 @@ export class App {
       profile: this.profile,
       now: this.now(),
       clef: this.menuClef(),
-      onClef: (c) => saveMenuClef(localStorage, c),
+      onClef: (c) => saveMenuClef(STORE.store, c),
       newSongs: this.takeNewSongs().length,
       onPlay: (mode) => this.startPlay(mode),
       onSongs: () => this.go('songs'),
@@ -646,7 +650,7 @@ export class App {
 
   /** The one clef switch of the new menu; until it is touched, every clef this player has used (see inferMenuClef). */
   private menuClef(): ClefChoice {
-    return loadMenuClef(localStorage, inferMenuClef(this.settings, this.profile));
+    return loadMenuClef(STORE.store, inferMenuClef(this.settings, this.profile));
   }
 
   /** The clefs a game starts with: the new menu's one switch for a clef-based game, else the mode's own saved choice. */
@@ -951,7 +955,7 @@ export class App {
   private renderSave(): HTMLElement {
     const code = encodeProfile(this.profile, this.now());
     // `nrp:debug:qrBudget` (a character count) lets tests exercise the too-big case without a giant profile.
-    const debugBudget = Number(localStorage.getItem('nrp:debug:qrBudget'));
+    const debugBudget = Number(STORE.store.getItem('nrp:debug:qrBudget'));
     const qr = scannableQr(`${location.origin}${location.pathname}`, code, debugBudget > 0 ? debugBudget : undefined);
     const qrHost = qr
       ? h('div', { class: 'qr', 'aria-label': 'QR code with your progress' })
@@ -978,7 +982,7 @@ export class App {
         join: (code) => this.joinSyncing(code),
       }),
       renderRestoreCard({
-        offer: () => restoreOffer(localStorage, this.profile, this.now(), BUILD_TIME),
+        offer: () => restoreOffer(STORE.store, this.profile, this.now(), BUILD_TIME),
         syncOn: () => this.sync.code !== null,
         now: () => this.now(),
         restore: () => this.restoreSyncBackup(),
@@ -1037,7 +1041,7 @@ export class App {
   /** Put back the progress from before the last sync (#138), all or nothing. Sync goes off first: on, it would merge straight back. */
   private restoreSyncBackup(): { ok: boolean; message: string } {
     this.takeUpStorage(); // the copy kept first is of what all tabs saved, not just this one
-    const out = restoreBackup(localStorage, this.profile, this.now(), BUILD_TIME, {
+    const out = restoreBackup(STORE.store, this.profile, this.now(), BUILD_TIME, {
       syncOff: () => this.sync.disable(),
       syncReload: () => this.sync.reload(),
       commit: (p) => {
@@ -1164,7 +1168,7 @@ export class App {
 
   private renderDebug(): HTMLElement {
     const now = this.now();
-    const offsetDays = Number(localStorage.getItem(OFFSET_KEY) ?? 0) / 86_400_000;
+    const offsetDays = Number(STORE.store.getItem(OFFSET_KEY) ?? 0) / 86_400_000;
     const played = this.modes.filter((m) => this.profile[m.core.id]);
     const entries = played.flatMap((m) => m.core.engine.set.items.map((i) => [i.id, this.profile[m.core.id]!.items[i.id]!] as const));
     const rows = entries.map(([label, it]) => {
@@ -1190,7 +1194,7 @@ export class App {
         return `${m.itemLabel(id!)} → answered ${stripStyle(ans ?? '')} ×${v}`;
       });
     const shift = (days: number) => () => {
-      localStorage.setItem(OFFSET_KEY, String((offsetDays + days) * 86_400_000));
+      STORE.store.setItem(OFFSET_KEY, String((offsetDays + days) * 86_400_000));
       this.go('debug');
     };
     return h(
