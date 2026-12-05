@@ -22,6 +22,9 @@ import { type KeyValueStore, parseState, stateKey } from './storage';
 /** The profile generation (an opaque id) shared by every tab. Missing = nothing was ever replaced. */
 export const GEN_KEY = 'nrp:v1:gen';
 
+/** The one-level "undo the load" copy (#186, undoLoad.ts). Local only; a reset deletes it. */
+export const UNDO_KEY = 'nrp:v1:load-undo';
+
 export function randomId(): string {
   try {
     const bytes = crypto.getRandomValues(new Uint8Array(9));
@@ -330,6 +333,11 @@ export class ProfileStore {
         // Nothing more can be done.
       }
       return 'failed';
+    }
+    try {
+      this.store.removeItem(UNDO_KEY); // the replaced progress is not kept on a device that was reset on purpose
+    } catch {
+      // Stale by its generation anyway: never offered.
     }
     this.gen = gen;
     for (const k of keys) this.seen.set(k, null);
