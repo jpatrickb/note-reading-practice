@@ -24,11 +24,11 @@ export function renderPlacementOffer(o: { mode: UiMode; lane: string; onPlace():
       mascot(),
       h('h2', {}, 'Ready to play?'),
       o.mode.lanes === 'clefs' && h('p', { class: 'placement__lane', 'data-testid': 'placement-lane' }, `${o.lane[0]!.toUpperCase()}${o.lane.slice(1)} clef`),
-      h('p', {}, 'Show me what you know! Not sure? Tap ?.'),
+      h('p', {}, 'A quick check: I won\'t say right or wrong. Just do your best, and I\'ll start you in the right place. Not sure? Tap ?.'),
       h(
         'div',
         { class: 'placement__choices' },
-        h('button', { class: 'secondary big', 'data-testid': 'placement-start', onClick: o.onPlace }, 'Show me what you know'),
+        h('button', { class: 'secondary big', 'data-testid': 'placement-start', onClick: o.onPlace }, 'Quick check'),
         h('button', { class: 'secondary big', 'data-testid': 'placement-skip', onClick: o.onBegin }, 'Start from the beginning'),
       ),
     ),

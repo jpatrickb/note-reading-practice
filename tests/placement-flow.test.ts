@@ -106,7 +106,7 @@ describe('the result', () => {
     const onPlace = vi.fn();
     const onBegin = vi.fn();
     const offer = renderPlacementOffer({ mode: nameItMode, lane: 'bass', onPlace, onBegin, onBack: vi.fn() });
-    expect(offer.textContent).toContain('Show me what you know');
+    expect(offer.textContent).toContain('Quick check');
     expect(offer.querySelector('[data-testid=placement-lane]')!.textContent).toBe('Bass clef');
     const a = offer.querySelector('[data-testid=placement-start]') as HTMLElement;
     const b = offer.querySelector('[data-testid=placement-skip]') as HTMLElement;
