@@ -108,7 +108,7 @@ export interface ModeSpec<A extends string> {
   groups?(clefs: readonly Clef[], profile?: Profile): string[];
   /** Default: none. The by-ear lanes (see UiMode.earGroups). */
   earGroups?: readonly string[];
-  /** Default: false. Opt in to the "Show me what you know" placement round on a fresh lane. */
+  /** Default: false. Opt in to the "Quick check" placement round on a fresh lane. */
   placement?: boolean;
   /** Default: "You're starting at <item label>." */
   placedLine?(itemId: string): string;
