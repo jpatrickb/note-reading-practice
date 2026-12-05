@@ -1075,7 +1075,7 @@ export class App {
 
   /** "Loaded by mistake?" on Save / load, only while a current undo copy exists (#186). */
   private renderUndoCard(): HTMLElement | null {
-    const copy = readUndoCopy(localStorage, this.profile, this.now());
+    const copy = readUndoCopy(STORE.store, this.profile, this.now());
     if (!copy) return null;
     return h(
       'section',
@@ -1087,7 +1087,7 @@ export class App {
   }
 
   private renderUndo(): HTMLElement {
-    const copy = readUndoCopy(localStorage, this.profile, this.now());
+    const copy = readUndoCopy(STORE.store, this.profile, this.now());
     const back = h('button', { class: 'secondary', 'data-testid': 'undo-cancel', onClick: () => this.go('save') }, 'Cancel');
     if (!copy) {
       return h(
@@ -1097,9 +1097,9 @@ export class App {
         h('section', { class: 'card' }, h('p', { 'data-testid': 'undo-none' }, 'There is nothing to undo any more.'), back),
       );
     }
-    const ms = this.modes.filter((m) => copy.decoded.present.includes(m.core.id));
+    const ms = this.modes.filter((m) => m.core.id in copy.states);
     const lower = ms.filter((m) => {
-      const c = m.counts(copy.decoded.profile[m.core.id]!);
+      const c = m.counts(copy.states[m.core.id]!);
       const d = m.counts(this.profile[m.core.id]!);
       return c.gold < d.gold || (c.gold === d.gold && c.silver < d.silver);
     });
@@ -1115,13 +1115,13 @@ export class App {
           'ul',
           { class: 'import-modes', 'data-testid': 'undo-modes' },
           ...ms.map((m) => {
-            const c = m.counts(copy.decoded.profile[m.core.id]!);
+            const c = m.counts(copy.states[m.core.id]!);
             return h('li', { 'data-mode': m.id }, `${m.title}: 🥇 ${c.gold} gold and 🥈 ${c.silver} silver`);
           }),
         ),
         h('p', { class: 'warn', 'data-testid': 'undo-effect' }, `This swaps your ${ms.map((m) => m.title).join(' and ')} progress for that. Anything you practiced since the load in ${ms.length > 1 ? 'those games' : 'that game'} goes away.`),
         ...lower.map((m) => {
-          const c = m.counts(copy.decoded.profile[m.core.id]!);
+          const c = m.counts(copy.states[m.core.id]!);
           const d = m.counts(this.profile[m.core.id]!);
           return h('p', { class: 'muted', 'data-testid': 'undo-less', 'data-mode': m.id }, `Careful: that copy has ${c.gold} gold and ${c.silver} silver in ${m.title}; this device has ${d.gold} and ${d.silver}.`);
         }),
@@ -1139,7 +1139,7 @@ export class App {
               'data-testid': 'undo-confirm',
               onClick: () => {
                 this.takeUpStorage();
-                const out = undoLoad(localStorage, this.ps, this.profile, this.now());
+                const out = undoLoad(STORE.store, this.ps, this.profile, this.now());
                 if (out.kind === 'undone') {
                   this.profile = out.profile;
                   this.toast('Undone: your earlier progress is back.', 'unlock');
@@ -1243,7 +1243,7 @@ export class App {
                         return;
                       }
                       // What the load replaced is kept for a week (or until the next load) so a mistaken load can be undone (#186).
-                      keepUndoCopy(localStorage, before, swaps.map((m) => m.core.id), this.ps.generation, this.now());
+                      keepUndoCopy(STORE.store, before, swaps.map((m) => m.core.id), this.ps.generation, this.now());
                       this.profile = next;
                       this.toast(inCode.length > 0 ? `Progress loaded: ${inCode.map((m) => m.title).join(', ')}` : 'Progress loaded!', 'unlock');
                       this.go('home');

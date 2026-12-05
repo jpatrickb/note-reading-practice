@@ -4,7 +4,8 @@ import { CORE_MODES } from '../src/core/modes';
 import { GEN_KEY, ProfileStore } from '../src/core/profileStore';
 import { type KeyValueStore, loadProfile, saveProfile } from '../src/core/storage';
 import { SYNC_KEY } from '../src/core/syncClient';
-import { UNDO_KEY, UNDO_MAX_AGE_MS, keepUndoCopy, readUndoCopy, undoLoad } from '../src/core/undoLoad';
+import type { StudentState } from '../src/core/engine';
+import { MAX_UNDO_CHARS, UNDO_KEY, UNDO_MAX_AGE_MS, keepUndoCopy, readUndoCopy, undoLoad } from '../src/core/undoLoad';
 import { GOLDEN_CODES } from './fixtures/codes';
 
 class Mem implements KeyValueStore {
@@ -43,8 +44,8 @@ describe('undo the load (#186)', () => {
     const { store, next, kept } = loaded();
     expect(kept).toBe(true);
     const c = readUndoCopy(store, next, NOW + 1000);
-    expect(c?.decoded.present).toEqual(['name']);
-    expect(code(c!.decoded.profile)).toBe(code({ ...empty, name: played.name }));
+    expect(Object.keys(c!.states)).toEqual(['name']);
+    expect(JSON.stringify(c!.states.name)).toBe(JSON.stringify(nameMode.engine.normalize(structuredClone(played.name))));
   });
 
   it('puts back what was there, with a new generation, and forgets the copy (one level)', () => {
@@ -53,8 +54,8 @@ describe('undo the load (#186)', () => {
     const out = undoLoad(store, ps, next, NOW + 1000);
     expect(out.kind).toBe('undone');
     if (out.kind !== 'undone') return;
-    expect(code(out.profile)).toBe(code(played));
-    expect(code(loadProfile(store))).toBe(code(played));
+    expect(JSON.stringify(out.profile.name)).toBe(JSON.stringify(nameMode.engine.normalize(structuredClone(played.name))));
+    expect(JSON.stringify(loadProfile(store).name)).toBe(JSON.stringify(nameMode.engine.normalize(structuredClone(played.name))));
     expect(store.getItem(GEN_KEY)).not.toBe(gen);
     expect(ps.generation).toBe(store.getItem(GEN_KEY));
     expect(store.getItem(UNDO_KEY)).toBeNull();
@@ -87,10 +88,9 @@ describe('undo the load (#186)', () => {
   it('is local only: its own key, the sync settings are untouched', () => {
     const store = new Mem();
     store.setItem(SYNC_KEY, 'sync-settings');
-    const { next } = loaded(store);
+    loaded(store);
     expect(store.getItem(SYNC_KEY)).toBe('sync-settings');
     expect([...store.map.keys()].filter((k) => k.includes('undo'))).toEqual([UNDO_KEY]);
-    expect(code(next)).not.toContain(UNDO_KEY);
   });
 
   it('sync on: undo is a replace and leaves the sync code alone; sync off works the same', () => {
@@ -143,7 +143,7 @@ describe('undo the load (#186)', () => {
     const { store, next } = loaded();
     store.setItem(UNDO_KEY, 'not json');
     expect(readUndoCopy(store, next, NOW)).toBeNull();
-    store.setItem(UNDO_KEY, JSON.stringify({ at: NOW, gen: store.getItem(GEN_KEY), progress: '!!!' }));
+    store.setItem(UNDO_KEY, JSON.stringify({ at: NOW, gen: store.getItem(GEN_KEY), states: { name: '{bad' } }));
     expect(readUndoCopy(store, next, NOW)).toBeNull();
   });
 
@@ -153,5 +153,37 @@ describe('undo the load (#186)', () => {
     expect(undoLoad(store, ps, next, NOW + 1000).kind).toBe('failed');
     store.full = false;
     expect(readUndoCopy(store, next, NOW + 1000)).not.toBeNull();
+  });
+
+  it('restores everything in the raw state: clean runs, confusions, recent errors, lessons seen', () => {
+    const rich = structuredClone(played.name) as unknown as Record<string, unknown>;
+    rich.confusions = { 'name:treble:G4>A': 3 };
+    rich.lessonsSeen = ['a-lesson'];
+    rich.runs = { 'name:treble:G4': 2 };
+    const store = new Mem();
+    saveProfile(store, { ...played, name: rich as unknown as StudentState });
+    const ps = new ProfileStore(store, undefined, () => 'g1');
+    const before = ps.load();
+    const stored = before.name as unknown as Record<string, unknown>;
+    const next = mergeImport(before, { profile: empty, present: ['name'], unreadable: 0 });
+    ps.replace(next, ['name']);
+    expect(keepUndoCopy(store, before, ['name'], ps.generation, NOW)).toBe(true);
+    expect(undoLoad(store, ps, next, NOW + 1000).kind).toBe('undone');
+    const back = loadProfile(store).name as unknown as Record<string, unknown>;
+    for (const k of ['confusions', 'runs', 'lessonsSeen', 'recentErrors']) expect(back[k]).toEqual(stored[k]);
+    expect(JSON.stringify(back)).toBe(JSON.stringify(stored));
+  });
+
+  it('a copy over the size cap is not kept; a reset deletes the copy', () => {
+    const store = new Mem();
+    store.setItem(UNDO_KEY, 'old');
+    const big = structuredClone(played.name);
+    (big as unknown as Record<string, unknown>).padding = 'x'.repeat(MAX_UNDO_CHARS);
+    expect(keepUndoCopy(store, { name: big }, ['name'], 'g', NOW)).toBe(false);
+    expect(store.getItem(UNDO_KEY)).toBeNull();
+    const { store: s2, ps } = loaded();
+    expect(s2.getItem(UNDO_KEY)).not.toBeNull();
+    expect(ps.reset()).toBe('replaced');
+    expect(s2.getItem(UNDO_KEY)).toBeNull();
   });
 });

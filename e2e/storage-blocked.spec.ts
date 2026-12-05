@@ -1,7 +1,8 @@
 // #172: a browser that blocks storage (or whose storage is full) must still play, and say so kindly.
 import { type Page, expect, test } from '@playwright/test';
 import { skipPlacement } from './skipPlacement';
-import { expectMenu, openGame } from './support/menu';
+import { GOLDEN_CODES } from '../tests/fixtures/codes';
+import { expectMenu, openGame, openTool } from './support/menu';
 
 const BLOCK = () => {
   const deny = () => {
@@ -57,6 +58,33 @@ test('blocked storage: the notice fits a phone', async ({ page }) => {
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('blocked storage: Save / load opens, a code loads and the load can be undone, with no page errors', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(BLOCK);
+  await page.goto('/');
+  await expectMenu(page);
+  await page.getByTestId('notice-ok').click();
+  await playOne(page); // something on this device for the load to replace
+  await page.getByRole('button', { name: 'Stop and go home' }).click();
+  await expectMenu(page);
+
+  await openTool(page, /Save/);
+  await expect(page.getByLabel('Progress code to load')).toBeVisible();
+  await expect(page.getByTestId('undo-card')).toHaveCount(0);
+  await page.getByLabel('Progress code to load').fill(GOLDEN_CODES.v3Played!.code);
+  await page.getByRole('button', { name: 'Load…' }).click();
+  await page.getByTestId('confirm-import').click();
+  await expectMenu(page);
+
+  await openTool(page, /Save/);
+  await page.getByTestId('undo-start').click();
+  await page.getByTestId('undo-confirm').click();
+  await expectMenu(page);
+  await openTool(page, /Save/);
+  await expect(page.getByTestId('undo-card')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('full storage: the game plays, the save problem is said once, no page errors', async ({ page }) => {
