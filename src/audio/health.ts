@@ -15,8 +15,50 @@ export const INTERRUPTED_WAIT_MS = 30_000;
 /** A sequence is ended by the wall clock only when the audio clock has not moved for this long (ms). */
 export const DEAD_CLOCK_MS = 5000;
 
+/** The silent probe: a source scheduled on a running context must see the clock move within this much real time (ms). */
+export const PROBE_MS = 400;
+/** A context younger than this (ms) is not probed: a clock may take a moment to start after the context is made. */
+export const YOUNG_MS = 1000;
+/** The clock must move at least this much (s) during the probe; a healthy one moves about PROBE_MS / 1000. */
+export const PROBE_MIN_ADVANCE = 0.02;
+/** After a healthy probe, tap-time probes rest this long (ms). A page being shown always probes. */
+export const PROBE_EVERY_MS = 5000;
+/** A clock found frozen by a probe is still frozen at a later tap if it has not moved over at least this much real time (ms). */
+export const SUSPECT_RECHECK_MS = 100;
+
+export interface Probe {
+  /** Context state, page visibility and the page-shown stamp when the probe source started and when it was read. */
+  state0: string;
+  state1: string;
+  visible0: boolean;
+  visible1: boolean;
+  shownAt0: number;
+  shownAt1: number;
+  wall0: number;
+  wall1: number;
+  time0: number;
+  time1: number;
+}
+
+/**
+ * 'frozen' only when the probe source ran the whole interval on a context that was running and visible the whole time and
+ * the clock did not move. Anything else that is not a clear success is 'unknown' (never a reason to rebuild).
+ */
+export function probeVerdict(p: Probe): 'frozen' | 'healthy' | 'unknown' {
+  if (p.state0 !== 'running' || p.state1 !== 'running' || !p.visible0 || !p.visible1 || p.shownAt0 !== p.shownAt1) return 'unknown';
+  if (p.wall1 - p.wall0 < PROBE_MS) return 'unknown';
+  return p.time1 - p.time0 >= PROBE_MIN_ADVANCE ? 'healthy' : 'frozen';
+}
+
+/** A tap after a frozen probe: still frozen if the clock has not moved since the probe read it. */
+export function stillFrozen(at: { time: number; wall: number }, time: number, now: number): boolean {
+  return now - at.wall >= SUSPECT_RECHECK_MS && time - at.time < FROZEN_EPS;
+}
+
 /** How long a not-running context is given after resume() was asked, with `streak` rebuilds in a row already. */
 export function startWait(streak: number, state: string): number {
+  // 'interrupted' right after unlock: one quick rebuild per episode (a call usually interrupts again, so then the long wait).
+  if (state === 'interrupted' && streak === 0) return PROBE_MS;
   const grown = Math.min(WAIT_CAP_MS, START_WAIT_MS * 2 ** streak);
   return state === 'interrupted' ? Math.max(grown, INTERRUPTED_WAIT_MS) : grown;
 }

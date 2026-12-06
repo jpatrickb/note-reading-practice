@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ClockWatcher, type StepResult, SAFARI_QUESTIONS, modeName, parseReport, sideBySide, answerWord, beepWav, fmtNum, formatReport, nearestSample, parseSwVersion, patternNote, readMuted, summaryLines, wavDataUri } from '../src/soundcheck/pure';
+import { ClockWatcher, frozenAfterReturn, returnCase, returnCaseLine, type StepResult, SAFARI_QUESTIONS, modeName, parseReport, sideBySide, answerWord, beepWav, fmtNum, formatReport, nearestSample, parseSwVersion, patternNote, readMuted, summaryLines, wavDataUri } from '../src/soundcheck/pure';
 
 const R = (id: number, answer: StepResult['answer'], extra: Partial<StepResult> = {}): StepResult => ({ id, title: `T${id}`, answer, error: '', facts: [], ...extra });
 
@@ -139,5 +139,38 @@ describe('ClockWatcher', () => {
     expect(w.feed(9000, 'running', 0)).toEqual(['poll saw context state interrupted -> running']);
     expect(w.feed(10000, 'running', 0)).toEqual([]); // only 1 s since it started running
     expect(w.feed(10600, 'running', 0)[0]).toContain('FROZEN');
+  });
+});
+
+describe('frozenAfterReturn (the owner\'s iPad case)', () => {
+  it('yes when a running clock stayed put, no when it moved, unknown otherwise', () => {
+    expect(frozenAfterReturn({ state: 'running', from: 14.429, to: 14.429, ms: 400 }).answer).toBe('yes');
+    expect(frozenAfterReturn({ state: 'running', from: 14.429, to: 14.8, ms: 400 }).answer).toBe('no');
+    expect(frozenAfterReturn({ state: 'running', from: 1, to: 1.02, ms: 400 }).answer).toBe('no');
+    expect(frozenAfterReturn({ state: 'running', from: 1, to: 1.019, ms: 400 }).answer).toBe('yes');
+    expect(frozenAfterReturn({ state: 'suspended', from: 1, to: 1, ms: 400 }).answer).toBe('unknown');
+    expect(frozenAfterReturn({ state: 'running', from: 1, to: 1, ms: 100 }).answer).toBe('unknown');
+    expect(frozenAfterReturn({ state: 'running', from: 14.429, to: 14.429, ms: 400 }).text).toContain('STUCK');
+  });
+});
+
+describe('test 10 outcome: the three cases are told apart', () => {
+  const facts = (frozen: string, rebuilt: string) => [`RETURN CHECK: frozen=${frozen}; rebuilt=${rebuilt} (gesture click)`];
+  const res = (frozen: string, rebuilt: string, answer: 'yes' | 'no') => ({ id: 10, title: 't', answer, error: '', facts: facts(frozen, rebuilt) });
+  it('froze and fixed / froze and not fixed / did not freeze / unknown', () => {
+    expect(returnCase('yes', true, 'yes')).toBe('froze and fixed');
+    expect(returnCase('yes', true, 'no')).toBe('froze and not fixed');
+    expect(returnCase('yes', false, 'yes')).toBe('froze and not fixed');
+    expect(returnCase('yes', false, 'no')).toBe('froze and not fixed');
+    expect(returnCase('no', false, 'yes')).toBe("didn't freeze");
+    expect(returnCase('no', true, 'no')).toBe("didn't freeze");
+    expect(returnCase('unknown', true, 'yes')).toBe('unknown');
+  });
+  it('the line in the copied text names the case; nothing until answered', () => {
+    expect(returnCaseLine(res('yes', 'yes', 'yes'))).toContain('FROZE AND FIXED');
+    expect(returnCaseLine(res('yes', 'no', 'no'))).toContain('FROZE AND NOT FIXED');
+    expect(returnCaseLine(res('no', 'no', 'yes'))).toContain("DIDN'T FREEZE");
+    expect(returnCaseLine({ ...res('yes', 'yes', 'yes'), answer: null })).toBeNull();
+    expect(returnCaseLine({ id: 10, title: 't', answer: 'yes', error: '', facts: [] })).toBeNull();
   });
 });

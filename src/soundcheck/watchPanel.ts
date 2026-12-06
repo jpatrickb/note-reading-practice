@@ -2,7 +2,7 @@
 // (state changes, a frozen clock, the audio session, the page being hidden). When the sound dies, try the
 // recoveries one by one, in place, without reloading, and say which one brought it back.
 
-import { ClockWatcher, fmtNum } from './pure';
+import { ClockWatcher, fmtNum, frozenAfterReturn } from './pure';
 import { type Env, type Rig, closeRig, log, noteError, playReal, sessionType, sleep, unlockSynth, waitPiano, waitRunning, withTimeout } from './steps';
 
 type Child = Node | string;
@@ -17,6 +17,7 @@ export function watchSection(refresh: () => void): HTMLElement {
   let rig: Rig | null = null;
   let raw: AudioContext | null = null;
   let watcher = new ClockWatcher(1500);
+  let afterReturn = 'not checked yet (leave this page and come back)';
   const live = el('pre', { class: 'readout', 'data-hook': 'watch-live' }, 'Not watching yet.');
   const status = el('p', { class: 'status', role: 'status', 'data-hook': 'watch-status' });
   const tools = el('div', { 'data-hook': 'watch-tools', hidden: '' });
@@ -34,8 +35,31 @@ export function watchSection(refresh: () => void): HTMLElement {
       `Clock (currentTime): ${fmtNum(ctx.currentTime)}`,
       `audioSession: ${sessionType()}`,
       `Page: ${document.visibilityState}`,
+      `Clock frozen after return: ${afterReturn}`,
+      `App sound system replaced by the app: ${rig ? rig.synth.rebuilds : 0} time(s)`,
     ].join('\n');
   };
+  // The scenario from the owner's iPad: the page is hidden, comes back, the context says 'running' and the clock is stuck.
+  // Check it every time, by itself: read the clock over 400 ms a moment after the page is shown.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !ctxNow()) return;
+    const ctx = ctxNow()!;
+    const t0 = ctx.currentTime;
+    const rebuilds0 = rig?.synth.rebuilds ?? 0;
+    const w0 = performance.now();
+    setTimeout(() => {
+      const ctx2 = ctxNow();
+      if (!ctx2) return;
+      // If the app replaced its context meanwhile, the reading is of the new one: say so.
+      const same = ctx2 === ctx;
+      const r = same
+        ? frozenAfterReturn({ state: ctx2.state, from: t0, to: ctx2.currentTime, ms: performance.now() - w0 })
+        : { answer: 'unknown' as const, text: 'the app replaced the context before the clock could be read' };
+      afterReturn = `${r.answer} (${r.text})`;
+      log(`watch: clock frozen after return: ${r.answer}; ${r.text}; app rebuilds ${rebuilds0} -> ${rig?.synth.rebuilds ?? 0}`);
+      refresh();
+    }, 450);
+  });
   let lastSession = '';
   setInterval(() => {
     tick();

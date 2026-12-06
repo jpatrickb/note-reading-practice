@@ -4,7 +4,7 @@
 // Everything audible goes through `voiceAt`, which tracks live voices so stopAll() can silence them
 // and the polyphony cap can keep old iPads from stuttering. Timing math lives in ./sequence (pure).
 
-import { type Facts, DEAD_CLOCK_MS, FROZEN_EPS, diagnose, isActivating, rebuildAllowed } from './health';
+import { type Facts, DEAD_CLOCK_MS, FROZEN_EPS, PROBE_EVERY_MS, PROBE_MS, YOUNG_MS, diagnose, isActivating, probeVerdict, rebuildAllowed, stillFrozen } from './health';
 import { Sampler, freqToMidi } from './sampler';
 import { SilentSwitchKeepAlive } from './silentSwitch';
 import { type NoteEvent, type VoiceKind, dueNotes, midiToFreq, pickVoiceToSteal, scheduleSequence } from './sequence';
@@ -78,9 +78,14 @@ export interface SynthDeps {
   limiter?: boolean;
   /** Rebuild a demonstrably broken context at a tap (default: on, except in automated browsers). */
   repair?: boolean;
+  /** The silent clock probe (default on with repair). Tests of the older rules switch it off. */
+  probe?: boolean;
   /** Is the page visible? Default: the document's visibility. */
   isVisible?: () => boolean;
 }
+
+/** A note asked for this long ago (ms) is still played on a rebuilt context; older ones are not. */
+const RECENT_MS = 1000;
 
 /** The sequence tick gives up this long (ms) after the written end if the audio clock never got there (a dead clock must not hang `done`). */
 const END_GRACE_MS = 5000;
@@ -116,6 +121,7 @@ export class Synth {
   /** Set only while stopAll(fadeMs) runs: the fade its kills use. */
   private fadeSec: number | undefined;
   private readonly repair: boolean;
+  private readonly probeOn: boolean;
   private readonly isVisible: () => boolean;
   // Health bookkeeping for the current context (see ./health). Reset whenever a context is built.
   private shownAt = -Infinity;
@@ -126,9 +132,18 @@ export class Synth {
   private streak = 0;
   private lastRebuildAt = -Infinity;
   private _rebuilds = 0;
+  /** A silent probe in flight: a source on the running context, read PROBE_MS later. At most one. */
+  private verify: { ctx: AudioContext; wall0: number; time0: number; state0: string; visible0: boolean; shownAt0: number; canRebuild: boolean; stopProbe: (() => void) | null; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** A probe found the clock frozen (read at `time`, `wall`) but could not rebuild (no gesture): the next tap does. */
+  private suspect: { ctx: AudioContext; time: number; wall: number } | null = null;
+  private lastHealthyAt = -Infinity;
+  private bornAt = -Infinity;
+  /** Notes asked for while a context is under suspicion (a probe runs, or one found frozen): a rebuild plays them on the new context. A key is pressed (pointerdown) before the tap that may rebuild (pointerup). */
+  private recent: { at: number; play: (elapsedSec: number) => void }[] = [];
 
   constructor(deps: SynthDeps = {}) {
     this.repair = deps.repair ?? defaultRepair();
+    this.probeOn = deps.probe ?? true;
     this.isVisible = deps.isVisible ?? defaultVisible;
     this.createContext = deps.createContext ?? defaultContext;
     this.keepAlive = deps.keepAlive ?? new SilentSwitchKeepAlive();
@@ -202,17 +217,180 @@ export class Synth {
     // The media session first: setting it after the context exists is unproven (and not known to matter), before is harmless.
     if (!this._muted) this.keepAlive.start(); // must run inside the gesture so iOS uses the media channel
     const activating = isActivating(gesture);
+    const before = this.ctx;
     if (this.ctx && this.repair && !this._muted && activating) this.repairIfBroken();
     if (!this.ctx) this.build();
     if (!this.ctx) return;
-    void this.sampler?.load(this.ctx); // after the first gesture; notes use the synth until it is decoded
+    this.settle(activating);
+    if (before && this.ctx !== before) this.replayRecent(); // rebuilt in this tap: what was just pressed sounds now
+    if (activating) this.armVerify(true);
+  }
+
+  /** A context is in place: load the piano for it and ask it to run. */
+  private settle(activating: boolean): void {
+    void this.sampler?.load(this.ctx!); // after the first gesture; notes use the synth until it is decoded
     this.wake(activating);
+  }
+
+  /** Is sound wanted and repair on? */
+  private watching(): boolean {
+    return !!this.ctx && this.repair && this.unlocked && !this._muted;
+  }
+
+  /**
+   * Start a silent probe: a source (gain 0) on a running, visible context, read PROBE_MS later. If the clock did not move
+   * the context is frozen (iOS leaves a context 'running' with a stopped clock after the page was hidden). `canRebuild` is
+   * true when the probe starts inside a tap: the check then runs from a timer set in that tap, which iOS lets start audio.
+   * Without a gesture (page shown) a frozen clock is only noted, and the next tap rebuilds. A not-running context is
+   * judged at the same time (a quick rebuild for 'interrupted' only, see health.startWait).
+   */
+  private armVerify(canRebuild: boolean): void {
+    try {
+      if (!this.probeOn || !this.watching()) return;
+      const v0 = this.verify;
+      if (v0) {
+        if (canRebuild) v0.canRebuild = true; // a tap while a page-shown probe runs: it may rebuild too
+        return;
+      }
+      const ctx = this.ctx!;
+      const now = performance.now();
+      if (now - this.bornAt < YOUNG_MS && ctx.state === 'running') return; // a new clock may take a moment to start
+      if (ctx.state === 'running' && now - this.lastHealthyAt < PROBE_EVERY_MS && this.lastHealthyAt >= this.shownAt) return;
+      const stopProbe = ctx.state === 'running' ? this.startProbe(ctx) : null;
+      this.verify = {
+        ctx,
+        wall0: now,
+        time0: ctx.currentTime,
+        state0: stopProbe ? 'running' : ctx.state === 'running' ? 'unprobed' : ctx.state, // no source, no evidence
+        visible0: this.isVisible(),
+        shownAt0: this.shownAt,
+        canRebuild,
+        stopProbe,
+        timer: setTimeout(() => this.finishVerify(), PROBE_MS),
+      };
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  /** A source that makes no sound, so that a running context has something scheduled. Null if the context cannot make one. */
+  private startProbe(ctx: AudioContext): (() => void) | null {
+    try {
+      const src = typeof ctx.createConstantSource === 'function' ? ctx.createConstantSource() : ctx.createOscillator();
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(g);
+      g.connect(ctx.destination);
+      src.start();
+      return () => {
+        try {
+          src.stop();
+          src.disconnect();
+          g.disconnect();
+        } catch {
+          /* already gone */
+        }
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private cancelVerify(): void {
+    const v = this.verify;
+    if (!v) return;
+    clearTimeout(v.timer);
+    v.stopProbe?.();
+    this.verify = null;
+  }
+
+  private finishVerify(): void {
+    const v = this.verify;
+    if (!v) return;
+    this.verify = null;
+    try {
+      v.stopProbe?.();
+      const ctx = this.ctx;
+      if (ctx !== v.ctx || !this.watching()) return;
+      const now = performance.now();
+      if (v.state0 === 'running') {
+        const verdict = probeVerdict({
+          state0: v.state0,
+          state1: ctx.state,
+          visible0: v.visible0,
+          visible1: this.isVisible(),
+          shownAt0: v.shownAt0,
+          shownAt1: this.shownAt,
+          wall0: v.wall0,
+          wall1: now,
+          time0: v.time0,
+          time1: ctx.currentTime,
+        });
+        if (verdict === 'healthy') {
+          this.streak = 0;
+          this.lastHealthyAt = now;
+          this.suspect = null;
+          this.recent = [];
+        } else if (verdict === 'frozen') {
+          if (v.canRebuild && rebuildAllowed(this.streak, this.lastRebuildAt, now)) this.rebuildAndReplay(now);
+          else this.suspect = { ctx, time: ctx.currentTime, wall: now };
+        }
+      } else if (v.canRebuild) {
+        this.repairIfBroken(); // not running after the tap's resume(): 'interrupted' is rebuilt at once (once per episode)
+        if (this.ctx !== ctx && this.ctx) {
+          this.settle(false);
+          this.replayWhenRunning();
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  /** Rebuild from a probe, then play what was asked for while it ran. */
+  private rebuildAndReplay(now: number): void {
+    this.rebuild(now);
+    if (!this.ctx) return;
+    this.settle(false); // from a timer: not known to be inside the gesture, so not recorded as an ask made in one
+    this.replayWhenRunning();
+  }
+
+  /**
+   * After a rebuild outside the gesture: replay what was just pressed only if the new context really starts (iOS may refuse
+   * it until the next tap). Never queue notes on a context that is not running: they would sound whenever it resumes.
+   */
+  private replayWhenRunning(): void {
+    const ctx = this.ctx;
+    const check = (left: number) => {
+      if (this.ctx !== ctx || !ctx) return;
+      if (ctx.state === 'running') this.replayRecent();
+      else if (left > 0) setTimeout(() => check(left - 1), 100);
+      else this.recent = [];
+    };
+    check(3);
+  }
+
+  /** Keep a note request for a possible replay, while a context is under suspicion. */
+  private remember(play: (elapsedSec: number) => void): void {
+    if (!this.verify && !this.suspect) return;
+    const now = performance.now();
+    this.recent = this.recent.filter((r) => now - r.at < RECENT_MS);
+    this.recent.push({ at: now, play });
+  }
+
+  private replayRecent(): void {
+    const now = performance.now();
+    const todo = this.recent;
+    this.recent = [];
+    for (const r of todo) if (now - r.at < RECENT_MS) r.play((now - r.at) / 1000);
   }
 
   /** The page came back into view: a context needs time to settle, so nothing counts as stuck yet. */
   pageShown(): void {
     this.shownAt = performance.now();
     this.sample = null;
+    this.cancelVerify();
+    if (this.ctx?.state === 'running') this.armVerify(false); // iOS may have left it 'running' with a frozen clock
   }
 
   /** Create the context and wire master gain and limiter. Leaves `ctx` null when the browser has no (or refuses) audio. */
@@ -224,6 +402,7 @@ export class Synth {
       ctx = null;
     }
     this.ctx = ctx;
+    this.bornAt = performance.now();
     this.master = null;
     this.askedAt = null;
     this.sample = null;
@@ -261,7 +440,16 @@ export class Synth {
         time: ctx.currentTime,
         sample: this.sample,
       };
-      const verdict = diagnose(facts);
+      let verdict = diagnose(facts);
+      const sus = this.suspect;
+      if (sus) {
+        if (sus.ctx !== ctx || ctx.state !== 'running') this.suspect = null;
+        else if (stillFrozen(sus, ctx.currentTime, now)) {
+          if (facts.visible) verdict = 'broken'; // a probe saw it frozen, and it has not moved since
+        } else {
+          this.suspect = null; // it moved: fine
+        }
+      }
       if (ctx.state === 'running') {
         this.askedAt = null;
         const moved = !!this.sample && ctx.currentTime - this.sample.time >= FROZEN_EPS;
@@ -279,6 +467,8 @@ export class Synth {
   /** Throw away the broken context and start a fresh one: silence and finish everything first, close the old (Safari allows few). */
   private rebuild(now: number): void {
     const old = this.ctx;
+    this.cancelVerify();
+    this.suspect = null;
     this.streak++;
     this.lastRebuildAt = now;
     this._rebuilds++;
@@ -334,6 +524,7 @@ export class Synth {
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
     this.wake();
+    this.remember((el) => this.note(freq, Math.max(0, when - el), duration, volume));
     this.voiceAt(freq, ctx.currentTime + when, duration, volume, 'melody', this.pianoFor([freqToMidi(freq)]));
   }
 
@@ -343,6 +534,7 @@ export class Synth {
     if (!ctx || this._muted) return;
     this.keepAlive.touch();
     this.wake();
+    this.remember((el) => this.chord(midis, Math.max(0, when - el), dur, volume));
     const piano = this.pianoFor(midis);
     for (const m of midis) this.voiceAt(midiToFreq(m), ctx.currentTime + when, dur, volume, 'chord', piano);
   }

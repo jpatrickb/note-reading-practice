@@ -5,7 +5,7 @@
 import { Sampler, type SampleManifest } from '../audio/sampler';
 import { SilentSwitchKeepAlive } from '../audio/silentSwitch';
 import { Synth } from '../audio/synth';
-import { beepWav, fmtNum, nearestSample, wavDataUri } from './pure';
+import { beepWav, fmtNum, frozenAfterReturn, nearestSample, wavDataUri } from './pure';
 
 /** What the page shows live and what the report copies. */
 export interface Probe {
@@ -246,19 +246,26 @@ export function unlockSynth(env: Env, label: string, withSampler: boolean, idleM
   const keepAlive = new SilentSwitchKeepAlive(idleMs ? { idleMs } : {});
   const sampler = withSampler ? new Sampler({ fetchFn: trackedFetch }) : null;
   const synth = new Synth({ sampler, keepAlive });
-  synth.unlock();
+  synth.unlock(env.eventType); // the app passes the event type, so a broken context can be replaced at an activating tap
   const ctx = synthCtx(synth);
   if (!ctx) throw new Error('Synth.unlock() made no AudioContext');
   attach(ctx, label, env);
+  // As in the app: tell the Synth when the page comes back, so it checks the clock then.
+  const onShown = () => {
+    if (document.visibilityState === 'visible') synth.pageShown();
+  };
+  document.addEventListener('visibilitychange', onShown);
   const close = () => {
+    document.removeEventListener('visibilitychange', onShown);
     synth.stopAll();
     keepAlive.stop();
-    void ctx.close().catch(() => {});
+    void (synthCtx(synth) ?? ctx).close().catch(() => {});
   };
   if (keep) closers.set(synth, close);
   else diag.cleanups.push(close);
   env.fact(`after Synth.unlock(): keep-alive active ${keepAlive.active}, audioSession '${sessionType()}'`);
-  return { synth, sampler, keepAlive, ctx };
+  // `ctx` is always the Synth's current context: the Synth may replace a broken one.
+  return { synth, sampler, keepAlive, get ctx() { return synthCtx(synth) ?? ctx; } };
 }
 
 export async function waitRunning(ctx: AudioContext, ms: number): Promise<void> {
@@ -442,24 +449,44 @@ export const STEPS: Step[] = [
   {
     id: 10,
     title: "The app's sound after leaving the page",
-    plain: 'Start the app sound, leave this page for a few seconds, come back, then tap to play a note.',
+    plain: 'Start the app sound, leave this page for a few seconds, come back, then tap to play a note. This uses the app\'s own repair: if the sound system froze while you were away, the tap replaces it.',
     async run(env) {
       const rig = unlockSynth(env, 'test 10', true);
       await waitRunning(rig.ctx, 2000);
       await waitPiano(rig, env, 8000);
       const before = diag.hideShow;
+      // The clock is read from the moment the page returns, on the context as it was, BEFORE the tap and the app's repair.
+      const ret: { ctx: AudioContext | null; t0: number; w0: number } = { ctx: null, t0: 0, w0: 0 };
+      const onBack = () => {
+        if (document.visibilityState !== 'visible') return;
+        ret.ctx = rig.ctx;
+        ret.t0 = rig.ctx.currentTime;
+        ret.w0 = performance.now();
+      };
+      document.addEventListener('visibilitychange', onBack);
+      diag.cleanups.push(() => document.removeEventListener('visibilitychange', onBack));
       env.status('Now press the Home button (or switch to another app), wait 5 seconds, and come back here.');
       return {
-        text: 'Leave this page (Home button or another app) for 5 seconds, then come back. The button below turns on when you are back.',
+        text: 'Leave this page (Home button or another app) for 5 seconds, then come back. Wait a second, then tap the button below (it turns on when you are back).',
         label: 'Tap to play the note',
         ready: () => diag.hideShow > before,
         run: async (env2) => {
-          env2.fact(`after returning: context '${rig.ctx.state}', keep-alive active ${rig.keepAlive.active}, audioSession '${sessionType()}'`);
-          rig.synth.unlock();
-          await waitRunning(rig.ctx, 1500);
-          env2.fact(`gesture ${env2.eventType}: context '${rig.ctx.state}'`);
+          const first = rig.ctx;
+          // 1. Before anything: did the clock freeze while we were away? (the read happened between coming back and this tap)
+          const reading =
+            ret.ctx === first
+              ? frozenAfterReturn({ state: first.state, from: ret.t0, to: first.currentTime, ms: performance.now() - ret.w0 })
+              : { answer: 'unknown' as const, text: 'no reading was taken between coming back and the tap' };
+          env2.fact(`clock frozen after return: ${reading.answer} (${reading.text}; read before the tap, on the original context)`);
+          env2.fact(`after returning: context '${first.state}', keep-alive active ${rig.keepAlive.active}, audioSession '${sessionType()}', app rebuilds so far ${rig.synth.rebuilds}`);
+          // 2. The app's own path: the tap goes to Synth.unlock with its event type, then the note is requested at once.
+          const rebuilds0 = rig.synth.rebuilds;
+          rig.synth.unlock(env2.eventType);
+          const rebuilt = rig.synth.rebuilds > rebuilds0 || rig.ctx !== first;
+          env2.fact(`the app's action: rebuilt: ${rebuilt ? 'yes (the sound system was replaced in this tap)' : 'no'}`);
           playReal(rig, env2);
           await sleep(1300);
+          env2.fact(`RETURN CHECK: frozen=${reading.answer}; rebuilt=${rebuilt ? 'yes' : 'no'} (gesture ${env2.eventType}, context '${rig.ctx.state}', app rebuilds ${rig.synth.rebuilds}). Now answer: heard or not heard.`);
         },
       };
     },
