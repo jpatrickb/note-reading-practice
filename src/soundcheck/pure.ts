@@ -146,6 +146,7 @@ export function formatReport(r: ReportInput): string {
     ...tests,
     '',
     patternNote(r.results),
+    ...r.results.flatMap((t) => returnCaseLine(t) ?? []),
     '',
     ...r.readout,
     '',
@@ -240,4 +241,24 @@ export function frozenAfterReturn(r: ClockReading): { answer: 'yes' | 'no' | 'un
     answer: moved ? 'no' : 'yes',
     text: `clock ${fmtNum(r.from)} -> ${fmtNum(r.to)} over ${Math.round(r.ms)} ms (${moved ? 'moving' : 'STUCK'})`,
   };
+}
+
+export type ReturnCase = 'froze and fixed' | 'froze and not fixed' | "didn't freeze" | 'unknown';
+
+/**
+ * Test 10 after the page returned: what the clock did before the tap, whether the app replaced its context in the tap,
+ * and whether the note was heard. The three outcomes the owner needs to tell apart.
+ */
+export function returnCase(frozen: 'yes' | 'no' | 'unknown', rebuilt: boolean, heard: Answer): ReturnCase {
+  if (frozen === 'unknown') return 'unknown';
+  if (frozen === 'no') return "didn't freeze";
+  return rebuilt && heard === 'yes' ? 'froze and fixed' : 'froze and not fixed';
+}
+
+/** The one line for test 10 in the copied text, from the facts the step wrote and the answer; null until all are there. */
+export function returnCaseLine(r: StepResult): string | null {
+  const m = /RETURN CHECK: frozen=(yes|no|unknown); rebuilt=(yes|no)/.exec(r.facts.join('\n'));
+  if (!m || r.answer === null || r.answer === 'skipped') return null;
+  const c = returnCase(m[1] as 'yes' | 'no' | 'unknown', m[2] === 'yes', r.answer);
+  return `Test ${r.id} outcome: ${c.toUpperCase()} (clock frozen after return: ${m[1]}; app rebuilt: ${m[2]}; ${answerWord(r.answer)})`;
 }

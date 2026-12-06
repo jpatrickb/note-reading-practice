@@ -4,7 +4,7 @@
 // Everything audible goes through `voiceAt`, which tracks live voices so stopAll() can silence them
 // and the polyphony cap can keep old iPads from stuttering. Timing math lives in ./sequence (pure).
 
-import { type Facts, DEAD_CLOCK_MS, FROZEN_EPS, PROBE_EVERY_MS, PROBE_MS, diagnose, isActivating, probeVerdict, rebuildAllowed, stillFrozen } from './health';
+import { type Facts, DEAD_CLOCK_MS, FROZEN_EPS, PROBE_EVERY_MS, PROBE_MS, YOUNG_MS, diagnose, isActivating, probeVerdict, rebuildAllowed, stillFrozen } from './health';
 import { Sampler, freqToMidi } from './sampler';
 import { SilentSwitchKeepAlive } from './silentSwitch';
 import { type NoteEvent, type VoiceKind, dueNotes, midiToFreq, pickVoiceToSteal, scheduleSequence } from './sequence';
@@ -137,6 +137,7 @@ export class Synth {
   /** A probe found the clock frozen (read at `time`, `wall`) but could not rebuild (no gesture): the next tap does. */
   private suspect: { ctx: AudioContext; time: number; wall: number } | null = null;
   private lastHealthyAt = -Infinity;
+  private bornAt = -Infinity;
   /** Notes asked for while a context is under suspicion (a probe runs, or one found frozen): a rebuild plays them on the new context. A key is pressed (pointerdown) before the tap that may rebuild (pointerup). */
   private recent: { at: number; play: (elapsedSec: number) => void }[] = [];
 
@@ -253,6 +254,7 @@ export class Synth {
       }
       const ctx = this.ctx!;
       const now = performance.now();
+      if (now - this.bornAt < YOUNG_MS && ctx.state === 'running') return; // a new clock may take a moment to start
       if (ctx.state === 'running' && now - this.lastHealthyAt < PROBE_EVERY_MS && this.lastHealthyAt >= this.shownAt) return;
       const stopProbe = ctx.state === 'running' ? this.startProbe(ctx) : null;
       this.verify = {
@@ -336,8 +338,8 @@ export class Synth {
       } else if (v.canRebuild) {
         this.repairIfBroken(); // not running after the tap's resume(): 'interrupted' is rebuilt at once (once per episode)
         if (this.ctx !== ctx && this.ctx) {
-          this.settle(true);
-          this.replayRecent();
+          this.settle(false);
+          this.replayWhenRunning();
         }
       }
     } catch (e) {
@@ -349,8 +351,23 @@ export class Synth {
   private rebuildAndReplay(now: number): void {
     this.rebuild(now);
     if (!this.ctx) return;
-    this.settle(true);
-    this.replayRecent();
+    this.settle(false); // from a timer: not known to be inside the gesture, so not recorded as an ask made in one
+    this.replayWhenRunning();
+  }
+
+  /**
+   * After a rebuild outside the gesture: replay what was just pressed only if the new context really starts (iOS may refuse
+   * it until the next tap). Never queue notes on a context that is not running: they would sound whenever it resumes.
+   */
+  private replayWhenRunning(): void {
+    const ctx = this.ctx;
+    const check = (left: number) => {
+      if (this.ctx !== ctx || !ctx) return;
+      if (ctx.state === 'running') this.replayRecent();
+      else if (left > 0) setTimeout(() => check(left - 1), 100);
+      else this.recent = [];
+    };
+    check(3);
   }
 
   /** Keep a note request for a possible replay, while a context is under suspicion. */
@@ -385,6 +402,7 @@ export class Synth {
       ctx = null;
     }
     this.ctx = ctx;
+    this.bornAt = performance.now();
     this.master = null;
     this.askedAt = null;
     this.sample = null;

@@ -52,8 +52,10 @@ export function watchSection(refresh: () => void): HTMLElement {
       if (!ctx2) return;
       // If the app replaced its context meanwhile, the reading is of the new one: say so.
       const same = ctx2 === ctx;
-      const r = frozenAfterReturn({ state: ctx2.state, from: same ? t0 : 0, to: same ? ctx2.currentTime : 99, ms: performance.now() - w0 });
-      afterReturn = `${r.answer} (${r.text}${same ? '' : '; the app had already replaced the context'})`;
+      const r = same
+        ? frozenAfterReturn({ state: ctx2.state, from: t0, to: ctx2.currentTime, ms: performance.now() - w0 })
+        : { answer: 'unknown' as const, text: 'the app replaced the context before the clock could be read' };
+      afterReturn = `${r.answer} (${r.text})`;
       log(`watch: clock frozen after return: ${r.answer}; ${r.text}; app rebuilds ${rebuilds0} -> ${rig?.synth.rebuilds ?? 0}`);
       refresh();
     }, 450);

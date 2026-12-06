@@ -16,7 +16,9 @@ export const INTERRUPTED_WAIT_MS = 30_000;
 export const DEAD_CLOCK_MS = 5000;
 
 /** The silent probe: a source scheduled on a running context must see the clock move within this much real time (ms). */
-export const PROBE_MS = 200;
+export const PROBE_MS = 400;
+/** A context younger than this (ms) is not probed: a clock may take a moment to start after the context is made. */
+export const YOUNG_MS = 1000;
 /** The clock must move at least this much (s) during the probe; a healthy one moves about PROBE_MS / 1000. */
 export const PROBE_MIN_ADVANCE = 0.02;
 /** After a healthy probe, tap-time probes rest this long (ms). A page being shown always probes. */

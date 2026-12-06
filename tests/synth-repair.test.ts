@@ -3,7 +3,7 @@
 // A fake context with a state machine and a clock the test controls (the audio clock moves only while the
 // context runs and is not frozen). Times are wall-clock milliseconds of the fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BACKOFF_MS, DEAD_CLOCK_MS, PROBE_MS, FROZEN_MS, INTERRUPTED_WAIT_MS, START_WAIT_MS, SUSPECT_MS, WAIT_CAP_MS, diagnose, isActivating, probeVerdict, rebuildAllowed, startWait, stillFrozen, type Facts } from '../src/audio/health';
+import { BACKOFF_MS, DEAD_CLOCK_MS, PROBE_MS, YOUNG_MS, FROZEN_MS, INTERRUPTED_WAIT_MS, START_WAIT_MS, SUSPECT_MS, WAIT_CAP_MS, diagnose, isActivating, probeVerdict, rebuildAllowed, startWait, stillFrozen, type Facts } from '../src/audio/health';
 import { type NoteEvent } from '../src/audio/sequence';
 import { IDLE_MS, SilentSwitchKeepAlive } from '../src/audio/silentSwitch';
 import { Synth } from '../src/audio/synth';
@@ -900,7 +900,7 @@ describe('a clock frozen after the page was hidden (state still running)', () =>
   it('healthy contexts across many hide and show cycles, taps and notes never rebuild', async () => {
     const r = rig('ok');
     tap(r);
-    await elapse(r, 500);
+    await elapse(r, YOUNG_MS + 100);
     for (let i = 0; i < 40; i++) {
       await hideShow(r, i % 2 ? 12_000 : 700, false); // the clock keeps running while hidden
       for (let k = 0; k < 4; k++) {
@@ -914,19 +914,20 @@ describe('a clock frozen after the page was hidden (state still running)', () =>
     }
     expect(r.made).toHaveLength(1);
     expect(r.synth.rebuilds).toBe(0);
-    expect(r.cur().probes).toBeGreaterThan(40); // it did check each time it came back
+    expect(r.cur().probes).toBeGreaterThanOrEqual(40); // it did check each time it came back
   });
 
   it('a context that was suspended while hidden and resumes when shown is not judged as frozen', async () => {
     const r = rig('ok');
     tap(r);
-    await elapse(r, 500);
+    await elapse(r, YOUNG_MS + 100);
     r.visible.value = false;
+    const before = r.cur().probes;
     r.cur().setState('suspended');
     await elapse(r, 12_000);
     r.visible.value = true;
     r.synth.pageShown(); // not running: no probe
-    expect(r.cur().probes).toBe(1); // only the one of the first tap
+    expect(r.cur().probes).toBe(before); // not running: no probe
     tap(r);
     await elapse(r, 400);
     expect(r.made).toHaveLength(1);
@@ -968,6 +969,9 @@ describe('a clock frozen after the page was hidden (state still running)', () =>
 
   it('the probe is silent and tidy: gain 0, stopped afterwards, and tap-time probes rest between healthy ones', async () => {
     const r = rig('ok');
+    tap(r);
+    await elapse(r, YOUNG_MS + 100);
+    expect(r.cur().probes).toBe(0); // a young context is not probed
     tap(r);
     expect(r.cur().activeProbes).toBe(1);
     expect(r.cur().gains.filter((g) => g.gain.value === 0)).toHaveLength(1);
@@ -1039,7 +1043,7 @@ describe('frozen after hide: the corners', () => {
     const r = rig('stay');
     tap(r);
     r.cur().setState('running');
-    await elapse(r, 500);
+    await elapse(r, YOUNG_MS + 100);
     r.cur().frozen = true;
     tap(r);
     await elapse(r, PROBE_MS + 50);
@@ -1047,8 +1051,8 @@ describe('frozen after hide: the corners', () => {
     expect(r.cur().resumeCalls).toBeGreaterThan(0);
   });
 
-  it('a note asked for during an interrupted tap is replayed on the quick rebuild', async () => {
-    const r = rig('stay');
+  it('a note asked for during an interrupted tap is replayed on the quick rebuild when the new context runs', async () => {
+    const r = rig((n) => (n === 0 ? 'stay' : 'ok'));
     tap(r);
     r.cur().setState('running');
     await elapse(r, 500);
@@ -1058,13 +1062,32 @@ describe('frozen after hide: the corners', () => {
     await elapse(r, PROBE_MS + 50);
     expect(r.made).toHaveLength(2);
     expect(r.cur().oscs.length).toBeGreaterThan(0);
-    expect(r.cur().resumeCalls).toBeGreaterThan(0);
+  });
+
+  it('from a timer: a new context that does not start gets no queued notes and no recorded ask; the next tap recovers it in the gesture', async () => {
+    const r = rig('stay');
+    tap(r);
+    r.cur().setState('running');
+    await elapse(r, YOUNG_MS + 100);
+    r.cur().frozen = true;
+    tap(r);
+    r.synth.note(440, 0, 1);
+    await elapse(r, PROBE_MS + 50);
+    expect(r.made).toHaveLength(2);
+    await elapse(r, 1000);
+    expect(r.cur().oscs).toHaveLength(0); // nothing is waiting to sound when it finally resumes
+    const calls = r.cur().resumeCalls;
+    r.cur().mode = 'ok';
+    tap(r, 'pointerup'); // the next tap asks again, inside its gesture
+    expect(r.cur().resumeCalls).toBeGreaterThan(calls);
+    expect(r.cur().state).toBe('running');
+    expect(r.made).toHaveLength(2);
   });
 
   it('a page shown twice quickly: the first probe is dropped and a full one runs', async () => {
     const r = rig('ok');
     tap(r);
-    await elapse(r, 500);
+    await elapse(r, YOUNG_MS + 100);
     const before = r.cur().probes;
     r.synth.pageShown();
     await elapse(r, 50);
@@ -1122,7 +1145,9 @@ describe('frozen after hide: the corners', () => {
     tap(r);
     r.cur().state = 'closed';
     tap(r); // one rebuild
-    await elapse(r, PROBE_MS + 50); // the new context probes healthy
+    await elapse(r, YOUNG_MS + 100);
+    tap(r); // the new context is old enough to probe
+    await elapse(r, PROBE_MS + 50); // and probes healthy
     r.cur().mode = 'stay';
     r.cur().setState('interrupted');
     tap(r);
@@ -1180,5 +1205,82 @@ describe('a key pressed just before the tap that rebuilds', () => {
     tap(r);
     expect(r.made).toHaveLength(2);
     expect(r.cur().oscs).toHaveLength(0);
+  });
+});
+
+describe('review hardening: healthy slow starts, and the timer path', () => {
+  it('a clock that restarts lazily after the page returns (320 ms), with a tap at once: not frozen', async () => {
+    const r = rig('ok');
+    tap(r);
+    await elapse(r, YOUNG_MS + 100);
+    r.visible.value = false;
+    r.cur().frozen = true;
+    await elapse(r, 5000);
+    r.visible.value = true;
+    r.synth.pageShown();
+    tap(r);
+    await elapse(r, 320);
+    r.cur().frozen = false; // the device restarts it
+    await elapse(r, PROBE_MS + 100);
+    expect(r.made).toHaveLength(1);
+  });
+
+  it('a first tap whose output only starts after 600 ms: a young context is not probed', async () => {
+    const r = rig('ok');
+    tap(r);
+    r.cur().frozen = true;
+    await elapse(r, 500);
+    tap(r);
+    await elapse(r, 100);
+    r.cur().frozen = false;
+    await elapse(r, 2000);
+    expect(r.made).toHaveLength(1);
+    expect(r.cur().probes).toBe(0);
+  });
+
+  it('a rebuild from a timer does not record the resume as asked in a gesture: a later tap is not judged by it', async () => {
+    const r = rig('stay');
+    tap(r);
+    r.cur().setState('running');
+    await elapse(r, YOUNG_MS + 100);
+    r.cur().frozen = true;
+    tap(r);
+    await elapse(r, PROBE_MS + 50);
+    expect(r.made).toHaveLength(2); // rebuilt from the timer; the new context never starts
+    await elapse(r, 2 * START_WAIT_MS);
+    tap(r, 'pointerup'); // its own resume is asked now, and is the reference
+    expect(r.made).toHaveLength(2);
+  });
+
+  it('a new context that starts a little late still gets the replayed note, but only once it runs', async () => {
+    const r = rig((n) => (n === 0 ? 'stay' : 'slow'), {}, 150);
+    tap(r);
+    r.cur().setState('running');
+    await elapse(r, YOUNG_MS + 100);
+    r.cur().frozen = true;
+    tap(r);
+    r.synth.note(440, 0, 1);
+    await elapse(r, PROBE_MS + 50);
+    expect(r.made).toHaveLength(2);
+    expect(r.cur().oscs).toHaveLength(0);
+    await elapse(r, 300);
+    expect(r.cur().state).toBe('running');
+    expect(r.cur().oscs.length).toBeGreaterThan(0);
+  });
+});
+
+describe('review hardening: the interrupted quick rebuild is also outside the gesture', () => {
+  it('it does not record the new context\'s resume as asked in a gesture', async () => {
+    const r = rig('stay');
+    tap(r);
+    r.cur().setState('running');
+    await elapse(r, 500);
+    r.cur().setState('interrupted');
+    tap(r);
+    await elapse(r, PROBE_MS + 50);
+    expect(r.made).toHaveLength(2); // the quick rebuild
+    await elapse(r, 4 * START_WAIT_MS);
+    tap(r, 'pointerup'); // the tap's own ask is the reference now
+    expect(r.made).toHaveLength(2);
   });
 });

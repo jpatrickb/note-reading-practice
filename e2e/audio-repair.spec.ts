@@ -196,10 +196,11 @@ test('frozen after the page was hidden: the first tap after coming back replaces
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
       document.dispatchEvent(new Event('visibilitychange'));
     }, v);
+  await page.waitForTimeout(1200); // pacing only: a context younger than a second is not probed
   await setVisibility('hidden');
   await probe(page, (w) => w.__freezeFirst());
   await setVisibility('visible'); // coming back: the app probes the clock (no tap yet, so nothing is rebuilt)
-  await page.waitForTimeout(700); // pacing only: the probe window is a fraction of this
+  await page.waitForTimeout(1200); // pacing only: the probe window is a fraction of this
   expect(await ctxCount(page)).toBe(1);
   await key.click(); // the first tap after coming back
   await expect.poll(() => ctxCount(page), { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
