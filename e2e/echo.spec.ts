@@ -84,7 +84,7 @@ test('with sound off, Echo says it needs sound and nothing can be answered', asy
   await expect(page.locator('.echo__idk')).toBeEnabled();
 });
 
-// ── the slow replay after a miss (#171) ──
+// ── the replay after a miss (#171) ──
 
 /** Counts every note the synth starts and logs which key glows as it changes (the reference, then each replayed note). */
 async function spy(page: Page) {
@@ -111,7 +111,7 @@ const starts = (page: Page) => page.evaluate(() => (window as unknown as { __sta
 const glowLog = (page: Page) => page.evaluate(() => (window as unknown as { __glow: string[] }).__glow.slice());
 const wrongKey = (id: string) => ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4'].find((n) => n !== targetOf(id) && n !== `${id.split(':')[2]}4`)!;
 
-test('a wrong answer replays the reference with the right note, then with the child\'s own, lighting each key', async ({ page }) => {
+test('a wrong answer replays only the reference and the right note; "Hear it again" compares with the child\'s own, lighting each key', async ({ page }) => {
   test.setTimeout(budget(60_000));
   await spy(page);
   await start(page);
@@ -120,12 +120,16 @@ test('a wrong answer replays the reference with the right note, then with the ch
   const wrong = wrongKey(id);
   await key(page, wrong).click();
   await expect(page.getByTestId('continue')).toBeVisible();
-  await expect.poll(async () => (await glowLog(page)).slice(-4).join(), { timeout: 20_000 }).toBe([ref, targetOf(id), ref, wrong].join());
-  await expect(page.locator('.piano__key--glow')).toHaveAttribute('data-note', ref, { timeout: 5000 }); // back to the reference at the end
-  // "Hear it again" replays it slowly, from the start
+  // automatically: just the reference, then the right note, then back to the reference
+  await expect.poll(async () => (await glowLog(page)).slice(-3).join(), { timeout: 20_000 }).toBe([ref, targetOf(id), ref].join());
+  await page.waitForTimeout(500);
+  expect(await glowLog(page)).not.toContain(wrong); // the child's own note is not replayed automatically
+  // "Hear it again" compares: reference + right note, then reference + the child's own
+  await page.evaluate(() => ((window as unknown as { __glow: string[] }).__glow.length = 0));
   const n = await starts(page);
   await page.getByTestId('echo-replay').click();
   await expect.poll(() => starts(page), { timeout: 5000 }).toBeGreaterThan(n);
+  await expect.poll(async () => (await glowLog(page)).join(), { timeout: 20_000 }).toBe([ref, targetOf(id), ref, wrong, ref].join());
 });
 
 test('Got it stops the replay at once and the next question carries on', async ({ page }) => {
@@ -134,11 +138,13 @@ test('Got it stops the replay at once and the next question carries on', async (
   const id = await itemId(page);
   await key(page, wrongKey(id)).click();
   await expect.poll(async () => (await glowLog(page)).includes(targetOf(id)), { timeout: 8000 }).toBe(true);
+  await page.getByTestId('echo-replay').click(); // start the longer comparison, then stop it
+  await page.waitForTimeout(200);
   await page.getByTestId('continue').click();
   await expect(page.getByTestId('continue')).toHaveCount(0);
   await page.waitForTimeout(300); // the fade
   const n = await starts(page);
-  await page.waitForTimeout(2500); // the replay's later notes would have started in this time
+  await page.waitForTimeout(2500); // the comparison's later notes would have started in this time
   expect(await starts(page)).toBeLessThanOrEqual(n + 2); // only the new question's own pair may sound
   await expect(page.getByTestId('echo-question')).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ECHO, ECHO_RANGE, ORIGINAL_COUNT, RUNG_SEMITONES, RUNG_STEPS, WIDE_REFERENCES, blackKeysOpen, echoLabel, foundWords, isBlackItem, keysFrom, missText, offByWords, playPlan, slowReplayPlan, slowReplaySeconds, SLOW_BPM, ECHO_BPM, stageOf } from '../src/core/echo';
+import { ECHO, ECHO_RANGE, ORIGINAL_COUNT, RUNG_SEMITONES, RUNG_STEPS, WIDE_REFERENCES, blackKeysOpen, echoLabel, foundWords, isBlackItem, keysFrom, missText, offByWords, playPlan, missPlan, comparePlan, planSeconds, TAPPED_KEY_LEAD_BEATS, ECHO_BPM, stageOf } from '../src/core/echo';
 import { midi, noteId, parseNote } from '../src/core/music';
 import { echoEngine } from '../src/core/echo';
 import { planEvents } from '../src/ui/echo';
@@ -130,31 +130,39 @@ describe('Echo black keys and new leaps: words', () => {
 });
 const noteIdOf = (id: string) => noteId(ECHO.get(id).target);
 
-describe('the slow replay after a miss (#171)', () => {
+describe('the replay after a miss (#171, shortened)', () => {
   const item = ECHO.get('echo:skipUp:C'); // C4 -> E4
   const mine = parseNote('D4');
-  it('plays reference, right answer, then reference, the child\'s own answer, each pair in order, nothing overlapping', () => {
-    const plan = slowReplayPlan(item, mine);
+  it('the automatic replay is only the reference then the right note, with the question\'s gap', () => {
+    const plan = missPlan(item);
+    expect(plan.map((p) => p.role)).toEqual(['reference', 'target']);
+    expect(plan.map((p) => noteId(p.note))).toEqual(['C4', 'E4']);
+    const q = playPlan(item);
+    expect(plan[1]!.beat - plan[0]!.beat).toBe(q[1]!.beat - q[0]!.beat);
+    expect(missPlan(item, 1)[0]!.beat).toBe(1);
+  });
+  it('the automatic replay ends about 3 s after the tap (lead included), not 9.9 s', () => {
+    const s = planSeconds(missPlan(item, TAPPED_KEY_LEAD_BEATS));
+    expect(s).toBeGreaterThan(2);
+    expect(s).toBeLessThan(3.2);
+  });
+  it('"Hear it again" compares: reference + right, a pause, reference + yours, in order, about 5 s, at the question\'s tempo', () => {
+    const plan = comparePlan(item, mine);
     expect(plan.map((p) => p.role)).toEqual(['reference', 'target', 'reference', 'yours']);
     expect(plan.map((p) => noteId(p.note))).toEqual(['C4', 'E4', 'C4', 'D4']);
     for (let i = 1; i < plan.length; i++) expect(plan[i]!.beat).toBeGreaterThan(plan[i - 1]!.beat + plan[i - 1]!.beats - 0.01);
-    // the gap inside a pair is longer than in the question, and the pairs are set apart by a longer pause
     const gap = (a: number) => plan[a + 1]!.beat - (plan[a]!.beat + plan[a]!.beats);
-    expect(gap(0)).toBeGreaterThan(playPlan(item)[1]!.beat - playPlan(item)[0]!.beats);
-    expect(gap(1)).toBeGreaterThan(gap(0));
-    expect(slowReplayPlan(item, mine, 1.2)[0]!.beat).toBe(1.2);
-  });
-  it('is slower than the question, and lasts about nine seconds', () => {
-    expect(SLOW_BPM).toBeLessThan(ECHO_BPM);
-    const s = slowReplaySeconds(item, mine);
-    expect(s).toBeGreaterThan(7);
-    expect(s).toBeLessThan(10);
+    expect(gap(1)).toBeGreaterThan(0); // a real pause between the pairs
+    expect(plan[1]!.beat - plan[0]!.beat).toBeCloseTo(plan[3]!.beat - plan[2]!.beat, 9);
+    const s = planSeconds(plan);
+    expect(s).toBeGreaterThan(4);
+    expect(s).toBeLessThan(6);
+    expect(ECHO_BPM).toBe(80);
   });
   it('never sounds a second note without its reference first (D3)', () => {
     for (const i of items) {
-      const roles = slowReplayPlan(i, i.target).map((p) => p.role);
-      expect(roles[0]).toBe('reference');
-      expect(roles[2]).toBe('reference');
+      expect(comparePlan(i, i.target).map((p) => p.role)).toEqual(['reference', 'target', 'reference', 'yours']);
+      expect(missPlan(i)[0]!.role).toBe('reference');
     }
   });
 });

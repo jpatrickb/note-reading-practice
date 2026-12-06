@@ -169,34 +169,43 @@ export function playPlan(item: EchoItem, lead = 0): PlanNote[] {
   ];
 }
 
-// ───────────────────────── the slow replay after a miss (#171) ─────────────────────────
+// ───────────────────────── the replay after a miss (#171, shortened after owner feedback) ─────────────────────────
 
-/** Tempo of the replay after a miss: slower than the question (ECHO_BPM), so each interval can be heard. */
-export const SLOW_BPM = 60;
-/** The gap between a reference and the note that follows it in the replay, and the longer pause between the two pairs (beats). */
-export const SLOW_GAP_BEATS = 0.8;
-export const SLOW_PAUSE_BEATS = 1.5;
+/** Replay notes ring a little shorter than the question's (the question's 1.6-beat tail made the replay feel slow on the iPad). */
+export const REPLAY_TARGET_BEATS = 1.2;
+/** Silence between the two pairs of the comparison (beats, at the question's tempo ECHO_BPM). */
+export const COMPARE_PAUSE_BEATS = 0.8;
+/** Beats the tapped key rings alone before the automatic replay starts (the UI's lead). */
+export const TAPPED_KEY_LEAD_BEATS = 1;
 
 /**
- * After a WRONG answer: the reference and the right note, a pause, then the reference and the child's own note, so both
- * intervals are heard side by side. Played at SLOW_BPM. `lead` (beats) lets the tapped key ring first. Nothing here is
- * known before the answer, and it never changes scoring.
+ * Automatically after a WRONG answer: just the reference and the right note, at the question's own tempo (ECHO_BPM)
+ * and gap. `lead` (beats) lets the tapped key ring first. Never changes scoring.
  */
-export function slowReplayPlan(item: EchoItem, answer: Note, lead = 0): PlanNote[] {
-  const second = lead + REF_BEATS + SLOW_GAP_BEATS + TARGET_BEATS + SLOW_PAUSE_BEATS;
+export function missPlan(item: EchoItem, lead = 0): PlanNote[] {
   return [
     { role: 'reference', note: item.reference, beat: lead, beats: REF_BEATS },
-    { role: 'target', note: item.target, beat: lead + REF_BEATS + SLOW_GAP_BEATS, beats: TARGET_BEATS },
-    { role: 'reference', note: item.reference, beat: second, beats: REF_BEATS },
-    { role: 'yours', note: answer, beat: second + REF_BEATS + SLOW_GAP_BEATS, beats: TARGET_BEATS },
+    { role: 'target', note: item.target, beat: lead + REF_BEATS + PAIR_GAP_BEATS, beats: REPLAY_TARGET_BEATS },
   ];
 }
 
-/** How long the replay lasts in seconds, from the first note's start to the last note's end. */
-export const slowReplaySeconds = (item: EchoItem, answer: Note): number => {
-  const plan = slowReplayPlan(item, answer);
+/**
+ * "Hear it again" after a wrong answer: the reference and the right note, a short pause, then the reference and the
+ * child's own note, so both intervals are heard side by side. At ECHO_BPM, the question's tempo.
+ */
+export function comparePlan(item: EchoItem, answer: Note, lead = 0): PlanNote[] {
+  const second = lead + REF_BEATS + PAIR_GAP_BEATS + REPLAY_TARGET_BEATS + COMPARE_PAUSE_BEATS;
+  return [
+    ...missPlan(item, lead),
+    { role: 'reference', note: item.reference, beat: second, beats: REF_BEATS },
+    { role: 'yours', note: answer, beat: second + REF_BEATS + PAIR_GAP_BEATS, beats: REPLAY_TARGET_BEATS },
+  ];
+}
+
+/** Seconds from the start of a plan's timeline (the tap, when it has a lead) to the end of its last note. */
+export const planSeconds = (plan: PlanNote[]): number => {
   const last = plan[plan.length - 1]!;
-  return ((last.beat + last.beats) * 60) / SLOW_BPM;
+  return ((last.beat + last.beats) * 60) / ECHO_BPM;
 };
 
 // ───────────────────────── wrong answers ─────────────────────────
