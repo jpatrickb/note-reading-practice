@@ -1,0 +1,20 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+.env
+.env.*
+*.local
+.DS_Store
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+
+# Claude Code agent worktrees
+.claude/worktrees/
+wrangler.d1.json
+
+# Local Cloudflare state (wrangler dev / D1)
+.wrangler/

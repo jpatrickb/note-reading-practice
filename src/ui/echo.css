@@ -1,0 +1,76 @@
+/* Echo: a prompt naming the reference, a "hear it again" button, and the shared piano. Theme variables only. */
+
+.echo__prompt {
+  font-size: clamp(1.3rem, 3.6vw, 2rem);
+}
+.echo-input {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.echo-input__piano {
+  width: 100%;
+}
+.echo__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.echo__again {
+  min-height: 48px;
+  min-width: 44px;
+}
+.echo__status {
+  margin: 0;
+  min-height: 1.4em;
+  font-weight: 700;
+  color: var(--ink);
+}
+.echo__status--nosound {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tip);
+  color: var(--ink);
+}
+.echo__tip {
+  margin: 0;
+  min-height: 1.4em;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: center;
+}
+.echo__idk {
+  min-width: 96px;
+  min-height: 56px;
+  padding: 0 28px;
+}
+.echo .echo-input {
+  order: 1;
+}
+.echo .coach {
+  order: 2;
+}
+.echo .piano__keys {
+  height: clamp(130px, 24dvh, 200px);
+}
+.echo-map__cells {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+/* A black key picked by its first tap, waiting for the second: a white ring AND a dark one (it shows on the black key and on the
+   white keys behind it), and while a pick waits the black keys' hit areas shrink to their visible width, so a second tap
+   aimed at the white gap between them (what a child who has just noticed the ring does) lands on the white key. */
+.echo-input .piano__key.echo__picked {
+  outline: 3px solid var(--key-white);
+  outline-offset: -3px;
+  box-shadow: 0 0 0 2px var(--key-ink);
+}
+.echo-input .echo--picking .piano__keys {
+  --bw: calc(100% / var(--whites) * 0.58);
+}
+.echo-input .echo--picking .piano__key--black {
+  padding-inline: 0;
+}

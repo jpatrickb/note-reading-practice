@@ -1,0 +1,483 @@
+/* Teacher page. Every color is a theme token (the default theme); nothing is ranked or highlighted
+   (D13): all students look alike, whatever their numbers. */
+#app.teacher {
+  max-width: 1180px;
+  padding-bottom: 48px;
+}
+.t-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin: 8px 0 12px;
+}
+.t-head h1 {
+  margin: 0;
+}
+.t-head p {
+  margin: 4px 0 0;
+  max-width: 60ch;
+}
+.t-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.t-sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.t-select,
+.t-input {
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+.t-code {
+  font-family: ui-monospace, monospace;
+}
+.t-notice {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--tip);
+  color: var(--ink);
+  font-weight: 600;
+}
+.t-notice[data-tone='warn'] {
+  background: var(--lesson);
+}
+.t-notice[hidden] {
+  display: none;
+}
+
+/* One row per student; the same grid for every row so columns line up. */
+.t-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.t-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) 96px 165px 200px minmax(200px, 2fr) 80px 60px;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 6px 16px;
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.t-colhead {
+  background: transparent;
+  box-shadow: none;
+  padding-block: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.t-name {
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+.t-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.t-cell .k {
+  display: none;
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.t-wide {
+  grid-column: 2 / -2;
+  color: var(--muted);
+}
+.t-small {
+  min-height: 44px;
+  padding: 6px 14px;
+  font-size: 0.95rem;
+}
+.t-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.t-confirm {
+  font-weight: 700;
+}
+
+.t-medals {
+  display: inline-flex;
+  gap: 10px;
+}
+.medal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.medal i {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--silver-2);
+  background: var(--silver-1);
+}
+.medal.gold i {
+  border-color: var(--gold-2);
+  background: var(--gold-1);
+}
+.t-week {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.dots {
+  display: inline-flex;
+  gap: 4px;
+}
+.dots i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--locked);
+}
+.dots i.on {
+  background: var(--gold-2);
+}
+.t-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.t-new ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.t-new li.more {
+  color: var(--muted);
+}
+.t-nowrap {
+  flex-wrap: nowrap;
+}
+.t-nowrap .link-btn {
+  white-space: nowrap;
+}
+.t-new b {
+  font-weight: 800;
+}
+.t-modes {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--rule);
+  padding-top: 8px;
+}
+.t-modes ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 6px 24px;
+}
+.t-modes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.add {
+  margin-top: 24px;
+}
+.add h2 {
+  margin-bottom: 8px;
+}
+.add-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.add-fields label {
+  display: grid;
+  gap: 4px;
+  font-weight: 700;
+  flex: 1 1 220px;
+}
+.t-form-msg {
+  min-height: 1.4em;
+  margin: 10px 0 0;
+  font-weight: 600;
+}
+.t-empty ol {
+  margin: 8px 0 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 6px;
+  font-size: 1.1rem;
+}
+.t-privacy {
+  margin-top: 24px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+.t-privacy h2 {
+  font-size: 1rem;
+  margin-bottom: 4px;
+}
+.t-privacy p {
+  margin: 0 0 6px;
+  max-width: 70ch;
+}
+
+/* Narrower than a laptop: each student becomes a small card with labelled fields. */
+@media (max-width: 920px) {
+  .t-colhead {
+    display: none;
+  }
+  .t-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .t-name,
+  .t-actions,
+  .t-wide {
+    grid-column: 1 / -1;
+  }
+  .t-cell .k {
+    display: block;
+  }
+  .t-actions {
+    justify-content: flex-start;
+  }
+}
+
+.t-backup {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--lesson);
+  color: var(--ink);
+}
+.t-backup[hidden] {
+  display: none;
+}
+.t-backup h2 {
+  font-size: 1rem;
+  margin-bottom: 4px;
+}
+.t-backup p {
+  margin: 0 0 8px;
+}
+.t-foot {
+  margin: 12px 4px 0;
+  font-size: 0.9rem;
+  max-width: 80ch;
+}
+.t-wipe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Student detail (#43): read-only, nothing ranked or colored by how a student is doing. */
+.t-detail[hidden] {
+  display: none;
+}
+.t-detail h2 {
+  margin: 12px 0 0;
+}
+.t-detail h2:focus {
+  outline: none;
+}
+.t-detail h3 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+.t-detail-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+.t-detail-bar button {
+  min-height: 48px;
+}
+.t-lesson {
+  margin: 12px 0;
+}
+.t-lesson ul,
+.t-detail ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.t-lesson li,
+.t-detail li {
+  margin: 4px 0;
+}
+.t-detail-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.t-detail-col {
+  display: grid;
+  gap: 12px;
+}
+@media (max-width: 760px) {
+  .t-detail-cols {
+    grid-template-columns: 1fr;
+  }
+}
+.t-maps-title {
+  margin: 20px 0 8px;
+}
+.t-maps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.t-map {
+  overflow-x: auto;
+}
+/* The maps draw small inline icons that the kids' app sizes in its world stylesheet (not loaded here). */
+.t-map .icon {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -0.2em;
+}
+.t-map .icon .i-fill {
+  fill: currentColor;
+  stroke: none;
+}
+.t-map .legend__icon,
+.t-map .unlocked__icon,
+.t-map .lm-map__lock {
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+}
+.t-cal {
+  border-collapse: separate;
+  border-spacing: 4px;
+  width: 100%;
+}
+.t-cal caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.t-cal th {
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-align: center;
+}
+.t-cal tbody th {
+  text-align: left;
+  white-space: nowrap;
+}
+.t-cal td {
+  text-align: center;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--secondary);
+}
+.t-cal td.on {
+  background: var(--tip);
+}
+.t-cal td.today {
+  outline: 2px solid var(--ink);
+}
+.t-cal .day-mark {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  vertical-align: middle;
+}
+.t-cal td.on .day-mark {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.t-cal .sr,
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.t-tools .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+}
+.t-tools button {
+  min-height: 48px;
+}
+.t-tools {
+  margin-top: 16px;
+}
+.t-tools h2 {
+  font-size: 1.1rem;
+}
+
+/* One page for a lesson: only the detail prints, without buttons. */
+@media print {
+  #app.teacher > :not(.t-detail),
+  .t-detail-bar {
+    display: none !important;
+  }
+  .t-detail[hidden] {
+    display: none !important;
+  }
+  .t-detail-cols,
+  .t-maps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .card {
+    break-inside: avoid;
+    box-shadow: none;
+  }
+  body {
+    background: #fff;
+  }
+}

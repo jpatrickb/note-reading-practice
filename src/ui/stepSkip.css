@@ -1,0 +1,154 @@
+/* Step or Skip. Theme variables only (see styles.css :root). */
+
+.ss-card {
+  min-height: 34dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.ss-question {
+  width: 100%;
+  max-width: 560px;
+  padding: 28px 8px 8px;
+  text-align: center;
+}
+.ss-prompt {
+  margin: 0 0 4px;
+  font-size: clamp(1.3rem, 4vw, 2rem);
+  font-weight: 700;
+}
+.ss-pad__key {
+  font-size: 1.5rem;
+}
+.ss-hear {
+  margin-right: 8px;
+  min-height: 44px;
+}
+.ss-walk {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+/* Mastery map: one block per clef, a row per interval size with an up and a down square. */
+.ss-map {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 480px;
+  margin: 8px auto;
+}
+.ss-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ss-row__title {
+  flex: 0 0 7em;
+  font-weight: 700;
+  text-align: right;
+}
+.ss-row__cells {
+  display: flex;
+  gap: 6px;
+}
+.ss-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  border: 1.5px solid var(--silver-2);
+  background: var(--card);
+  font-weight: 800;
+}
+.ss-cell--learning {
+  background: linear-gradient(to top, var(--meter) var(--fill, 0%), var(--card) var(--fill, 0%));
+}
+.ss-cell--silver {
+  background: var(--silver-2);
+}
+.ss-cell--gold {
+  background: var(--gold-2);
+}
+.ss-cell--locked {
+  background: var(--locked);
+  border-color: var(--locked);
+}
+.ss-cell--dusty {
+  opacity: 0.45;
+}
+@media (max-width: 560px) {
+  .ss-row__title {
+    flex-basis: 5.5em;
+  }
+}
+
+/* By ear (#109): a replay bar, two rows of seven interval keys (up, down) and "?". */
+.ss-ear {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ss-ear__bar {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 6px;
+}
+.ss-ear__again {
+  min-height: 48px;
+  min-width: 44px;
+}
+.ss-ear__status {
+  margin: 0;
+  font-weight: 700;
+  color: var(--ink);
+}
+.ss-ear__status:empty {
+  display: none;
+}
+.ss-ear__status--nosound {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tip);
+}
+.ss-ear__row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.ss-ear__key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 2px 0;
+  font-size: 1.05rem;
+  line-height: 1.1;
+}
+.ss-ear__arrow {
+  font-size: 1.2rem;
+}
+.ss-ear__idk {
+  min-height: 48px;
+}
+/* One note on the staff is drawn very large (the card is wide): keep the by-ear question short so the pad fits without scrolling. */
+.ss-question[data-lane='hear'] .staff-seq-scroll svg {
+  max-height: min(24dvh, 190px);
+  width: auto;
+  max-width: 100%;
+}
+.ss-question[data-lane='hear'] {
+  padding-top: 14px;
+}
+.ss-question[data-lane='hear'] .ss-prompt {
+  font-size: clamp(1.15rem, 3.2vw, 1.7rem);
+}
+.ss-ear__skip[hidden] {
+  display: none;
+}
+.ss-ear__skip {
+  min-height: 48px;
+}

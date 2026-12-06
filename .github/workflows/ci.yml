@@ -1,0 +1,192 @@
+# Pull-request checks. The single required status check is `ci-ok`, which always runs, so PRs that
+# skip jobs (e.g. docs-only) still get a green check instead of hanging.
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+      infra: ${{ steps.diff.outputs.infra }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          files=$(git diff --name-only "$BASE"...HEAD)
+          echo "$files"
+          # Everything except docs and infra counts as app code (including workflows and config).
+          if grep -qvE '^(docs/|infra/|LICENSE$|.*\.md$)' <<<"$files"; then echo app=true >> "$GITHUB_OUTPUT"; else echo app=false >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '^(infra/|\.github/workflows/)' <<<"$files"; then echo infra=true >> "$GITHUB_OUTPUT"; else echo infra=false >> "$GITHUB_OUTPUT"; fi
+      # D1 migrations are forward-only: deploys apply each file once, in name order, so an applied
+      # file must never change. Fix mistakes with a new, higher-numbered migration.
+      - name: D1 migrations are append-only
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          rewritten=$(git diff --name-status --diff-filter=MDRT "$BASE"...HEAD -- migrations)
+          if [ -n "$rewritten" ]; then
+            echo "::error::Existing migrations must not be modified, renamed or deleted:"
+            echo "$rewritten"
+            exit 1
+          fi
+          if [ -d migrations ]; then
+            bad=$(find migrations -regextype posix-extended -type f ! -regex 'migrations/[0-9]{4}_[a-z0-9_]+\.sql')
+            if [ -n "$bad" ]; then
+              echo "::error::Migrations must be named NNNN_description.sql (lowercase, digits, underscores):"
+              echo "$bad"
+              exit 1
+            fi
+          fi
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Typecheck and lint
+        run: npm run check
+      - name: Unit tests with coverage thresholds
+        run: npm run test:cov
+      - name: Build
+        run: npm run build
+
+  # End-to-end tests run per browser project, and the slow real-WebKit iPad project is split into five
+  # shards, all in parallel jobs: same total compute (free for this public repo), less wall-clock time,
+  # and each job stays well inside its time limit (with three, the first took 16 to 19 min of 20). `ci-ok`
+  # needs this whole matrix, so every shard must pass; the required check name stays `ci-ok`.
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    # Roomy on purpose: Ubuntu's package mirror has taken over 15 min to install WebKit's libraries.
+    # The tests themselves have their own, tighter limit below.
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: desktop-chromium
+            browser: chromium
+            shard: 1/1
+            shard-name: all
+          - project: ipad-webkit
+            browser: webkit
+            shard: 1/5
+            shard-name: 1of5
+          - project: ipad-webkit
+            browser: webkit
+            shard: 2/5
+            shard-name: 2of5
+          - project: ipad-webkit
+            browser: webkit
+            shard: 3/5
+            shard-name: 3of5
+          - project: ipad-webkit
+            browser: webkit
+            shard: 4/5
+            shard-name: 4of5
+          - project: ipad-webkit
+            browser: webkit
+            shard: 5/5
+            shard-name: 5of5
+    name: e2e (${{ matrix.project }} ${{ matrix.shard-name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ steps.pw.outputs.version }}
+      - name: Install browser
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Install browser system deps
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps ${{ matrix.browser }}
+      - name: End-to-end tests (${{ matrix.project }} ${{ matrix.shard-name }})
+        timeout-minutes: 20
+        run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # Always: a test that failed and then passed on retry leaves a green job, and its trace is the only evidence.
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-${{ matrix.project }}-${{ matrix.shard-name }}
+          path: playwright-report/
+          retention-days: 7
+
+  infra:
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra
+    env:
+      HAS_SECRETS: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.R2_ACCESS_KEY_ID != '' }}
+      ENVIRONMENT: ${{ github.base_ref == 'main' && 'production' || 'staging' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL_S3: https://${{ vars.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      TF_VAR_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_enable_api_waf: ${{ vars.ENABLE_API_WAF || 'false' }}
+      TF_IN_AUTOMATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive -diff
+      - name: Validate (no credentials, e.g. fork PRs)
+        if: env.HAS_SECRETS != 'true'
+        run: terraform init -backend=false -input=false && terraform validate
+      - name: Plan against the target environment
+        if: env.HAS_SECRETS == 'true'
+        run: |
+          terraform init -input=false -backend-config=backend.hcl -backend-config="key=${ENVIRONMENT}.tfstate"
+          terraform validate
+          terraform plan -input=false -lock=false -var "environment=${ENVIRONMENT}"
+
+  ci-ok:
+    needs: [changes, test, e2e, infra]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs passed or were skipped
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -qE '"(failure|cancelled)"' <<<"$RESULTS"; then exit 1; fi

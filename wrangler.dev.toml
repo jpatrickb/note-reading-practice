@@ -1,0 +1,19 @@
+# LOCAL development and tests for the sync API only. Not used by deploys (deploy.yml runs
+# `wrangler pages deploy dist`, which ignores this file) and not the source of truth for production
+# bindings: Terraform binds the real D1 databases (#40). The id below is a placeholder; the local
+# database lives in .wrangler/ (git-ignored) and never touches Cloudflare.
+#
+#   npm run api:migrate   # create the local tables from migrations/ (reads this file)
+#   npm run api:dev       # build, migrate, then serve the app + /api/* on http://localhost:8788
+#                         # (`wrangler pages dev` takes no --config, so it binds the same local
+#                         #  database by id on the command line)
+# tests/d1.ts also reads this file to open a real local D1 for the Vitest suite.
+name = "note-reading-practice-dev"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "notepractice-sync-dev"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

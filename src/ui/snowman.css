@@ -1,0 +1,274 @@
+/* Snowman Chords. Shared theme variables only. */
+
+.snow-card {
+  flex-direction: column;
+  min-height: 0; /* give up space first: the pad and staff must stay in view after a wrong answer */
+}
+.snow-question {
+  position: relative;
+  padding: 24px 8px 8px;
+  text-align: center;
+}
+.snow-reveal {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+.snow-reveal svg {
+  max-width: 200px;
+  max-height: 120px;
+  height: auto;
+}
+/* A solid panel for the pad too, like the staff panel (staffInput.css). */
+.snow-pane--spell {
+  padding: 10px 12px 12px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+/* Compact feedback: the letter walk's tiles are smaller here so the whole screen fits without scrolling. */
+.snowman .lm-step {
+  min-width: 36px;
+  min-height: 36px;
+  font-size: 1.1rem;
+}
+.snowman .lm-walk {
+  margin: 2px 0 4px;
+}
+.snowman .hint p {
+  margin: 2px 0;
+}
+.snow-input {
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+}
+.snow-pane[hidden] {
+  display: none;
+}
+.snow-pane--build {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.snow-pane--build[hidden] {
+  display: none;
+}
+.snow-slots {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+.snow-root,
+.snow-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 50%;
+  border: 3px solid var(--primary);
+  font: inherit;
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+.snow-root {
+  background: var(--secondary);
+  color: var(--primary);
+}
+.snow-slot {
+  background: var(--card);
+  color: inherit;
+  cursor: pointer;
+}
+.snow-slot:not(.is-filled) {
+  border-style: dashed;
+  color: var(--muted);
+}
+.snow-slots.is-wrong .snow-slot {
+  border-color: var(--silver-2);
+}
+/* The face: small and quick, only for a right answer. */
+.snow-face {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  font-size: 1.6rem;
+  animation: snow-face 0.5s ease-out both;
+}
+@keyframes snow-face {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .snow-face {
+    animation: none;
+  }
+}
+
+/* Hear it: four chord cards (tap to hear again), then Major / Minor once per chord. */
+.snow-pane--hear {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.snow-pane--hear[hidden] {
+  display: none;
+}
+.snow-chords {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.snow-chord {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 84px;
+  padding: 6px 4px;
+  border-radius: var(--radius);
+  border: 3px solid var(--primary);
+  background: var(--secondary);
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+}
+.snow-chord:not(.is-current):not(.is-right):not(.is-wrong) {
+  border-color: transparent;
+}
+.snow-chord__root {
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+.snow-chord__root::after {
+  content: ' 🔊';
+  font-size: 0.9rem;
+}
+.snow-chord__say {
+  min-height: 1.2em;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+.snow-chord__note {
+  min-height: 1em;
+  font-size: 0.8rem;
+}
+.snow-chord.is-right {
+  background: var(--right);
+  color: var(--right-ink);
+  border-color: transparent;
+}
+.snow-chord.is-wrong {
+  background: var(--wrong);
+  color: var(--wrong-ink);
+  border-color: transparent;
+}
+.snow-chord.is-right .snow-chord__say::after {
+  content: ' ✓';
+}
+.snow-chord.is-wrong .snow-chord__say::after {
+  content: ' ✗';
+}
+.snow-replay {
+  align-self: center;
+  min-height: 44px;
+  padding: 6px 16px;
+  border-radius: var(--radius);
+  border: 0;
+  background: var(--secondary);
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.snow-hear-pad {
+  grid-template-columns: 2fr 2fr 1fr 1fr;
+}
+.snow-hear-pad .pad__key {
+  min-height: 56px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .snow-chord {
+    transition: border-color 0.15s;
+  }
+}
+
+/* Sound off on a hear question: a kind message and a way out (no blind guessing). */
+.snow-nosound {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tip);
+  color: var(--ink);
+  font-weight: 700;
+}
+.snow-nosound[hidden] {
+  display: none;
+}
+.snow-nosound p {
+  margin: 0;
+}
+
+/* Chord pairs: both chords visible at once, four slots, the next empty one marked. */
+.snow-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.snow-pairchord {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.snow-pairchord__name {
+  flex: 0 1 8.5em;
+  text-align: right;
+  font-weight: 700;
+}
+.snow-pair .snow-root,
+.snow-pair .snow-slot {
+  min-width: 48px;
+  min-height: 48px;
+  font-size: 1.35rem;
+}
+.snow-pair .snow-slot.is-current {
+  border-style: solid;
+  box-shadow: 0 0 0 3px var(--tip);
+}
+.snow-pair.is-wrong .snow-slot {
+  border-color: var(--silver-2);
+}
+.snow-pane--pair[hidden] {
+  display: none;
+}
+/* The pair prompt names two chords: smaller than a single letter so both chords, the staff and the pad fit without scrolling. */
+.snow-question[data-lane='pair'] .lm-prompt {
+  font-size: clamp(1.15rem, 3vw, 1.5rem);
+  margin: 6px 0;
+}
+.snow-question[data-lane='pair'] .lm-letter {
+  font-size: 1.3em;
+  padding: 2px 10px;
+  min-width: 0;
+  min-height: 0;
+}

@@ -1,0 +1,122 @@
+/* Tap-a-line-or-space staff (staffInput.ts). Theme variables only, so every theme restyles it. */
+
+.staff-input {
+  position: relative;
+  /* A solid panel, so the staff never floats over the scenery (a ledger note beside the house art, a button over the hills). */
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 8px 12px;
+}
+.staff-input__slider {
+  border-radius: var(--radius);
+  cursor: pointer;
+  /* The staff is the input: no scrolling, zooming, selecting or iOS callout while a finger is on it. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.staff-input__slider[aria-disabled='true'] {
+  cursor: default;
+}
+/* Big enough that each line/space band is ≥ 16px tall (min-h is set per range from the viewBox). */
+.staff-input__slider > .staff-input__svg {
+  width: 100%;
+  height: auto;
+  max-height: max(48dvh, var(--staff-input-min-h, 260px));
+}
+
+/* Ghost: where the note will go if the finger lifts now. The band and the pips at both gutters
+   stay visible beside a finger that covers the ghost note itself. */
+.staff-input__band {
+  fill: var(--reveal);
+  opacity: 0.25;
+}
+.staff-input__ghost,
+.staff-input__pip {
+  fill: var(--reveal);
+}
+.staff-input__ghost-layer .staff__ledger {
+  stroke: var(--reveal);
+}
+
+.staff-input__placed--right,
+.staff-input__mark--right {
+  fill: var(--right);
+}
+.staff-input__placed--wrong,
+.staff-input__mark--wrong {
+  fill: var(--wrong);
+}
+.staff-input__mark {
+  font: 800 24px var(--font);
+}
+.staff-input__reveal,
+.staff-input__reveal-label {
+  fill: var(--reveal);
+}
+
+.staff-input__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Pick mode (compose): a faint hollow head on every open line and space. The colour is the theme's `reveal`
+   (checked against the card in CONTRAST_CHECKS); the fade makes them decorative hints, the whole staff is the target. */
+.staff-input__open-head {
+  fill: var(--reveal);
+  opacity: 0.8; /* GHOST_ALPHA in src/core/themes.ts: contrast-checked as drawn */
+  pointer-events: none;
+}
+.staff-input__open .staff__ledger {
+  stroke: var(--reveal);
+}
+/* The ghost that a press will choose (release to place, slide to change, slide off to cancel). */
+.staff-input__pick-ring {
+  fill: none;
+  stroke: var(--reveal);
+  stroke-width: 2.5;
+  pointer-events: none;
+}
+/* A short first-use pulse on the lowest open position (turned off by reduced motion, see styles.css). */
+.compose--first .staff-input__open--first .staff-input__open-head {
+  animation: open-pulse 1.1s ease-in-out 3;
+}
+@keyframes open-pulse {
+  50% { opacity: 0.3; }
+}
+
+/* Pages of open notes (compose, many notes open): two big buttons and a label under the staff. */
+.staff-input__pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.staff-input__pager-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 4px 14px;
+  border: 2px solid transparent;
+}
+.staff-input__pager-label {
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+/* A button that can't be used says so: no fill, a dashed outline and muted text (theme colours, contrast-checked). */
+.staff-input__pager-btn:disabled {
+  background: transparent;
+  color: var(--muted);
+  border: 2px dashed var(--line);
+  cursor: default;
+  opacity: 1;
+  box-shadow: none;
+}

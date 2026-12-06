@@ -86,18 +86,27 @@ Every link is practiced **in both directions**, with naming at the center.
 | **Word Decoder** | staff → names (sequence) | Notes spell words (CABBAGE, BAGGAGE). |
 | **Step or Skip?** | intervals | See it, hear it, name it. Bridge to theory. |
 | **Snowman Chords** | triads | Build and hear major vs minor. |
-| **Echo** | reference + sound → key | Relative pitch only (see hard rule). |
+| **Echo** | reference + sound → key | Relative pitch only (see hard rule). Later rungs (leaps, black keys, wider references) shut until the original forty are silver (D235). After a wrong answer the pair replays slowly (D246). |
 | **Melody Boss** | phrase reading | When they get it, it plays back as music with accompaniment. |
 
 ---
 
 ## 4. Adaptive engine (runs in the browser)
 
+One generic engine (`createEngine(itemSet)`) serves every mode. A mode supplies its items, unlock
+lanes in teaching order, and the correct answer for each item. Each mode keeps its own learner model
+(D55).
+
 - **Item** = (note, clef, task type), giving a few hundred items in total.
 - **Per-item state:** a mastery estimate (Elo or Bayesian Knowledge Tracing), response time relative to
   the student's own baseline, when it was last seen, and a spacing interval.
-- **Selection:** pick the next item so predicted success stays near **~80–85%**, weighted toward items
-  due for spaced review. Interleave once the basics are solid.
+- **Selection:** weight each note by how much it needs practice (1 − recall), so weak notes are never
+  abandoned. A controller keeps the kid's actual success near **~80%** (leaning on known notes during
+  a rough patch, harder ones when cruising). Repeating the same answer letter back-to-back is
+  discouraged. With both clefs, attention is split by clef first, and the weaker clef gets more.
+- **Unlocking:** one note at a time, in a hand-written teaching order where the first 7 notes of each
+  clef cover all 7 letters. A new note unlocks only when the open notes are solid.
+- **New notes:** quizzed right away (pretesting). "?" or a miss teaches them.
 - **Confusion matrix:** track which wrong answers happen (for example D read as F). Detect
   **systematic misconceptions** (for example reading bass clef as treble, which shifts every answer by
   a third) and trigger a short targeted mini-lesson.
@@ -163,16 +172,16 @@ Do as much as possible **in the browser**. Target **$0 hosting**. **No accounts.
 
 | Tier | What | Infra |
 |---|---|---|
-| **0. Local** | Progress stored on the device (IndexedDB). Works offline as an installable web app (PWA). | Static hosting (Cloudflare Pages) |
+| **0. Local** | Progress stored on the device (localStorage, D49; if the browser blocks it, in memory for the visit with one notice, D247). Works offline as an installable web app (PWA). | Static hosting (Cloudflare Pages) |
 | **1. Progress code** | Export/import progress as a short code or QR code, for moving between devices and as a backup. | None |
-| **2. Optional sync** | A random sync code (for example `purple-tiger-42`) is the only credential. A Cloudflare Worker stores the progress blob in KV or D1. No passwords, no email, no personal info. | Cloudflare Workers free tier |
+| **2. Optional sync** | A random sync code (four words and two digits, for example `plum-tiger-river-kite-42`) is the only credential. Pages Functions with D1 store a hash of the code and the progress code. No passwords, no email, no personal info. See §6a. | Cloudflare free tier |
 | **3. Teacher page** | The teacher views synced students' progress, built on tier 2. Student names live only on the teacher's device. | Same Worker |
 
 - The core game must work fully without tiers 2 and 3.
 - **Privacy:** collect no personal information. Children's privacy law (COPPA) is much simpler when
   nothing identifying is stored.
 
-### iPad/Safari data loss: must mitigate
+### iPad/Safari data loss: mitigated (D46–D50)
 
 Safari (which means **every browser on iPad**) deletes a site's stored data after **7 days without a
 visit**, unless the site is added to the Home Screen. iPads are expected to be common. Mitigations:
@@ -182,6 +191,29 @@ visit**, unless the site is added to the Home Screen. iPads are expected to be c
 3. Encourage optional sync (tier 2) and the progress code as backups.
 
 ---
+
+### 6a. Sync (tier 2; D167, D188–D191, D205–D209)
+
+Sync is optional. The app is complete without it, and nothing in it names a student.
+
+- **Code:** four words from a 512-word list and two digits (about 6 × 10^12 codes). The Save screen's QR
+  carries only `#sync=<code>`; the joiner pulls the newest progress from the server.
+- **Server:** Pages Functions at `/api/*` on the app's own origin, backed by one D1 database per environment
+  (`GET|PUT /api/sync`, `POST /api/sync/batch`, `GET /api/health`). PUT is compare-and-set on the record
+  version; a conflict returns the current record, and the client merges and retries.
+- **Stored:** an HMAC-SHA256 of the code (keyed by a Terraform-generated pepper that is never rotated), the
+  canonical progress code (at most 8,000 characters, with a CI gate at 80% of it; D218), its version and a timestamp. Records not written for
+  400 days are deleted by a scheduled job.
+- **Guessing:** the code travels in a header, never in a URL. Miss budgets per client and per IPv6 /48 are
+  reserved before each lookup, and a create on a taken code reveals nothing. The edge rule allows 20
+  requests per 10 seconds per IP.
+- **Client:** merges per mode (medals are never lost, unlocks are OR'd, the earliest silver day is kept, and
+  the speed baseline comes from the side with more coded answers), so two devices settle on the same code.
+  Sync runs at start, session end, on return online and on request, never during a game. Failures back off
+  and honour Retry-After. A progress too large to sync (`too_large`) waits an hour between tries and is never
+  touched locally (D219). A server date is trusted only if it is plausible and agrees with this device's clock
+  (or a second check agrees).
+- **Stop syncing** forgets the code on this device only; retention removes the record later.
 
 ## 7. Input
 
@@ -200,4 +232,41 @@ visit**, unless the site is added to the Home Screen. iPads are expected to be c
 
 Ages span early elementary to high school, so **kids choose from several visual themes** that use the
 same engine underneath: playful and young, clean and minimal for older kids, and a range of styles so
-every kid finds something they like. Themes are their own lane of work.
+every kid finds something they like. Six themes ship (D52), with contrast enforced by a unit test (D51).
+
+---
+
+## 9. Game menu
+
+With about fifteen games planned, one long list is hard for a child to read (#103). The owner's decision
+(2026-11-30, D192):
+
+- **One screen, one tap.** Every game is visible in five labelled categories, drawn as scenery, with icons
+  on the signs. One tap starts a game; there is no start panel.
+- **"Almost yours"** (headed "Coming up" until the player has a note at silver or better) lists real next unlocks from the existing rules. **Suggested** games (one review, one new)
+  are an outline only. Suggestions earn nothing (D12, D14).
+- **One clef switch** (Treble / Bass / Both) for every clef-based game in the new menu. Per-game lane choices
+  (D135) are kept and untouched by it (D193). Both is the default and starts gently: one clef until five silver notes,
+  then both (D193, D195). Only a real choice narrows it (a `lanes` entry, or exactly Bass), never a default written
+  back by a save (D238).
+- **Locked games stay visible** with a kind reason, and nothing is locked just to create a goal (D133 rules).
+
+*Status:* the new menu is the default (owner, 2026-12-01, D237). `?menu=old` brings the old one back, remembered per
+device; it can be removed after v0.1.0.
+
+## 10. Teacher page
+
+`teacher.html` is for the teacher's own device. It is not linked from the app, it is `noindex`, and it can
+only read: it sends GET and batch POST requests and cannot change a student's progress (D207).
+
+- **Roster.** The teacher adds each student by name and sync code. Names stay on this device and never appear
+  in a URL, title or history. A backup export and import are all-or-nothing, merge by code and always ask
+  first. "Remove everyone and forget this device" is one button, and the page reminds shared-computer users
+  to use it.
+- **Overview.** Students show when they last practised and whether anything is new since the teacher last
+  looked. Nothing is new until the teacher has seen a student once. Sorting is by name or by longest since
+  practice, never by score (D13).
+- **Detail and lesson summary.** Per student and per mode: medals, a short "Worth a look" list (open items
+  answered at least ten times, never silver, learner estimate below 1.0, D208) and a print layout. No
+  percentages, because answer counts are capped in codes.
+- **Times.** If the server's date cannot be trusted, dates show "Unknown" rather than a guess (D205).

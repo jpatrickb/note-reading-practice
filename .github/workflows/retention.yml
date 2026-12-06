@@ -1,0 +1,65 @@
+# Retention for synced progress (decision #11): delete records untouched for 400 days, in both
+# environments' databases. See infra/README.md ("Retention") for why this runs here rather than as a
+# Cron Trigger Worker or on write.
+#
+# Never selects or prints rows: sync codes are the only credential to a record, so logs only ever
+# show counts.
+name: Sync retention
+
+on:
+  schedule:
+    - cron: "17 4 * * *" # daily, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retention
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Database names are `<pages project>-sync` (infra/main.tf).
+        database: [notepractice-staging-sync, notepractice-sync]
+    name: cleanup (${{ matrix.database }})
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      DATABASE: ${{ matrix.database }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Delete records untouched for 400 days
+        run: |
+          # Nothing to do until the sync migration has been applied to this database.
+          has_table=$(npx wrangler d1 execute "$DATABASE" --remote --json \
+            --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sync'" | jq '.[0].results | length')
+          if [ "$has_table" != "1" ]; then
+            echo "No sync table in $DATABASE yet; nothing to clean up."
+            exit 0
+          fi
+          # infra/retention.sql holds two statements, split by an "-- @rate_limit" marker line: the sync
+          # DELETE first, then the rate_limit DELETE (run only if that table exists yet).
+          # Drop the SQL comment lines: a leading "--" would be parsed as a CLI flag.
+          sync_sql=$(awk '/^-- @rate_limit/{exit} {print}' infra/retention.sql | sed '/^--/d')
+          rate_sql=$(awk 'f{print} /^-- @rate_limit/{f=1}' infra/retention.sql | sed '/^--/d')
+          npx wrangler d1 execute "$DATABASE" --remote --json --command "$sync_sql" \
+            | jq -r --arg db "$DATABASE" '"Deleted \(.[0].meta.changes // "an unknown number of") record(s) from \($db)"'
+          has_rate=$(npx wrangler d1 execute "$DATABASE" --remote --json \
+            --command "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rate_limit'" | jq '.[0].results | length')
+          if [ "$has_rate" != "1" ]; then
+            echo "No rate_limit table in $DATABASE yet; skipping."
+            exit 0
+          fi
+          npx wrangler d1 execute "$DATABASE" --remote --json --command "$rate_sql" \
+            | jq -r --arg db "$DATABASE" '"Deleted \(.[0].meta.changes // "an unknown number of") expired rate-limit row(s) from \($db)"'
