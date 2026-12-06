@@ -219,3 +219,25 @@ export class ClockWatcher {
     return this.frozen;
   }
 }
+
+/** One reading of the audio clock, `ms` of real time apart, with the context state at the end. */
+export interface ClockReading {
+  state: string;
+  from: number;
+  to: number;
+  ms: number;
+}
+
+/**
+ * "Clock frozen after return": yes when a running context's clock did not move over a real interval (with a source
+ * playing), no when it did, unknown when the context was not running (nothing to say) or the reading was too short.
+ */
+export function frozenAfterReturn(r: ClockReading): { answer: 'yes' | 'no' | 'unknown'; text: string } {
+  if (r.state !== 'running') return { answer: 'unknown', text: `context was '${r.state}', not running` };
+  if (r.ms < 200) return { answer: 'unknown', text: `reading too short (${Math.round(r.ms)} ms)` };
+  const moved = r.to - r.from >= 0.02;
+  return {
+    answer: moved ? 'no' : 'yes',
+    text: `clock ${fmtNum(r.from)} -> ${fmtNum(r.to)} over ${Math.round(r.ms)} ms (${moved ? 'moving' : 'STUCK'})`,
+  };
+}

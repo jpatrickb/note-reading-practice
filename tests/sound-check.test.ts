@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ClockWatcher, type StepResult, SAFARI_QUESTIONS, modeName, parseReport, sideBySide, answerWord, beepWav, fmtNum, formatReport, nearestSample, parseSwVersion, patternNote, readMuted, summaryLines, wavDataUri } from '../src/soundcheck/pure';
+import { ClockWatcher, frozenAfterReturn, type StepResult, SAFARI_QUESTIONS, modeName, parseReport, sideBySide, answerWord, beepWav, fmtNum, formatReport, nearestSample, parseSwVersion, patternNote, readMuted, summaryLines, wavDataUri } from '../src/soundcheck/pure';
 
 const R = (id: number, answer: StepResult['answer'], extra: Partial<StepResult> = {}): StepResult => ({ id, title: `T${id}`, answer, error: '', facts: [], ...extra });
 
@@ -139,5 +139,17 @@ describe('ClockWatcher', () => {
     expect(w.feed(9000, 'running', 0)).toEqual(['poll saw context state interrupted -> running']);
     expect(w.feed(10000, 'running', 0)).toEqual([]); // only 1 s since it started running
     expect(w.feed(10600, 'running', 0)[0]).toContain('FROZEN');
+  });
+});
+
+describe('frozenAfterReturn (the owner\'s iPad case)', () => {
+  it('yes when a running clock stayed put, no when it moved, unknown otherwise', () => {
+    expect(frozenAfterReturn({ state: 'running', from: 14.429, to: 14.429, ms: 400 }).answer).toBe('yes');
+    expect(frozenAfterReturn({ state: 'running', from: 14.429, to: 14.8, ms: 400 }).answer).toBe('no');
+    expect(frozenAfterReturn({ state: 'running', from: 1, to: 1.02, ms: 400 }).answer).toBe('no');
+    expect(frozenAfterReturn({ state: 'running', from: 1, to: 1.019, ms: 400 }).answer).toBe('yes');
+    expect(frozenAfterReturn({ state: 'suspended', from: 1, to: 1, ms: 400 }).answer).toBe('unknown');
+    expect(frozenAfterReturn({ state: 'running', from: 1, to: 1, ms: 100 }).answer).toBe('unknown');
+    expect(frozenAfterReturn({ state: 'running', from: 14.429, to: 14.429, ms: 400 }).text).toContain('STUCK');
   });
 });

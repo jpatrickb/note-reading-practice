@@ -9,6 +9,7 @@ interface Probe {
   __bufferSets: { ctx: number; ok: boolean; bufferRate: number; ctxRate: number }[];
   __decoded: number;
   __breakFirst(): void;
+  __freezeFirst(): void;
   __NR_AUDIO_REPAIR__?: boolean;
 }
 
@@ -34,6 +35,11 @@ async function patchAudio(page: Page, opts: { repair: boolean; stuckFirst: boole
       };
       if (n === 0) {
         w.__breakFirst = () => (stuck = true);
+        // iOS after the page was hidden: state stays 'running', the clock stops.
+        w.__freezeFirst = () => {
+          const t = c.currentTime;
+          Object.defineProperty(c, 'currentTime', { get: () => t });
+        };
         const realState = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'state')!.get!;
         Object.defineProperty(c, 'state', { get: () => (stuck ? 'suspended' : realState.call(c)) });
         const origResume = c.resume.bind(c);
@@ -164,4 +170,41 @@ test('the build line is on Save / load, quiet and short, and not on the home men
   await expect(stamp).toHaveText(/^Build [0-9a-f]{7,}|^Build unknown/);
   await expect(stamp).toContainText('offline copy'); // the service worker answered the version question
   expect((await stamp.innerText()).length).toBeLessThan(60);
+});
+
+test('frozen after the page was hidden: the first tap after coming back replaces the context and its note sounds on the new one', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    const rec = { unlocked: true, m: 2, s: 80, n: 8, c: 8, last: Date.now() - 3_600_000, rt: 1500, best: 1, silverDay: 1 };
+    const items = Object.fromEntries(['C4', 'E4', 'D4'].map((id) => [`name:treble:${id}`, rec]));
+    localStorage.setItem('nrp:v1:state', JSON.stringify({ version: 1, items, rtBaseline: 1500, confusions: {}, recentErrors: [], practiceDays: [], lessonsSeen: {} }));
+    localStorage.setItem('nrp:v1:settings', JSON.stringify({ clefs: ['treble'], muted: false }));
+  });
+  await patchAudio(page, { repair: true, stuckFirst: false });
+  const errs: string[] = [];
+  page.on('pageerror', (e) => errs.push(e.message));
+  await page.goto('/');
+  await openGame(page, 'songs');
+  await page.locator('.song-card[data-song="au-clair"]').click();
+  await page.getByTestId('song-playalong').click();
+  const key = page.locator('.piano__key[data-midi="60"]');
+  await key.click();
+  await expect.poll(() => probe(page, (w) => w.__decoded), { timeout: 30_000 }).toBeGreaterThan(20);
+  const setVisibility = (v: 'hidden' | 'visible') =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, v);
+  await setVisibility('hidden');
+  await probe(page, (w) => w.__freezeFirst());
+  await setVisibility('visible'); // coming back: the app probes the clock (no tap yet, so nothing is rebuilt)
+  await page.waitForTimeout(700); // pacing only: the probe window is a fraction of this
+  expect(await ctxCount(page)).toBe(1);
+  await key.click(); // the first tap after coming back
+  await expect.poll(() => ctxCount(page), { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+  expect(await probe(page, (w) => w.__ctxs[0]!.closeCalled)).toBe(true);
+  // No further taps: the note of that very tap plays on the new context.
+  await expect.poll(() => probe(page, (w) => w.__bufferSets.filter((s) => s.ctx === 1 && s.ok).length), { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(errs).toEqual([]);
 });
